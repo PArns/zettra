@@ -587,12 +587,12 @@ function LinksCard({ a }: { a: Attention }) {
         {a.links.map((l) => (
           <div key={l.id} className="link-row">
             <Link to={`/n/${l.src_id}`} className="link-node" {...nodeDragProps({ id: l.src_id, type: l.src_type, title: l.src_title })}>
-              <NodeIcon type={l.src_type} size={14} /> {l.src_title}
+              <NodeIcon type={l.src_type} size={14} /> <span className="link-t">{l.src_title}</span>
             </Link>
             <span className="link-rel">
               <span className="link-kind" title={kindLabel(l.kind)}>{kindLabel(l.kind)}</span>
               <Link to={`/n/${l.dst_id}`} className="link-node" {...nodeDragProps({ id: l.dst_id, type: l.dst_type, title: l.dst_title })}>
-                <NodeIcon type={l.dst_type} size={14} /> {l.dst_title}
+                <NodeIcon type={l.dst_type} size={14} /> <span className="link-t">{l.dst_title}</span>
               </Link>
             </span>
             <span className="m link-reason">

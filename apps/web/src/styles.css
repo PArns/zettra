@@ -1058,6 +1058,7 @@ input[type='radio'], input[type='range'] { accent-color: var(--blue); }
 .link-row:hover { background: var(--hover); }
 .link-node { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 560; }
 .link-node svg { flex-shrink: 0; }
+.link-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .link-node:hover { color: var(--blue-ink); }
 .link-kind { box-sizing: border-box; width: 100%; font-size: 11px; font-weight: 650; padding: 3px 9px; border-radius: var(--r-pill); background: var(--aqua-soft); color: var(--aqua-ink); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Fixed tracks on every row (each row is its own grid), so the columns line up. */
@@ -2202,9 +2203,11 @@ h1.page-title, .title-input, .case-title, .tl-title, .candidate-title { text-wra
 @media (max-width: 860px) {
   .tabbar { grid-template-columns: repeat(2, 1fr) 64px repeat(3, 1fr); }
   .tab-spacer { display: block; }
-  .fab-wrap { right: auto; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom)); align-items: center; z-index: 45; }
+  /* On the spacer slot: the bar's 12 px inset + 6 px padding, two of five equal tabs, then 6 px into
+     the 64 px slot (52 px button). No transform, so the sheet below can be fixed to the viewport. */
+  .fab-wrap { right: auto; left: calc(18px + (100vw - 100px) * 0.4 + 6px); bottom: calc(18px + env(safe-area-inset-bottom)); align-items: flex-start; z-index: 45; }
   .fab { width: 52px; height: 52px; }
-  .fab-sheet { transform-origin: bottom center; }
+  .fab-sheet { position: fixed; left: 16px; right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); width: auto; transform-origin: bottom center; }
   .main { padding-bottom: 110px; }
   .toasts { bottom: calc(96px + env(safe-area-inset-bottom)); }
 }
