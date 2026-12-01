@@ -320,7 +320,7 @@ code { font-family: var(--mono); font-size: 0.86em; padding: 1px 6px; border-rad
 .segmented { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--r-pill); background: var(--fill-2); box-shadow: inset 0 1px 2px oklch(0.3 0.06 245 / 0.08); }
 .segmented button {
   display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: transparent; cursor: pointer;
-  font-size: 12.5px; font-weight: 600; color: var(--ink-2); transition: background-color 0.15s, color 0.15s, box-shadow 0.15s;
+  font-size: 12.5px; font-weight: 600; color: var(--ink-2); white-space: nowrap; transition: background-color 0.15s, color 0.15s, box-shadow 0.15s;
 }
 .segmented button:hover { color: var(--ink); }
 .segmented .seg-count { margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 17px; font-variant-numeric: tabular-nums; background: var(--fill-2); color: var(--ink-2); }
@@ -366,6 +366,7 @@ code { font-family: var(--mono); font-size: 0.86em; padding: 1px 6px; border-rad
 .page.wide { max-width: 1200px; }
 .page-head { display: flex; flex-direction: column; gap: 8px; margin-bottom: 26px; }
 .page-head-row { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.page-head-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .page-icon {
   position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex-shrink: 0;
   border-radius: 14px; color: #fff; background: var(--tide);
@@ -897,6 +898,9 @@ input[type='radio'], input[type='range'] { accent-color: var(--blue); }
 .cal-item .ci-time { font-variant-numeric: tabular-nums; font-weight: 650; color: var(--ink-2); flex-shrink: 0; }
 .cal-item .ci-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cal-item .ci-meta { font-size: 11px; color: var(--ink-3); white-space: nowrap; }
+/* Week grid: the deadline's kind ("Kündbar bis") gets its own small line above the title. */
+.cal-items .cal-item.k-deadline { flex-wrap: wrap; row-gap: 0; }
+.cal-items .cal-item .ci-meta { order: -1; flex-basis: 100%; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; }
 .cal-item.k-event { --kc: oklch(0.62 0.13 var(--src, 40)); box-shadow: inset 3px 0 0 var(--kc); }
 .cal-item.k-document { background: none; color: var(--ink-2); }
 .cal-item.k-deadline { font-weight: 600; }
@@ -1822,7 +1826,6 @@ h2 svg { color: var(--ink-3); width: 18px; height: 18px; }
 /* Ready for the recording state: a red dot and a live timer. */
 .fab-item-aside .rec-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); animation: rec 1.2s ease-in-out infinite; }
 @keyframes rec { 50% { opacity: 0.35; } }
-.fab-soon { padding: 2px 8px; border-radius: var(--r-pill); background: var(--fill); font-size: 11px; font-weight: 600; }
 .fab-panel { display: flex; flex-direction: column; gap: var(--s-3); padding: 4px 6px 6px; animation: item-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .fab-head { display: flex; align-items: center; gap: 6px; font-size: 14px; }
 .fab-note { width: 100%; min-height: 120px; resize: vertical; font-size: 15px; }

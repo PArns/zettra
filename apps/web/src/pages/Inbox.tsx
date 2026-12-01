@@ -60,9 +60,7 @@ export function Inbox() {
   const sameReceived = rows.length > 1 && new Set(rows.map((n) => relativeTime(n.created_at))).size === 1;
   return (
     <div className="page wide">
-      <PageHeader icon={InboxIcon} kicker={t('nav.workspace')} title={t('inbox.title')} lead={t('inbox.lead')}>
-        <NewNoteButton />
-      </PageHeader>
+      <PageHeader icon={InboxIcon} kicker={t('nav.workspace')} title={t('inbox.title')} lead={t('inbox.lead')} actions={<NewNoteButton />} />
 
       <div
         className={`dropzone ${over ? 'over' : ''}`}

@@ -22,7 +22,7 @@ export function NewMeetingPage() {
     onError: (e) => toast(t('common.error', { message: (e as Error).message })),
   });
   return (
-    <div className="page">
+    <div className="page wide">
       <PageHeader icon={Mic} kicker={t('meeting.kicker')} title={t('meeting.newTitle')} lead={t('meeting.newLead')} />
       <form
         className="inline-form"

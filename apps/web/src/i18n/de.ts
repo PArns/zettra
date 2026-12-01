@@ -9,7 +9,7 @@ export const de = {
   auth: {
     profile: 'Profil',
     security: 'Sicherheit',
-    languageBrowser: 'Wie Browser',
+    languageBrowser: 'Automatisch',
     setupTitle: 'Willkommen bei Zettra',
     setupLead: 'Lege dein Konto an. Den Einrichtungscode findest du im Server-Log (docker compose logs zettra).',
     code: 'Einrichtungscode',
@@ -153,7 +153,6 @@ export const de = {
     caseDesc: 'Zusammengehöriges bündeln',
     meeting: 'Meeting aufnehmen',
     meetingDesc: 'Mitschrift, Sprecher, Notizen',
-    soon: 'Bald',
     back: 'Zurück',
   },
   nav: {

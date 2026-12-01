@@ -32,7 +32,7 @@ export function MemoryPage() {
   const pinned = items.filter((m) => m.pinned);
 
   return (
-    <div className="page">
+    <div className="page wide">
       <PageHeader icon={Brain} title={t('memory.title')} lead={t('memory.lead')} />
       <label className="memory-search">
         <Search />

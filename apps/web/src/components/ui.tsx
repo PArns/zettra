@@ -122,12 +122,15 @@ export function PageHeader({
   title,
   lead,
   kicker,
+  actions,
   children,
 }: {
   icon: LucideIcon;
   title: ReactNode;
   lead?: ReactNode;
   kicker?: ReactNode;
+  /** Page-level buttons, on the right of the title row. */
+  actions?: ReactNode;
   children?: ReactNode;
 }) {
   return (
@@ -138,6 +141,7 @@ export function PageHeader({
           <Icon />
         </span>
         <h1 className="page-title">{title}</h1>
+        {actions && <div className="page-head-actions">{actions}</div>}
       </div>
       {lead && <p className="page-lead">{lead}</p>}
       {children}

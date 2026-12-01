@@ -5,7 +5,7 @@ export const en: Messages = {
   auth: {
     profile: 'Profile',
     security: 'Security',
-    languageBrowser: 'Like browser',
+    languageBrowser: 'Automatic',
     setupTitle: 'Welcome to Zettra',
     setupLead: 'Create your account. The setup code is in the server log (docker compose logs zettra).',
     code: 'Setup code',
@@ -149,7 +149,6 @@ export const en: Messages = {
     caseDesc: 'Group what belongs together',
     meeting: 'Record a meeting',
     meetingDesc: 'Transcript, speakers, notes',
-    soon: 'Soon',
     back: 'Back',
   },
   nav: {

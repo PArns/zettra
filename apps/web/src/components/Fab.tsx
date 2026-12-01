@@ -56,8 +56,18 @@ export function Fab() {
           {mode === 'menu' && (
             <div className="fab-menu" role="menu">
               <FabItem i={0} icon={StickyNote} label={t('fab.note')} desc={t('fab.noteDesc')} kbd="n" onClick={() => setMode('note')} />
-              <FabItem i={1} icon={Brain} label={t('fab.remember')} desc={t('fab.rememberDesc')} onClick={() => setMode('remember')} />
-              <FabItem i={2} icon={Upload} label={t('fab.upload')} desc={t('fab.uploadDesc')} onClick={() => setMode('upload')} />
+              <FabItem i={1} icon={Upload} label={t('fab.upload')} desc={t('fab.uploadDesc')} onClick={() => setMode('upload')} />
+              {/* The recording entry: a red dot and a live timer can go in `.fab-item-aside`. */}
+              <FabItem
+                i={2}
+                icon={Mic}
+                label={t('fab.meeting')}
+                desc={t('fab.meetingDesc')}
+                onClick={() => {
+                  setMode('closed');
+                  navigate('/meeting/new');
+                }}
+              />
               <FabItem
                 i={3}
                 icon={Briefcase}
@@ -68,18 +78,7 @@ export function Fab() {
                   setNewCase(true);
                 }}
               />
-              {/* The recording entry: once meetings exist, a red dot and a live timer go in `.fab-item-aside`. */}
-              <FabItem
-                i={4}
-                icon={Mic}
-                label={t('fab.meeting')}
-                desc={t('fab.meetingDesc')}
-                aside={<span className="fab-soon">{t('fab.soon')}</span>}
-                onClick={() => {
-                  setMode('closed');
-                  navigate('/meeting/new');
-                }}
-              />
+              <FabItem i={4} icon={Brain} label={t('fab.remember')} desc={t('fab.rememberDesc')} onClick={() => setMode('remember')} />
             </div>
           )}
           {mode === 'note' && <QuickNote onBack={() => setMode('menu')} onDone={() => setMode('closed')} />}

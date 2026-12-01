@@ -138,9 +138,9 @@ It opens a frosted sheet:
   offers "Öffnen".
 - **Datei hochladen:** a file picker, or drop files on the sheet (`/api/inbox`). Progress shows
   while uploading, then the live status of each file.
+- **Meeting aufnehmen:** links to `/meeting/new`. The row has a slot (`.fab-item-aside`,
+  `.rec-dot`) for a red recording dot and a live timer.
 - **Neuer Vorgang:** the existing create-case dialog.
-- **Meeting aufnehmen:** links to `/meeting/new`, a "coming soon" page for now. The row has a slot
-  (`.fab-item-aside`, `.rec-dot`) for a red recording dot and a live timer.
 - **Merk dir … (Zia):** tells Zia something to remember (`POST /api/memory`); see "Zia's memory".
 
 Keyboard: `n` opens a new note when no field or dialog has focus. Escape closes.
@@ -234,7 +234,7 @@ The **link picker** ("Verknüpfen …", "Eintrag hinzufügen …") follows the q
 ## Account
 
 The account dialog has three sections:
-- **Profil:** name and language (Wie Browser, Deutsch, English). The language is saved per user
+- **Profil:** name and language (Automatisch, Deutsch, English). The language is saved per user
   (`PATCH /api/account/profile {locale}`) and applied on sign-in from `user.locale`.
 - **Sicherheit:** password.
 - **Personen:** owners only. "(du)" sits inline after your name.
