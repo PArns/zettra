@@ -101,13 +101,16 @@ export function Dashboard() {
 
         {att.data && dash.data && (
           <div className="bento">
-            <FeedCard a={att.data} />
+            {/* Two balanced columns: the cancellation windows sit under the feed. */}
+            <div className="span-7 col">
+              <FeedCard a={att.data} />
+              <ContractsCard a={att.data} />
+            </div>
             <div className="span-5 col">
               <MiniCalendar />
               <ActiveCasesCard />
               <EventsCard a={att.data} />
               <LedgerCard a={att.data} />
-              <ContractsCard a={att.data} />
             </div>
             <LinksCard a={att.data} />
             <SystemCard d={dash.data} />
@@ -586,20 +589,24 @@ function LinksCard({ a }: { a: Attention }) {
             <Link to={`/n/${l.src_id}`} className="link-node" {...nodeDragProps({ id: l.src_id, type: l.src_type, title: l.src_title })}>
               <NodeIcon type={l.src_type} size={14} /> {l.src_title}
             </Link>
-            <span className="link-kind">{kindLabel(l.kind)}</span>
-            <Link to={`/n/${l.dst_id}`} className="link-node" {...nodeDragProps({ id: l.dst_id, type: l.dst_type, title: l.dst_title })}>
-              <NodeIcon type={l.dst_type} size={14} /> {l.dst_title}
-            </Link>
+            <span className="link-rel">
+              <span className="link-kind" title={kindLabel(l.kind)}>{kindLabel(l.kind)}</span>
+              <Link to={`/n/${l.dst_id}`} className="link-node" {...nodeDragProps({ id: l.dst_id, type: l.dst_type, title: l.dst_title })}>
+                <NodeIcon type={l.dst_type} size={14} /> {l.dst_title}
+              </Link>
+            </span>
             <span className="m link-reason">
               {reasonLabel(l.evidence?.[0]?.reason ?? '')}
               {l.origin === 'agent' ? ` · ${t('zia.links.agent', { name: l.evidence?.[0]?.agent ?? '' })}` : ''}
             </span>
-            <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => review.mutate({ id: l.id, ok: true })}>
-              <Check />
-            </button>
-            <button className="icon-btn no" title={t('common.wrong')} aria-label={t('common.wrong')} onClick={() => review.mutate({ id: l.id, ok: false })}>
-              <X />
-            </button>
+            <span className="link-actions">
+              <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => review.mutate({ id: l.id, ok: true })}>
+                <Check />
+              </button>
+              <button className="icon-btn no" title={t('common.wrong')} aria-label={t('common.wrong')} onClick={() => review.mutate({ id: l.id, ok: false })}>
+                <X />
+              </button>
+            </span>
           </div>
         ))}
       </div>

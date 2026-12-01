@@ -99,7 +99,8 @@ export function Review() {
   }, [all, gone, leaving]);
   const flat = groups.flatMap((g) => (collapsed.has(g.nodeId) ? [] : g.items));
   const total = useRef(0);
-  if (q.data && total.current === 0) total.current = all.length;
+  // The real pending total (the queue only loads its first page), the number the sidebar badge shows.
+  if (q.data && total.current === 0) total.current = Math.max(all.length, q.data.counts.edges + q.data.counts.fields);
 
   const decide = (items: Item[], ok: boolean) => {
     if (!items.length) return;
