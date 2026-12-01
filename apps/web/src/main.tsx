@@ -7,6 +7,7 @@ import '@fontsource-variable/geist-mono/wght.css';
 import { AuthGate } from './components/AuthGate';
 import { DomainProvider } from './components/domain';
 import { Shell } from './components/Shell';
+import { TooltipLayer } from './components/Tooltip';
 import { ToastProvider } from './components/ui';
 import { I18nProvider, useI18n, useT } from './i18n';
 import { Dashboard } from './pages/Dashboard';
@@ -20,6 +21,7 @@ import { CasePage } from './pages/CasePage';
 import { Connections } from './pages/Connections';
 import { AdminPage } from './pages/AdminPage';
 import { MeetingPage } from './pages/MeetingPage';
+import { MemoryPage } from './pages/MemoryPage';
 import { NodePage } from './pages/NodePage';
 import { Review } from './pages/Review';
 import { SearchPage } from './pages/SearchPage';
@@ -57,6 +59,7 @@ createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <LocaleSync />
       <ToastProvider>
+        <TooltipLayer />
         <BrowserRouter>
           <AuthGate>
           <DomainProvider>
@@ -76,6 +79,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/connections" element={<Connections />} />
               <Route path="/admin" element={<AdminPage />} />
               <Route path="/meeting/new" element={<MeetingPage />} />
+              <Route path="/memory" element={<MemoryPage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Shell>

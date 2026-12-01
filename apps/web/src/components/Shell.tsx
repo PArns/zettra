@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
+  Brain,
   Briefcase,
   CalendarDays,
   Folder,
@@ -130,6 +131,11 @@ export function Shell({ children }: { children: ReactNode }) {
   const ingesting = dash.data?.status.ingesting ?? 0;
   const reviewPending = dash.data?.reviewPending ?? 0;
   const rootTopics = (topics.data ?? []).filter((tp) => !tp.parent_id && tp.count > 0);
+  // While topics load, hold as many rows as last time, so the navigation below does not drop.
+  const topicSlots = readNumber('zettra.topicRows', 5);
+  useEffect(() => {
+    if (topics.data) writeNumber('zettra.topicRows', rootTopics.length);
+  }, [topics.data, rootTopics.length]);
   const emptyTopics = (topics.data ?? []).filter((tp) => !tp.parent_id && tp.count === 0);
   const isZia = location.pathname === '/';
 
@@ -194,6 +200,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
           <div className="sb-group">
             <div className="sb-label">{t('nav.topics')}</div>
+            {topics.isPending && Array.from({ length: topicSlots }, (_, i) => <span key={i} className="skeleton nav-skeleton" />)}
             {rootTopics.map((tp) => (
               <TopicLink key={tp.id} tp={tp} />
             ))}
@@ -203,6 +210,9 @@ export function Shell({ children }: { children: ReactNode }) {
 
           <div className="sb-group">
             <div className="sb-label">{t('nav.sectionZia')}</div>
+            <NavLink to="/memory" className={navClass}>
+              <Brain /> <span className="label">{t('nav.memory')}</span>
+            </NavLink>
             <NavLink to="/insights" className={navClass}>
               <TrendingUp /> <span className="label">{t('nav.insights')}</span>
             </NavLink>
@@ -229,12 +239,15 @@ export function Shell({ children }: { children: ReactNode }) {
         </nav>
 
         <AccountRow />
-        <div className="sb-foot">
-          <span className="sb-foot-label">
-            <Globe /> {t('common.language')}
-          </span>
-          <LanguageSwitch />
-        </div>
+        {/* Signed in, the language lives in the account dialog; without login it stays here. */}
+        {!auth.data?.user && (
+          <div className="sb-foot">
+            <span className="sb-foot-label">
+              <Globe /> {t('common.language')}
+            </span>
+            <LanguageSwitch />
+          </div>
+        )}
       </aside>
 
       <header className="mobile-top">
@@ -338,4 +351,21 @@ function TopicLink({ tp }: { tp: Topic }) {
       <Folder /> <span className="label">{tp.title}</span> <span className="count">{tp.count}</span>
     </NavLink>
   );
+}
+
+function readNumber(key: string, fallback: number): number {
+  try {
+    const n = Number(localStorage.getItem(key));
+    return Number.isFinite(n) && n > 0 ? Math.min(n, 20) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeNumber(key: string, n: number) {
+  try {
+    localStorage.setItem(key, String(n));
+  } catch {
+    /* private mode */
+  }
 }

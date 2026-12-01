@@ -27,10 +27,11 @@ import { api, type EdgeView, type Field, type NodeDetail } from '../api';
 import { useDropActions } from '../components/drop';
 import { GraphMap } from '../components/GraphMap';
 import { LinkPicker } from '../components/LinkPicker';
+import { useDeleteNode } from '../components/useDeleteNode';
 import { NewCaseButton } from '../components/cases';
 import { VersionPanels } from '../components/VersionDiff';
 import { canPreview, DownloadLink, MailClassPanel, SecurityBanner } from '../components/MailSecurity';
-import { iconFor, MoreMenu, NodeIcon, PageSkeleton, StatusPill, useToast } from '../components/ui';
+import { iconFor, MoreMenu, NodeIcon, PageSkeleton, StatusPill, Track, useToast } from '../components/ui';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
 import { useT } from '../i18n';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, relativeTime, typeLabel } from '../lib/format';
@@ -66,6 +67,7 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
   const isEntity = ['topic', 'tag', 'person', 'org', 'domain', 'task'].includes(d.node.type);
   const TypeIcon = iconFor(d.node.type, d.node.content_kind ?? null);
 
+  const del = useDeleteNode({ returnTo: '/inbox' });
   return (
     <div className={`page wide node-page drop-target ${drop.over ? 'drop-over page-drop' : ''}`} {...drop.props}>
       <div className="breadcrumb">
@@ -106,6 +108,7 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
           items={[
             { icon: Paperclip, label: t('node.attach'), onSelect: () => fileInput.current?.click() },
             { icon: Network, label: t('node.openMap'), onSelect: () => navigate(`/map?n=${d.node.id}`) },
+            { icon: Trash, label: t('node.delete'), danger: true, onSelect: () => del.mutate(d.node.id) },
           ]}
         />
       </div>
@@ -123,7 +126,7 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
         </div>
       )}
 
-      <div className="tabs" role="tablist">
+      <Track className="tabs" role="tablist">
         {!isEntity && (
           <button role="tab" aria-selected={tab === 'content'} className={`tab ${tab === 'content' ? 'active' : ''}`} onClick={() => setTab('content')}>
             {t('node.tabs.content')}
@@ -137,7 +140,7 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
             {t('node.tabs.debug')}
           </button>
         )}
-      </div>
+      </Track>
       {isEntity || tab === 'links' ? <Connections edges={d.edges} rootId={d.node.id} /> : tab === 'content' ? <Content d={d} /> : <Debug d={d} />}
     </div>
   );
@@ -383,14 +386,14 @@ function Connections({ edges, rootId }: { edges: EdgeView[]; rootId: string }) {
     }
   };
   const toggle = (
-    <div className="segmented view-toggle" role="group" aria-label={t('node.tabs.links')}>
+    <Track className="segmented view-toggle" role="group" aria-label={t('node.tabs.links')}>
       <button type="button" className={view === 'map' ? 'on' : ''} aria-pressed={view === 'map'} onClick={() => pickView('map')}>
         <Network size={13} /> {t('node.viewMap')}
       </button>
       <button type="button" className={view === 'list' ? 'on' : ''} aria-pressed={view === 'list'} onClick={() => pickView('list')}>
         <List size={13} /> {t('node.viewList')}
       </button>
-    </div>
+    </Track>
   );
   const qc = useQueryClient();
   const review = useMutation({
@@ -465,20 +468,14 @@ function Debug({ d }: { d: NodeDetail }) {
       void qc.invalidateQueries();
     },
   });
-  const del = useMutation({
-    mutationFn: () => api.deleteNode(d.node.id),
-    onSuccess: () => {
-      void qc.invalidateQueries();
-      navigate('/inbox');
-    },
-  });
+  const del = useDeleteNode({ returnTo: '/inbox' });
   return (
     <div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
         <button className="btn" onClick={() => reprocess.mutate()}>
           <RefreshCw /> {t('node.reprocess')}
         </button>
-        <button className="btn danger" onClick={() => window.confirm(t('node.confirmDelete')) && del.mutate()}>
+        <button className="btn danger" onClick={() => del.mutate(d.node.id)}>
           <Trash /> {t('node.delete')}
         </button>
       </div>

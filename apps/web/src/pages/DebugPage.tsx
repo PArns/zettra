@@ -3,7 +3,7 @@ import { Activity } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
-import { PageHeader } from '../components/ui';
+import { PageHeader, Track } from '../components/ui';
 import { useT } from '../i18n';
 import { relativeTime } from '../lib/format';
 
@@ -27,14 +27,14 @@ export function DebugPage() {
             : undefined
         }
       />
-      <div className="tabs" role="tablist">
+      <Track className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === 'jobs'} className={`tab ${tab === 'jobs' ? 'active' : ''}`} onClick={() => setTab('jobs')}>
           {t('debug.tabs.jobs')}
         </button>
         <button role="tab" aria-selected={tab === 'models'} className={`tab ${tab === 'models' ? 'active' : ''}`} onClick={() => setTab('models')}>
           {t('debug.tabs.models')}
         </button>
-      </div>
+      </Track>
       <div className="table-wrap panel">
         <div className="table-scroll">
       {tab === 'jobs' ? (

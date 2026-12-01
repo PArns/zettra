@@ -3,12 +3,12 @@ import { Briefcase, Building2, CalendarClock, Check, ChevronRight, Network, Pape
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, type CaseDetail, type CaseStatus } from '../api';
-import { CASE_STATUS_LABEL, CaseStatusChip } from '../components/cases';
+import { CASE_STATUS_LABEL, CaseStatusChip, CaseSuggestions } from '../components/cases';
 import { useDropActions } from '../components/drop';
 import { LinkPicker } from '../components/LinkPicker';
 import { MailClassChip } from '../components/MailSecurity';
 import { Thumb } from '../components/Thumb';
-import { PageSkeleton, useToast } from '../components/ui';
+import { MoreMenu, PageSkeleton, Track, useToast } from '../components/ui';
 import { useT } from '../i18n';
 import { daysUntil, formatDate, typeLabel } from '../lib/format';
 import { nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
@@ -72,7 +72,6 @@ function CaseView({ c }: { c: CaseDetail }) {
       </div>
 
       <header className="case-hero">
-        <div className="kicker">{t('cases.one')}</div>
         <div className="page-head-row">
           <span className="page-icon">
             <Briefcase />
@@ -80,7 +79,7 @@ function CaseView({ c }: { c: CaseDetail }) {
           <CaseTitle id={c.id} title={c.title ?? ''} />
         </div>
         <div className="case-hero-row">
-          <div className="segmented status-control" role="group" aria-label={t('cases.statusLabel')}>
+          <Track className="segmented status-control" role="group" aria-label={t('cases.statusLabel')}>
             {(['open', 'waiting', 'closed'] as const).map((s) => (
               <button
                 key={s}
@@ -92,22 +91,16 @@ function CaseView({ c }: { c: CaseDetail }) {
                 {t(CASE_STATUS_LABEL[s])}
               </button>
             ))}
-            <button
-              type="button"
-              className={c.statusSource === 'auto' ? 'on auto' : 'auto'}
-              aria-pressed={c.statusSource === 'auto'}
-              title={t('cases.status.autoHint')}
-              onClick={() => setStatus.mutate(null)}
-            >
-              <Wand2 size={12} /> {t('cases.status.auto')}
+          </Track>
+          {/* "Automatisch" is not a fourth state but "hand the status back": only offered when the user set it. */}
+          {c.statusSource === 'user' && (
+            <button type="button" className="icon-btn" aria-label={t('cases.autoReset')} title={t('cases.autoReset')} onClick={() => setStatus.mutate(null)}>
+              <Wand2 />
             </button>
-          </div>
+          )}
           <div className="case-hero-actions">
-            <button type="button" className="btn ghost" onClick={() => setAdding(true)}>
+            <button type="button" className="btn" onClick={() => setAdding(true)}>
               <Plus /> {t('cases.addMember')}
-            </button>
-            <button type="button" className="btn ghost" onClick={() => fileInput.current?.click()}>
-              <Paperclip /> {t('node.attach')}
             </button>
             <input
               ref={fileInput}
@@ -120,26 +113,39 @@ function CaseView({ c }: { c: CaseDetail }) {
                 e.target.value = '';
               }}
             />
-            <button type="button" className="btn ghost" onClick={() => navigate(`/map?n=${c.id}`)}>
-              <Network /> {t('node.openMap')}
-            </button>
+            <MoreMenu
+              items={[
+                { icon: Paperclip, label: t('node.attach'), onSelect: () => fileInput.current?.click() },
+                { icon: Network, label: t('node.openMap'), onSelect: () => navigate(`/map?n=${c.id}`) },
+              ]}
+            />
           </div>
         </div>
-        <div className="case-stats">
-          <span>
-            <b>{c.members}</b> {t('cases.membersWord', { count: c.members })}
-          </span>
-          <span>
-            <b>{c.openTasks}</b> {t('cases.openTasksWord', { count: c.openTasks })}
-          </span>
-          {c.nextDue && (
-            <span>
-              {t('cases.nextDueShort')} <b>{formatDate(c.nextDue)}</b>
-            </span>
+        <dl className="stat-strip">
+          <div>
+            <dt>{t('cases.statLabels.members')}</dt>
+            <dd>{c.members}</dd>
+          </div>
+          <div>
+            <dt>{t('cases.statLabels.openTasks')}</dt>
+            <dd>{c.openTasks}</dd>
+          </div>
+          <div>
+            <dt>{t('cases.statLabels.nextDue')}</dt>
+            <dd>{c.nextDue ? formatDate(c.nextDue) : '—'}</dd>
+          </div>
+          <div>
+            <dt>{t('cases.statLabels.span')}</dt>
+            <dd>{span ?? '—'}</dd>
+          </div>
+          {c.unreviewed > 0 && (
+            <div className="stat-action">
+              <button type="button" className="chip-tone thread" onClick={() => document.querySelector('.tl-item.unreviewed')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
+                {t('cases.unreviewed', { count: c.unreviewed })}
+              </button>
+            </div>
           )}
-          {span && <span className="faint">{span}</span>}
-          {c.unreviewed > 0 && <span className="case-unrev">{t('cases.unreviewed', { count: c.unreviewed })}</span>}
-        </div>
+        </dl>
       </header>
 
       <div className="case-layout">
@@ -187,6 +193,7 @@ function CaseView({ c }: { c: CaseDetail }) {
             </div>
           ))}
           {c.timeline.length === 0 && <div className="empty">{t('cases.emptyTimeline')}</div>}
+          <CaseSuggestions caseId={c.id} />
         </section>
 
         <aside className="case-side">
@@ -231,6 +238,7 @@ function CaseView({ c }: { c: CaseDetail }) {
         <LinkPicker
           source={target}
           placeholder={t('cases.addPlaceholder')}
+          confirmLabel={t('linker.add')}
           onClose={() => setAdding(false)}
           onPick={(n) => void actions.ontoCase(target).node?.({ id: n.id, type: n.type, title: n.title })?.run()}
         />

@@ -228,6 +228,45 @@ export interface AskResult {
   citations: Array<{ n: number; nodeId: string; title: string; chunkId?: string; quote?: string }>;
   mode: 'facts' | 'llm' | 'extractive' | 'none';
   model?: string;
+  /** Memories the answer used, and new ones Zia noted (unconfirmed) while answering. */
+  memories?: Array<Pick<Memory, 'id' | 'text' | 'kind'>>;
+  noted?: Array<Pick<Memory, 'id' | 'text' | 'kind'>>;
+}
+
+/** Something Zia remembers about the user, from `/api/memory`. */
+export interface Memory {
+  id: string;
+  kind: string;
+  text: string;
+  origin: string;
+  review: 'unreviewed' | 'confirmed' | 'corrected' | 'rejected';
+  pinned: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type RememberStatus = 'created' | 'strengthened' | 'confirmed' | 'suppressed';
+
+/** A group of entries the server recognised as a probable case (`/api/cases/candidates`). */
+export interface CaseCandidate {
+  key: string;
+  title: string;
+  org: { id: string; title: string } | null;
+  topic: { id: string; title: string } | null;
+  nodeIds: string[];
+  first: string | null;
+  last: string | null;
+}
+
+/** An entry that probably belongs to a case (new or existing), with the reasons why. */
+export interface CaseMemberSuggestion {
+  id: string;
+  type: string;
+  title: string | null;
+  date: string | null;
+  score: number;
+  reasons: string[];
+  inCase: { id: string; title: string | null } | null;
 }
 
 export interface Domain {
@@ -330,7 +369,8 @@ export interface AdminOverview {
 export interface AuthStatus {
   authEnabled: boolean;
   setupRequired: boolean;
-  user: { email: string; displayName: string; role: string; superadmin?: boolean } | null;
+  /** `locale` is the user's saved UI language; null means "follow the browser". */
+  user: { email: string; displayName: string; role: string; superadmin?: boolean; locale?: 'de' | 'en' | null } | null;
 }
 
 export class ApiError extends Error {
@@ -490,6 +530,10 @@ export const api = {
   caseDetail: (id: string) => request<CaseDetail>(`/api/cases/${id}`),
   updateCase: (id: string, patch: { title?: string | null; status?: CaseStatus | null }) => request<{ ok: true }>(`/api/cases/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
   createCase: (title: string, nodeIds: string[] = []) => request<{ id: string }>('/api/cases', { method: 'POST', ...jsonBody({ title, nodeIds }) }),
+  caseCandidates: () => request<CaseCandidate[]>('/api/cases/candidates'),
+  dismissCaseCandidate: (key: string) => request<{ ok: true }>(`/api/cases/candidates/${encodeURIComponent(key)}/dismiss`, { method: 'POST' }),
+  caseSuggest: (title: string) => request<CaseMemberSuggestion[]>(`/api/cases/suggest?title=${encodeURIComponent(title)}`),
+  caseSuggestions: (id: string) => request<CaseMemberSuggestion[]>(`/api/cases/${id}/suggestions`),
   addCaseMember: (id: string, nodeId: string) => request<{ ok: true }>(`/api/cases/${id}/members/${nodeId}`, { method: 'PUT' }),
   removeCaseMember: (id: string, nodeId: string) => request<{ ok: true }>(`/api/cases/${id}/members/${nodeId}`, { method: 'DELETE' }),
   calendar: (from: string, to: string, domain?: string) => request<CalendarRange>(`/api/calendar?from=${from}&to=${to}${dq(domain) ? `&${dq(domain)}` : ''}`),
@@ -516,6 +560,8 @@ export const api = {
   setup: (input: { code: string; email: string; password: string; displayName?: string }) => request<{ ok: true }>('/api/auth/setup', { method: 'POST', ...jsonBody(input) }),
   login: (email: string, password: string) => request<{ ok: true }>('/api/auth/login', { method: 'POST', ...jsonBody({ email, password }) }),
   logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST', ...jsonBody({}) }),
+  updateProfile: (patch: { displayName?: string; locale?: 'de' | 'en' | null }) =>
+    request<{ ok: true }>('/api/account/profile', { method: 'PATCH', ...jsonBody(patch) }),
   changePassword: (current: string, next: string) => request<{ ok: true }>('/api/account/password', { method: 'POST', ...jsonBody({ current, next }) }),
   people: () =>
     request<{
@@ -543,6 +589,12 @@ export const api = {
   updateNode: (id: string, patch: { title?: string; summary?: string }) =>
     request<{ ok: true }>(`/api/nodes/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
   deleteNode: (id: string) => request<{ ok: true }>(`/api/nodes/${id}`, { method: 'DELETE' }),
+  restoreNode: (id: string) => request<{ ok: true }>(`/api/nodes/${id}/restore`, { method: 'POST' }),
+  remember: (text: string, kind?: string) => request<{ status: RememberStatus; memory?: Memory }>('/api/memory', { method: 'POST', ...jsonBody({ text, ...(kind ? { kind } : {}) }) }),
+  memories: (q?: string) => request<Memory[]>(`/api/memory${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  updateMemory: (id: string, patch: Partial<Pick<Memory, 'text' | 'kind' | 'pinned' | 'review'>>) =>
+    request<Memory>(`/api/memory/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
+  forgetMemory: (id: string) => request<{ ok: true }>(`/api/memory/${id}`, { method: 'DELETE' }),
   reprocess: (id: string) => request<{ ok: true }>(`/api/nodes/${id}/reprocess`, { method: 'POST' }),
   neighbors: (id: string, depth = 1) =>
     request<{ nodes: Array<{ id: string; type: string; title: string | null; depth: number }>; edges: Array<{ id: string; src: string; dst: string; kind: string; review: string; confidence: number }> }>(

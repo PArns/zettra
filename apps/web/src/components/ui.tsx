@@ -14,8 +14,9 @@ import {
   User,
   type LucideIcon,
 } from 'lucide-react';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
 import { Ellipsis } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { useI18n, useT, LOCALES, type Locale } from '../i18n';
 
 export function iconFor(type: string, contentKind?: string | null): LucideIcon {
@@ -143,17 +144,53 @@ export function PageHeader({
   );
 }
 
+/**
+ * The shared track for segmented controls and tabs: equal-width segments and one thumb that slides
+ * to the active child (`.on`, `.active`, `aria-pressed` or `aria-selected`). Only transform and
+ * width animate, and the text keeps its weight, so switching never shifts the layout.
+ */
+export function Track({ className = '', children, ...rest }: HTMLAttributes<HTMLDivElement>) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const place = () => {
+      const on = el.querySelector<HTMLElement>(':scope > .on, :scope > .active, :scope > [aria-pressed="true"], :scope > [aria-selected="true"]');
+      el.style.setProperty('--thumb-o', on ? '1' : '0');
+      if (!on) return;
+      el.style.setProperty('--thumb-x', `${on.offsetLeft}px`);
+      el.style.setProperty('--thumb-w', `${on.offsetWidth}px`);
+    };
+    place();
+    // The first placement must not slide in from the left edge.
+    requestAnimationFrame(() => el.classList.add('track-ready'));
+    const ro = new ResizeObserver(place);
+    ro.observe(el);
+    const mo = new MutationObserver(place);
+    mo.observe(el, { subtree: true, attributes: true, attributeFilter: ['class', 'aria-pressed', 'aria-selected'], childList: true });
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, []);
+  return (
+    <div ref={ref} className={`track ${className}`} {...rest}>
+      {children}
+    </div>
+  );
+}
+
 /** DE | EN segmented switch; the choice is persisted by the i18n provider. */
 export function LanguageSwitch() {
   const { locale, setLocale, t } = useI18n();
   return (
-    <div className="segmented" role="group" aria-label={t('common.language')}>
+    <Track className="segmented" role="group" aria-label={t('common.language')}>
       {LOCALES.map((l: Locale) => (
         <button key={l} type="button" className={l === locale ? 'on' : ''} aria-pressed={l === locale} onClick={() => setLocale(l)} lang={l}>
           {l.toUpperCase()}
         </button>
       ))}
-    </div>
+    </Track>
   );
 }
 
@@ -209,8 +246,16 @@ export function useLeaving(ms = 220) {
   return { leaving, gone, remove, restore };
 }
 
+/**
+ * Renders a modal at the end of <body>. Inside a glass ancestor (the sidebar has a backdrop filter)
+ * a fixed overlay would be clipped to that ancestor and its own blur would only see it.
+ */
+export function Portal({ children }: { children: ReactNode }) {
+  return createPortal(children, document.body);
+}
+
 /** Rarely used actions behind a "…" button, so the visible row keeps only what matters. */
-export function MoreMenu({ items }: { items: Array<{ icon: LucideIcon; label: string; onSelect: () => void }> }) {
+export function MoreMenu({ items }: { items: Array<{ icon: LucideIcon; label: string; onSelect: () => void; danger?: boolean }> }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -232,10 +277,11 @@ export function MoreMenu({ items }: { items: Array<{ icon: LucideIcon; label: st
       </button>
       {open && (
         <div className="menu menu-icons" role="menu">
-          {items.map(({ icon: Icon, label, onSelect }) => (
+          {items.map(({ icon: Icon, label, onSelect, danger }) => (
             <button
               key={label}
               type="button"
+              className={danger ? 'danger' : undefined}
               role="menuitem"
               onClick={() => {
                 setOpen(false);

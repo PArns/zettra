@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Briefcase, Mic, Plus, StickyNote, Upload, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, Brain, Briefcase, Mic, Plus, StickyNote, Upload, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
@@ -7,7 +7,7 @@ import { useT } from '../i18n';
 import { NewCaseDialog } from './cases';
 import { StatusPill, useToast } from './ui';
 
-type Mode = 'closed' | 'menu' | 'note' | 'upload';
+type Mode = 'closed' | 'menu' | 'note' | 'remember' | 'upload';
 
 /** True while the user is typing somewhere or a dialog is open: single-key shortcuts stay quiet. */
 function busyElsewhere(e: KeyboardEvent): boolean {
@@ -17,8 +17,9 @@ function busyElsewhere(e: KeyboardEvent): boolean {
 }
 
 /**
- * The floating "+" in the bottom-right corner of every page: a quick note, an upload into the
- * inbox, a new case and (soon) a meeting recording. "n" opens the note, Escape closes.
+ * The floating "+" in the bottom-right corner of every page: a quick note, something for Zia to
+ * remember, an upload into the inbox, a new case and (soon) a meeting recording. "n" opens the
+ * note, Escape closes.
  */
 export function Fab() {
   const t = useT();
@@ -49,14 +50,16 @@ export function Fab() {
   const open = mode !== 'closed';
   return (
     <div className={`fab-wrap ${open ? 'open' : ''}`} ref={ref}>
+      {open && <div className="fab-scrim" aria-hidden="true" />}
       {open && (
         <div className="fab-sheet" role="dialog" aria-label={t('fab.label')}>
           {mode === 'menu' && (
             <div className="fab-menu" role="menu">
               <FabItem i={0} icon={StickyNote} label={t('fab.note')} desc={t('fab.noteDesc')} kbd="N" onClick={() => setMode('note')} />
-              <FabItem i={1} icon={Upload} label={t('fab.upload')} desc={t('fab.uploadDesc')} onClick={() => setMode('upload')} />
+              <FabItem i={1} icon={Brain} label={t('fab.remember')} desc={t('fab.rememberDesc')} onClick={() => setMode('remember')} />
+              <FabItem i={2} icon={Upload} label={t('fab.upload')} desc={t('fab.uploadDesc')} onClick={() => setMode('upload')} />
               <FabItem
-                i={2}
+                i={3}
                 icon={Briefcase}
                 label={t('fab.case')}
                 desc={t('fab.caseDesc')}
@@ -67,7 +70,7 @@ export function Fab() {
               />
               {/* The recording entry: once meetings exist, a red dot and a live timer go in `.fab-item-aside`. */}
               <FabItem
-                i={3}
+                i={4}
                 icon={Mic}
                 label={t('fab.meeting')}
                 desc={t('fab.meetingDesc')}
@@ -77,10 +80,10 @@ export function Fab() {
                   navigate('/meeting/new');
                 }}
               />
-              {/* SPEC-GAP: "Merk dir …" (Zia memory) goes here once `api.memory` (POST /api/memory {text}) exists. */}
             </div>
           )}
           {mode === 'note' && <QuickNote onBack={() => setMode('menu')} onDone={() => setMode('closed')} />}
+          {mode === 'remember' && <QuickRemember onBack={() => setMode('menu')} onDone={() => setMode('closed')} />}
           {mode === 'upload' && <QuickUpload onBack={() => setMode('menu')} />}
         </div>
       )}
@@ -158,6 +161,57 @@ function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void 
         value={text}
         placeholder={t('fab.notePlaceholder')}
         aria-label={t('fab.note')}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault();
+            submit();
+          }
+        }}
+      />
+      <div className="fab-foot">
+        <span className="faint">{t('fab.saveHint')}</span>
+        <button type="submit" className="btn primary" disabled={!text.trim() || save.isPending}>
+          {t('fab.save')}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** "Merk dir …": tells Zia something to remember; the toast says whether it was new. */
+function QuickRemember({ onBack, onDone }: { onBack: () => void; onDone: () => void }) {
+  const t = useT();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [text, setText] = useState('');
+  const save = useMutation({
+    mutationFn: () => api.remember(text.trim()),
+    onSuccess: (r) => {
+      toast(t(`memory.status.${r.status}`), { label: t('memory.open'), run: () => navigate('/memory') });
+      void qc.invalidateQueries({ queryKey: ['memory'] });
+      onDone();
+    },
+    onError: (e) => toast(t('common.error', { message: (e as Error).message })),
+  });
+  const submit = () => text.trim() && !save.isPending && save.mutate();
+  return (
+    <form
+      className="fab-panel"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <SheetHead title={t('fab.remember')} onBack={onBack} />
+      <textarea
+        className="field fab-note"
+        autoFocus
+        rows={3}
+        value={text}
+        placeholder={t('fab.rememberPlaceholder')}
+        aria-label={t('fab.remember')}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {

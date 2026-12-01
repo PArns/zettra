@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { Inbox as InboxIcon, Upload } from 'lucide-react';
+import { Inbox as InboxIcon, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, type MailClass } from '../api';
-import { NodeIcon, PageHeader, StatusPill } from '../components/ui';
+import { NodeIcon, PageHeader, StatusPill, Track, useLeaving } from '../components/ui';
+import { useDeleteNode } from '../components/useDeleteNode';
 import { useUpload } from '../components/useUpload';
 import { useT, type MessageKey } from '../i18n';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
@@ -38,6 +39,9 @@ export function Inbox() {
   const [over, setOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const upload = useUpload();
+  // Deleted rows slide away at once; undo (in the toast) or an error brings them back.
+  const { leaving, gone, remove, restore } = useLeaving();
+  const del = useDeleteNode({ onMutate: remove, onError: restore });
   const nodes = useQuery({
     queryKey: ['nodes', filter, cls],
     queryFn: () =>
@@ -83,18 +87,18 @@ export function Inbox() {
       </div>
 
       <div className="inbox-filters">
-        <div className="tabs" role="tablist">
+        <Track className="tabs" role="tablist">
           {FILTERS.map(([key, label]) => (
             <button key={key} role="tab" aria-selected={filter === key} className={`tab ${filter === key ? 'active' : ''}`} onClick={() => setFilter(key)}>
               {t(label)}
             </button>
           ))}
-        </div>
-        <div className="segmented class-filter" role="group" aria-label={t('mail.filter.label')}>
+        </Track>
+        <Track className="segmented class-filter" role="group" aria-label={t('mail.filter.label')}>
           {CLASS_FILTERS.map(([key, label]) => (
             <ClassButton key={key} value={key} label={t(label)} count={counts.data?.[key]} on={cls === key} onPick={() => setCls(key)} />
           ))}
-        </div>
+        </Track>
       </div>
 
       <div className="table-wrap panel">
@@ -108,11 +112,14 @@ export function Inbox() {
                 <th>{t('inbox.columns.source')}</th>
                 <th>{t('inbox.columns.status')}</th>
                 <th>{t('inbox.columns.received')}</th>
+                <th className="col-actions">
+                  <span className="sr-only">{t('common.moreActions')}</span>
+                </th>
               </tr>
             </thead>
             <tbody>
-              {(nodes.data ?? []).map((n) => (
-                <tr key={n.id} className={`clickable ${n.mail_class === 'spam' || n.mail_class === 'bulk' ? 'dim' : ''} ${n.security === 'quarantined' ? 'quarantined' : ''}`} onClick={() => navigate(`/n/${n.id}`)} {...nodeDragProps({ id: n.id, type: n.type, title: n.title ?? n.original_name ?? null })}>
+              {(nodes.data ?? []).filter((n) => !gone.has(n.id)).map((n) => (
+                <tr key={n.id} className={`clickable ${leaving.has(n.id) ? 'leaving' : ''} ${n.mail_class === 'spam' || n.mail_class === 'bulk' ? 'dim' : ''} ${n.security === 'quarantined' ? 'quarantined' : ''}`} onClick={() => navigate(`/n/${n.id}`)} {...nodeDragProps({ id: n.id, type: n.type, title: n.title ?? n.original_name ?? null })}>
                   <td>
                     <span className="cell-title">
                       <NodeIcon type={n.type} kind={n.content_kind ?? null} />
@@ -129,6 +136,20 @@ export function Inbox() {
                     <StatusPill status={n.status} />
                   </td>
                   <td className="faint" style={{ whiteSpace: 'nowrap' }}>{relativeTime(n.created_at)}</td>
+                  <td className="col-actions">
+                    <button
+                      type="button"
+                      className="icon-btn no row-action"
+                      aria-label={t('node.delete')}
+                      title={t('node.delete')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        del.mutate(n.id);
+                      }}
+                    >
+                      <Trash2 />
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -169,7 +190,10 @@ function ClassButton({ value, label, count, on, onPick }: { value: ClassFilter; 
   return (
     <button type="button" className={`${on ? 'on' : ''} ${mailClass ? 'drop-target' : ''} ${drop.over ? 'drop-over' : ''}`} aria-pressed={on} onClick={onPick} {...drop.props}>
       {label}
-      {count !== undefined && count > 0 && <span className="seg-count">{count}</span>}
+      {/* The count's space is always reserved, so the filter never changes width. */}
+      <span className={`seg-count ${count ? '' : 'is-empty'}`} aria-hidden={!count}>
+        {count ?? 0}
+      </span>
     </button>
   );
 }

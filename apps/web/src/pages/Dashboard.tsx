@@ -30,7 +30,7 @@ import { MiniCalendar } from '../components/MiniCalendar';
 import { CaseStatusChip } from '../components/cases';
 import { dueForBucket, nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
 import { currentLocale, useT, type MessageKey } from '../i18n';
-import { CountUp, NodeIcon, useLeaving, useToast } from '../components/ui';
+import { CountUp, NodeIcon, Portal, useLeaving, useToast } from '../components/ui';
 import { daysUntil, formatDate, formatMoney, formatTime, formatWeekdayDate, greeting } from '../lib/format';
 
 const eur = (n: number) => formatMoney(n);
@@ -242,7 +242,54 @@ function AnswerCard({ r, onClose }: { r: AskResult; onClose: () => void }) {
           ))}
         </div>
       )}
+      <AnswerMemory r={r} />
       {modeLabel && <div className="answer-mode">{modeLabel}</div>}
+    </div>
+  );
+}
+
+/** Under an answer, quietly: what Zia used from memory, and what it noted (confirm or forget). */
+function AnswerMemory({ r }: { r: AskResult }) {
+  const t = useT();
+  const toast = useToast();
+  const [done, setDone] = useState<ReadonlySet<string>>(new Set());
+  const settle = useMutation({
+    mutationFn: async ({ id, keep }: { id: string; keep: boolean }) => {
+      if (keep) await api.updateMemory(id, { review: 'confirmed' });
+      else await api.forgetMemory(id);
+    },
+    onMutate: ({ id }) => setDone((s) => new Set(s).add(id)),
+    onSuccess: (_r, { keep }) => toast(keep ? t('memory.confirmedToast') : t('memory.forgotten')),
+    onError: (e, { id }) => {
+      setDone((s) => {
+        const next = new Set(s);
+        next.delete(id);
+        return next;
+      });
+      toast(t('common.error', { message: (e as Error).message }));
+    },
+  });
+  const used = r.memories ?? [];
+  const noted = (r.noted ?? []).filter((m) => !done.has(m.id));
+  if (!used.length && !noted.length) return null;
+  return (
+    <div className="answer-memory">
+      {used.length > 0 && (
+        <div>
+          <span className="faint">{t('memory.used')}</span> {used.map((m) => m.text).join(' · ')}
+        </div>
+      )}
+      {noted.map((m) => (
+        <div key={m.id} className="answer-noted">
+          <span className="faint">{t('memory.noted')}</span> {m.text}
+          <button type="button" className="link-btn" onClick={() => settle.mutate({ id: m.id, keep: true })}>
+            {t('memory.confirm')}
+          </button>
+          <button type="button" className="link-btn" onClick={() => settle.mutate({ id: m.id, keep: false })}>
+            {t('memory.forget')}
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
@@ -319,7 +366,9 @@ function FeedCard({ a }: { a: Attention }) {
                       </Link>
                     )}
                   </div>
-                  <span className={`due ${due.cls}`}>{due.text}</span>
+                  <span className={`due ${due.cls}`} title={task.due ? t('zia.feed.dueOn', { date: formatDate(task.due) }) : undefined}>
+                    {due.text}
+                  </span>
                   <div className="task-actions">
                     <RescheduleButton task={task} />
                     {task.canPay && (
@@ -386,17 +435,19 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
     return () => window.removeEventListener('keydown', k);
   }, [onClose]);
   return (
-    <div className="palette-backdrop" onMouseDown={onClose}>
-      <div className="modal glass" role="dialog" aria-label={title} onMouseDown={(e) => e.stopPropagation()}>
-        <div className="answer-head">
-          <b>{title}</b>
-          <button className="icon-btn" onClick={onClose} style={{ marginLeft: 'auto' }} aria-label={t('common.close')}>
-            <X />
-          </button>
+    <Portal>
+      <div className="palette-backdrop" onMouseDown={onClose}>
+        <div className="modal glass" role="dialog" aria-label={title} onMouseDown={(e) => e.stopPropagation()}>
+          <div className="answer-head">
+            <b>{title}</b>
+            <button className="icon-btn" onClick={onClose} style={{ marginLeft: 'auto' }} aria-label={t('common.close')}>
+              <X />
+            </button>
+          </div>
+          {children}
         </div>
-        {children}
       </div>
-    </div>
+    </Portal>
   );
 }
 

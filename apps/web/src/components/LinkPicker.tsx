@@ -1,37 +1,43 @@
-import { useQuery } from '@tanstack/react-query';
-import { Link2, Search } from 'lucide-react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useT } from '../i18n';
-import { typeLabel } from '../lib/format';
 import { useDropActions, type TargetNode } from './drop';
-import { NodeIcon } from './ui';
+import { ResultRow } from './ResultRow';
+import { Portal } from './ui';
 
 /**
  * The keyboard and click alternative to dragging one node onto another: search a node and link
  * it to `source`. The kind follows the target (an event gets notes, a topic membership, …).
+ * One big search field, rich result rows and a quiet key footer, like the "/" palette.
  */
 export function LinkPicker({
   source,
   onClose,
   onPick,
   placeholder,
+  confirmLabel,
 }: {
   source: TargetNode;
   onClose: () => void;
   /** Replaces the default "link source → target", e.g. "add target to this case". */
   onPick?: (target: { id: string; type: string; title: string }) => void;
+  /** The context line above the field, e.g. "„X“ verknüpfen mit …". */
   placeholder?: string;
+  /** What Enter does, shown in the footer ("verknüpfen", "hinzufügen"). */
+  confirmLabel?: string;
 }) {
   const t = useT();
   const actions = useDropActions();
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  const suggest = useQuery({ queryKey: ['suggest', q.trim()], queryFn: () => api.suggest(q.trim()), enabled: q.trim().length > 0 });
-  const items = (suggest.data ?? []).filter((s) => s.id !== source.id).slice(0, 10);
+  const dq = q.trim();
+  const suggest = useQuery({ queryKey: ['suggest', dq], queryFn: () => api.suggest(dq), enabled: dq.length > 0, placeholderData: keepPreviousData });
+  const items = dq ? (suggest.data ?? []).filter((s) => s.id !== source.id).slice(0, 10) : [];
   useEffect(() => input.current?.focus(), []);
-  useEffect(() => setSel(0), [q]);
+  useEffect(() => setSel(0), [dq]);
 
   const pick = (target: { id: string; type: string; title: string }) => {
     if (onPick) {
@@ -46,45 +52,66 @@ export function LinkPicker({
   };
 
   return (
-    <div className="palette-backdrop" onMouseDown={onClose}>
-      <div
-        className="palette"
-        role="dialog"
-        aria-label={t('linker.title')}
-        onMouseDown={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') onClose();
-          else if (e.key === 'ArrowDown') {
-            e.preventDefault();
-            setSel((s) => Math.min(s + 1, items.length - 1));
-          } else if (e.key === 'ArrowUp') {
-            e.preventDefault();
-            setSel((s) => Math.max(s - 1, 0));
-          } else if (e.key === 'Enter' && items[sel]) {
-            e.preventDefault();
-            pick(items[sel]!);
-          }
-        }}
-      >
-        <div className="palette-input">
-          <Link2 />
-          <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder ?? t('linker.placeholder', { title: source.title ?? t('common.untitled') })} aria-label={t('linker.title')} />
-        </div>
-        <div className="palette-list">
-          {items.map((s, i) => (
-            <div key={s.id} className={`row ${i === sel ? 'selected' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => pick(s)}>
-              <NodeIcon type={s.type} />
-              <span className="row-title">{s.title}</span>
-              <span className="row-meta">{typeLabel(s.type)}</span>
-            </div>
-          ))}
-          {!q.trim() && (
-            <div className="empty">
-              <Search size={14} style={{ verticalAlign: -2 }} /> {t('linker.hint')}
+    <Portal>
+      <div className="palette-backdrop" onMouseDown={onClose}>
+        <div
+          className="palette picker"
+          role="dialog"
+          aria-label={t('linker.title')}
+          onMouseDown={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') onClose();
+            else if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setSel((s) => Math.min(s + 1, items.length - 1));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setSel((s) => Math.max(s - 1, 0));
+            } else if (e.key === 'Enter' && items[sel]) {
+              e.preventDefault();
+              pick(items[sel]!);
+            }
+          }}
+        >
+          <div className="picker-head">
+            <div className="picker-context">{placeholder ?? t('linker.placeholder', { title: source.title ?? t('common.untitled') })}</div>
+            <label className="picker-field">
+              <Search />
+              <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('linker.search')} aria-label={t('linker.search')} />
+            </label>
+          </div>
+          {dq && (
+            <div className={`palette-list ${suggest.isFetching ? 'is-fetching' : ''}`} role="listbox">
+              {items.map((s, i) => (
+                <ResultRow
+                  key={s.id}
+                  id={s.id}
+                  type={s.type}
+                  title={s.title}
+                  date={s.occurredAt ?? null}
+                  meta={s.meta ?? null}
+                  selected={i === sel}
+                  onHover={() => setSel(i)}
+                  onOpen={() => pick(s)}
+                  draggable={false}
+                />
+              ))}
+              {suggest.isSuccess && items.length === 0 && <div className="empty">{t('linker.empty')}</div>}
             </div>
           )}
+          <div className="palette-foot">
+            <span>
+              <span className="kbd">↑↓</span> {t('linker.move')}
+            </span>
+            <span>
+              <span className="kbd">↵</span> {confirmLabel ?? t('linker.link')}
+            </span>
+            <span>
+              <span className="kbd">esc</span> {t('linker.close')}
+            </span>
+          </div>
         </div>
       </div>
-    </div>
+    </Portal>
   );
 }

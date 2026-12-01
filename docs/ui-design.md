@@ -141,7 +141,7 @@ It opens a frosted sheet:
 - **Neuer Vorgang:** the existing create-case dialog.
 - **Meeting aufnehmen:** links to `/meeting/new`, a "coming soon" page for now. The row has a slot
   (`.fab-item-aside`, `.rec-dot`) for a red recording dot and a live timer.
-- **Merk dir … (Zia):** reserved, marked `SPEC-GAP` until `POST /api/memory` exists.
+- **Merk dir … (Zia):** tells Zia something to remember (`POST /api/memory`); see "Zia's memory".
 
 Keyboard: `n` opens a new note when no field or dialog has focus. Escape closes.
 
@@ -166,6 +166,105 @@ All motion uses transform and opacity, runs 150–350 ms with ease-out, and stop
 - **Zia:** the orb breathes over 8 s and pulses while Zia is busy. The ledger total ticks up to its
   value (`CountUp`).
 - **Map:** nodes fade in as they join the map.
+
+## Stability
+
+Nothing on screen jumps. These rules hold everywhere:
+- **Controls:** segmented controls and tabs are a `Track` (`components/ui.tsx`): equal-width
+  segments and one thumb that slides (transform and width) to the active segment. Text keeps one
+  font weight in every state; only its colour changes, so widths never move. Navigation items keep
+  one weight as well.
+- **Headers:** toolbars have fixed heights; titles that change text (the calendar period) sit in
+  a fixed-width slot. A view switch cross-fades the body inside a box of stable minimum height.
+- **Lists:** loading shows skeletons with the final row height (pages, sidebar topics); refetches
+  keep the old rows (`placeholderData`) and only dim them. Rows with trailing metadata use fixed
+  grid tracks (feed rows: icon · title · due · actions), and hover actions always have their space
+  reserved, even while invisible.
+- **Numbers:** counters, badges, dates and amounts use tabular figures and a minimum width; filter
+  counts keep their space when they are zero.
+- **Overlays:** dialogs, popovers, menus and tooltips never push content. Modals render in a
+  portal on `<body>` (`Portal`), so no glass or animated ancestor can clip them or their blur.
+- **Media:** thumbnails and previews have fixed boxes.
+- **Scrolling:** `scrollbar-gutter: stable` on the page and on scroll containers.
+- **Fonts:** Geist loads with `font-display: swap` over a metric-adjusted fallback ("Geist
+  Fallback", Arial with `size-adjust` and ascent/descent overrides), so the swap does not reflow.
+- **Sidebar:** the domain pills reserve two rows, and the topics hold their last known count as
+  skeleton rows while loading.
+
+Checked with Playwright: every segmented control and tab on every page is switched, and the
+header boxes (page head, toolbars, filters, tracks) must be identical before and after. Cumulative
+layout shift on page load is measured with a `PerformanceObserver` and should be 0.
+
+## Shared components
+
+One source per pattern, used by every page:
+- **`Track`:** segmented controls and tabs.
+- **`TooltipLayer`:** one glass tooltip for every element with a `title`. It shows after 400 ms on
+  hover and at once on keyboard focus, stays inside the viewport, and hides on Escape or scroll.
+  Icon-only buttons always carry an `aria-label` too. Relative dates carry the full date ("in 2 T."
+  → "Fällig am 03.12.2026").
+- **`MoreMenu`:** rare actions behind "…", with a danger style for "Löschen".
+- **`Portal`:** every modal: quick search, link picker, new case, account, onboarding, release
+  confirmation, GiroCode and letter.
+- **`PageSkeleton`, `.skeleton`:** loading states.
+- **`useLeaving`:** optimistic removal with an exit animation.
+- **`useDeleteNode`:** deletes at once and offers "Rückgängig" in the toast
+  (`POST /api/nodes/:id/restore`), from the node "…" menu, the debug tab and the inbox row action.
+
+## Modals
+
+- **Scrim:** a full-screen layer that blurs the page by 14 px and dims it slightly (darker in
+  dark mode).
+- **Dialog:** frosted glass at 86 % fill, dense enough that the text behind cannot be read.
+- **Phones:** the "+" sheet gets the same scrim.
+
+The **link picker** ("Verknüpfen …", "Eintrag hinzufügen …") follows the quick search:
+- a quiet context line ("„X“ verknüpfen mit …");
+- one big borderless search field;
+- rich result rows;
+- a key footer: ↑↓ wählen · ↵ verknüpfen/hinzufügen · esc schließen.
+
+## Account
+
+The account dialog has three sections:
+- **Profil:** name and language (Wie Browser, Deutsch, English). The language is saved per user
+  (`PATCH /api/account/profile {locale}`) and applied on sign-in from `user.locale`.
+- **Sicherheit:** password.
+- **Personen:** owners only. "(du)" sits inline after your name.
+
+The sidebar shows a language switch only when login is off; the sign-in and setup screens keep
+theirs.
+
+## Cases: recognition and suggestions
+
+- **Vorgänge page, "Erkannte Vorgänge":** groups the server recognised
+  (`GET /api/cases/candidates`). Each shows its title, entry count and period, with "Als Vorgang
+  anlegen" (`POST /api/cases {title, nodeIds}`) and "Nicht vorschlagen"
+  (`POST /api/cases/candidates/:key/dismiss`).
+- **"Neuer Vorgang" dialog** (page button and the "+"): while you type a name, matching entries
+  appear as checkable rows (`GET /api/cases/suggest?title=`). They are pre-checked when the score
+  is at least 0.6 and they are not in another case, so the case starts with its members.
+- **Case page, "Passt vielleicht dazu":** `GET /api/cases/:id/suggestions` shows the reasons as
+  quiet chips, with "Hinzufügen" (`PUT` member) and "Ausblenden" (hidden for this visit only).
+- **Case header:**
+  - a stat strip with the label above the value (Einträge, Offene Aufgaben, Nächste Frist,
+    Zeitraum) on one baseline;
+  - "Vorschläge zu prüfen" is a chip;
+  - the status control has three states, and "hand back to Zia" is a separate icon button shown
+    only when you set the status yourself;
+  - attaching a file and opening the map are in "…".
+
+## Zia's memory
+
+- **"Merk dir …" in the "+":** `POST /api/memory`. The toast says created, strengthened, confirmed
+  or suppressed, with a link to the memory page.
+- **`/memory`, in the Zia nav group:**
+  - search;
+  - grouped by kind, with pinned entries first;
+  - edit inline, pin, forget;
+  - unconfirmed entries (from Zia or an agent) can be confirmed.
+- **Answers:** quietly show what they used from memory and what Zia noted, with "Bestätigen" and
+  "Vergessen".
 
 ## Live data
 

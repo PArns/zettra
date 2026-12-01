@@ -3,7 +3,7 @@ import { AlertTriangle, Download, MailWarning, ShieldAlert, ShieldCheck, ShieldO
 import { useEffect, useState } from 'react';
 import { api, type MailClass, type NodeDetail, type NodeSummary, type SecurityInfo } from '../api';
 import { useT, type MessageKey } from '../i18n';
-import { useToast } from './ui';
+import { Portal, useToast } from './ui';
 
 const CLASS_LABEL: Record<MailClass, MessageKey> = { spam: 'mail.class.spam', bulk: 'mail.class.bulk', normal: 'mail.class.normal' };
 const SEC_LABEL: Record<string, MessageKey> = {
@@ -184,25 +184,27 @@ function ReleaseDialog({ virus, onCancel, onConfirm, busy }: { virus: string | n
     return () => window.removeEventListener('keydown', k);
   }, [onCancel]);
   return (
-    <div className="palette-backdrop" onMouseDown={onCancel}>
-      <div className="confirm-dialog panel" role="alertdialog" aria-modal="true" aria-labelledby="rel-title" onMouseDown={(e) => e.stopPropagation()}>
-        <h3 id="rel-title" className="confirm-title">
-          <ShieldAlert /> {t('security.confirmTitle')}
-        </h3>
-        {virus && <p className="sec-virus big">{t('security.virus', { name: virus })}</p>}
-        <p>{virus ? t('security.confirmInfected') : t('security.confirmText')}</p>
-        <label className="toggle">
-          <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} autoFocus /> {t('security.ack')}
-        </label>
-        <div className="confirm-actions">
-          <button type="button" className="btn" onClick={onCancel}>
-            {t('common.cancel')}
-          </button>
-          <button type="button" className="btn danger solid" disabled={!ack || busy} onClick={onConfirm}>
-            {t('security.releaseConfirm')}
-          </button>
+    <Portal>
+      <div className="palette-backdrop" onMouseDown={onCancel}>
+        <div className="confirm-dialog panel" role="alertdialog" aria-modal="true" aria-labelledby="rel-title" onMouseDown={(e) => e.stopPropagation()}>
+          <h3 id="rel-title" className="confirm-title">
+            <ShieldAlert /> {t('security.confirmTitle')}
+          </h3>
+          {virus && <p className="sec-virus big">{t('security.virus', { name: virus })}</p>}
+          <p>{virus ? t('security.confirmInfected') : t('security.confirmText')}</p>
+          <label className="toggle">
+            <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} autoFocus /> {t('security.ack')}
+          </label>
+          <div className="confirm-actions">
+            <button type="button" className="btn" onClick={onCancel}>
+              {t('common.cancel')}
+            </button>
+            <button type="button" className="btn danger solid" disabled={!ack || busy} onClick={onConfirm}>
+              {t('security.releaseConfirm')}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </Portal>
   );
 }
