@@ -34,6 +34,7 @@ import { NewCaseButton } from '../components/cases';
 import { VersionPanels } from '../components/VersionDiff';
 import { SummaryEditor } from '../components/editor/SummaryEditor';
 import { canPreview, DownloadLink, MailClassPanel, SecurityBanner } from '../components/MailSecurity';
+import { DocumentViewer } from '../components/viewer/DocumentViewer';
 import { iconFor, MoreMenu, NodeIcon, PageSkeleton, StatusPill, TitleField, Track, useToast } from '../components/ui';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
 import { useT } from '../i18n';
@@ -396,25 +397,6 @@ function OriginalContent({ d }: { d: NodeDetail }) {
   const t = useT();
   const [params] = useSearchParams();
   const hl = params.get('hl');
-  const url = `/api/nodes/${d.node.id}/file`;
-  const mime = d.node.mime ?? '';
-  // Unscanned, suspicious, released and quarantined files are offered as downloads only.
-  const preview = d.node.blob_sha256 && !canPreview(d.node) ? (
-    <div className="download-only">
-      <DownloadLink id={d.node.id} quarantined={d.node.security === 'quarantined'} />
-      <span className="faint">{t('security.noPreview')}</span>
-    </div>
-  ) : d.node.blob_sha256 ? (
-    mime === 'application/pdf' ? (
-      <iframe src={url} title={t('node.original')} />
-    ) : mime.startsWith('image/') ? (
-      <img src={url} alt={t('node.original')} />
-    ) : mime.startsWith('audio/') ? (
-      <audio controls src={url} style={{ width: '100%' }} />
-    ) : mime.startsWith('video/') ? (
-      <video controls src={url} style={{ width: '100%' }} />
-    ) : null
-  ) : null;
   const text = (
     <div>
       {d.pages.length === 0 && <div className="empty">{t('node.noText')}</div>}
@@ -428,13 +410,8 @@ function OriginalContent({ d }: { d: NodeDetail }) {
       ))}
     </div>
   );
-  if (!preview) return text;
-  return (
-    <div className="split">
-      <div className="preview">{preview}</div>
-      {text}
-    </div>
-  );
+  // The viewer keeps risky files download-only (canPreview) and lays out the original next to the text.
+  return <DocumentViewer d={d} hl={hl} text={text} />;
 }
 
 function Connections({ edges, rootId }: { edges: EdgeView[]; rootId: string }) {
