@@ -75,6 +75,19 @@ facts (price, notice period, term, cancel date) and added/removed sentences beco
 and a special right to cancel — the fixed costs use the new price, and Zia asks "keep or
 cancel?" by the cancel deadline.
 
+### Editing notes and documents (pages)
+
+Notes and documents can be edited like in Notion: a block editor (TipTap) with a `/` menu
+(headings, lists, to-dos, quote, callout, divider, code, table), markdown shortcuts and markdown
+paste, drag handles, a format toolbar on selection, and `@` / `[[` links to any document, person or
+note. "New note" opens straight into the editor. Every edit autosaves as a new version (history,
+restore = a new version); two tabs editing the same page get a conflict instead of overwriting each
+other. A document's original file is never changed: its page sits above the original as your
+notes — or, for text, mail and office files, as a working copy of the recognised text. Page text
+is searchable and Zia cites it; `@` links become confirmed links in the graph.
+`GET/PUT /api/nodes/:id/page` (`If-Match: "<version>"`, 409 with the current version),
+`GET /api/nodes/:id/page/versions[/:v]`, `POST /api/nodes/:id/page/restore`, `POST /api/notes`.
+
 ### Spam and unimportant mail
 
 Every e-mail is classified `spam`, `bulk` (newsletters, notifications, promotions) or `normal` from
