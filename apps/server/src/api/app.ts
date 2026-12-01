@@ -13,6 +13,7 @@ import {
   linkInfo,
   listPeople,
   redeemLink,
+  updateProfile,
   login,
   logout,
   MIN_PASSWORD,
@@ -74,8 +75,8 @@ import { attention, brief, cancellationDraft, contracts, giroCodeSvg, ledger, op
 const uuid = z.string().uuid();
 
 /** The language for generated text: the app's explicit choice, else the browser's. */
-const loc = (c: { req: { header: (name: string) => string | undefined } }): Locale =>
-  resolveLocale(c.req.header('x-zettra-locale'), c.req.header('accept-language'));
+const loc = (c: { req: { header: (name: string) => string | undefined }; get?: (k: 'user') => SessionUser | undefined }): Locale =>
+  resolveLocale(c.req.header('x-zettra-locale'), c.get?.('user')?.locale, c.req.header('accept-language'));
 
 class HttpError extends Error {
   constructor(
@@ -175,7 +176,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({
       authEnabled: authOn,
       setupRequired: authOn ? await setupRequired(ctx) : false,
-      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin } : null,
+      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin, locale: user.locale } : null,
     });
   });
 
@@ -209,6 +210,18 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const token = getCookie(c, SESSION_COOKIE);
     if (token) await logout(ctx, token);
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
+    return c.json({ ok: true });
+  });
+
+  /** The signed-in person's settings (name, language). */
+  app.patch('/api/account/profile', async (c) => {
+    const user = c.get('user');
+    if (!user) throw new HttpError(404, 'login is disabled');
+    const input = parse(z.object({ displayName: z.string().max(80).optional(), locale: z.enum(['de', 'en']).nullable().optional() }), await c.req.json());
+    await updateProfile(ctx, user.actor, {
+      ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
+      ...(input.locale !== undefined ? { locale: input.locale } : {}),
+    });
     return c.json({ ok: true });
   });
 
