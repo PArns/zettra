@@ -35,7 +35,7 @@ export function useDropActions() {
       api.setDomain(node.id, key).then((r) => ok(t('dnd.toast.domainSet', { title: name(node), domain: title, count: r.reclassified })), fail);
     const reschedule = (task: DragNode, due: string, when: string) =>
       api.updateTask(task.id, { due }).then(() => ok(t('dnd.toast.moved', { title: name(task), when })), fail);
-    const complete = (task: DragNode) => api.updateTask(task.id, { done: true }).then(() => ok(t('jarvis.feed.doneToast')), fail);
+    const complete = (task: DragNode) => api.updateTask(task.id, { done: true }).then(() => ok(t('zia.feed.doneToast')), fail);
 
     /** Drop onto a case: files become members (`in_case`), nodes are added as confirmed members. */
     const ontoCase = (target: TargetNode): DropSpec => {

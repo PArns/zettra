@@ -4,7 +4,7 @@ import { json, newId, withTenant, type Tx } from '../db/db.js';
 import type { Locale } from '@zettra/core';
 import { tenantActor } from '../bootstrap.js';
 import { inDomainSql } from './domains.js';
-import { taskTitle } from './jarvis.js';
+import { taskTitle } from './assistant.js';
 
 /**
  * Cases ("Vorgänge", design doc §5.7 / §18 #8) assemble themselves from strong links between

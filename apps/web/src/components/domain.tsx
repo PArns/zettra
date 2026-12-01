@@ -43,12 +43,12 @@ export const useDomain = () => useContext(Ctx);
 
 /**
  * Colour per domain, from Zettra's ink palette: deep enough that white text on it stays readable.
- * Privat is jade, Arbeit indigo, Verein terracotta.
+ * Privat is green, Arbeit blue, Verein coral.
  */
 export function domainColor(key: string): string {
   const palette: Record<string, string> = {
     privat: 'oklch(0.52 0.11 165)',
-    arbeit: 'oklch(0.48 0.18 274)',
+    arbeit: 'oklch(0.5 0.17 258)',
     verein: 'oklch(0.55 0.15 42)',
     familie: 'oklch(0.53 0.16 355)',
     nebenjob: 'oklch(0.5 0.09 215)',

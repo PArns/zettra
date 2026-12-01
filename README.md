@@ -1,6 +1,6 @@
 # Zettra
 
-A self-hosted, AI-first **personal document graph** with a Jarvis-style start page. Drop in PDFs,
+A self-hosted, AI-first **personal document graph** with a Zia, its assistant, on the start page. Drop in PDFs,
 scans, photos, handwriting, audio, e-mails — Zettra extracts the text (OCR, handwriting,
 transcription), enriches it with document types, fields, deadlines, topics and tags, links
 everything into a graph, makes it instantly searchable and exposes it to agents. Every machine
@@ -11,11 +11,11 @@ decision is applied automatically and can be corrected in the UI ("automatic fir
 
 ## Status
 
-**Phase 0 + Phase 3 + the first Jarvis features are running end-to-end:**
+**Phase 0 + Phase 3 + the first Zia features are running end-to-end:**
 
 | Area | State |
 | ---- | ----- |
-| Jarvis dashboard | Reminder feed (overdue / today / this week / later) with done, snooze, not-needed; fixed costs; cancellation windows; new links to confirm; spoken morning brief (browser speech) |
+| Zia dashboard | Reminder feed (overdue / today / this week / later) with done, snooze, not-needed; fixed costs; cancellation windows; new links to confirm; spoken morning brief (browser speech) |
 | Ask | Questions answered **with proof**: deadlines, tasks, fixed costs, contracts and spending are computed from extracted facts (SQL); other questions cite document passages — clicking a citation opens the document with the passage highlighted |
 | Paper-to-action | Invoices → pay task with **GiroCode** (scan with your banking app), authority letters → respond, contracts → "cancel or keep?" before the notice deadline (+ cancellation letter draft), appointments from mails; understands "zu zahlen bis", "sofort/heute fällig", "zahlbar innerhalb von 14 Tagen" |
 | Linking & tagging | Organisation nodes from letterheads, documents sharing contract/customer/invoice numbers or file references are linked with evidence, people/orgs mentioned in text, tags — all reviewable, rejected links never come back |
@@ -58,7 +58,7 @@ belong — it stays out; rename a case or set its status and the machine leaves 
 A letter that shares a contract/policy number with an older document is compared with it: changed
 facts (price, notice period, term, cancel date) and added/removed sentences become the evidence of a
 `follows_up` link. Price-change letters are read for old and new price, the date it takes effect
-and a special right to cancel — the fixed costs use the new price, and Jarvis asks "keep or
+and a special right to cancel — the fixed costs use the new price, and Zia asks "keep or
 cancel?" by the cancel deadline.
 
 ### Spam and unimportant mail
@@ -100,7 +100,7 @@ never overwritten by a later run).
 
 `/admin` (sidebar *Super-Admin*): all tenants with usage and cost, the Anthropic key (stored
 encrypted), the Claude model per purpose (default Claude Haiku 5.5), global and per-tenant monthly
-budgets (when reached, Jarvis continues with local models/rules), per-tenant AI policy and the
+budgets (when reached, Zia continues with local models/rules), per-tenant AI policy and the
 Google OAuth app.
 
 - **Sign in as super admin:** the account created in the first-run setup is the super admin —
@@ -142,7 +142,7 @@ packages/core   pure, unit-tested logic: chunking, RRF, German date/field heuris
                 taxonomy, merge planner (user decisions win), enrichment contract
 apps/server     Node 22 + Hono + Kysely + pg-boss — REST API, pipeline worker, folder watcher,
                 model router (OpenAI-compatible endpoints: vLLM, Ollama, TEI, Whisper servers)
-apps/web        React 19 + Vite — Jarvis dashboard + Notion-like workspace
+apps/web        React 19 + Vite — Zia dashboard + Notion-like workspace
 ```
 
 PostgreSQL 18 (pgvector, pg_trgm, RLS) is the single system of record; originals live in a

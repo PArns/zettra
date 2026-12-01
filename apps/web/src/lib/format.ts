@@ -104,11 +104,11 @@ export function fieldValue(f: Pick<Field, 'key' | 'value_text' | 'value_num' | '
 
 export function greeting(date = new Date()): string {
   const h = date.getHours();
-  if (h < 5) return t('jarvis.greeting.night');
-  if (h < 11) return t('jarvis.greeting.morning');
-  if (h < 17) return t('jarvis.greeting.day');
-  if (h < 22) return t('jarvis.greeting.evening');
-  return t('jarvis.greeting.night');
+  if (h < 5) return t('zia.greeting.night');
+  if (h < 11) return t('zia.greeting.morning');
+  if (h < 17) return t('zia.greeting.day');
+  if (h < 22) return t('zia.greeting.evening');
+  return t('zia.greeting.night');
 }
 
 export function confidenceLabel(c: number): string {

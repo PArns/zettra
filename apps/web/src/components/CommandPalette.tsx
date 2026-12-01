@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowRight, Link2, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -32,11 +32,11 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
-  const dq = useDebounced(q.trim(), 120);
+  const dq = useDebounced(q.trim(), 140);
   const { domain } = useDomain();
 
-  const suggest = useQuery({ queryKey: ['suggest', dq], queryFn: () => api.suggest(dq), enabled: dq.length > 0 });
-  const search = useQuery({ queryKey: ['search', dq, domain], queryFn: () => api.search(dq, undefined, domain), enabled: dq.length > 1 });
+  const suggest = useQuery({ queryKey: ['suggest', dq], queryFn: () => api.suggest(dq), enabled: dq.length > 0, placeholderData: keepPreviousData });
+  const search = useQuery({ queryKey: ['search', dq, domain], queryFn: () => api.search(dq, undefined, domain), enabled: dq.length > 1, placeholderData: keepPreviousData });
 
   const items = useMemo<Item[]>(() => {
     const out: Item[] = [];
@@ -75,10 +75,20 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   }, [suggest.data, search.data, t]);
 
   useEffect(() => input.current?.focus(), []);
-  useEffect(() => setSel(0), [dq]);
+  // Keep the focused row while results refresh: follow its id, else fall back to the first row.
+  const selId = useRef<string | null>(null);
+  useEffect(() => {
+    const i = items.findIndex((it) => it.id === selId.current);
+    setSel(i >= 0 ? i : 0);
+  }, [items]);
+  useEffect(() => {
+    selId.current = items[sel]?.id ?? null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel]);
   const focused = items[sel];
   // Key fields and the summary come from the node itself; the card facts from the hit's meta.
-  const preview = useQuery({ queryKey: ['node', focused?.id], queryFn: () => api.node(focused!.id), enabled: !!focused, staleTime: 30_000 });
+  const preview = useQuery({ queryKey: ['node', focused?.id], queryFn: () => api.node(focused!.id), enabled: !!focused, staleTime: 30_000, placeholderData: keepPreviousData });
+  const refreshing = (suggest.isFetching || search.isFetching) && items.length > 0;
 
   const go = (item?: Item) => {
     if (item) navigate(`/n/${item.id}`);
@@ -116,7 +126,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           <span className="kbd">esc</span>
         </div>
         <div className="palette-body">
-          <div className="palette-list" role="listbox">
+          <div className={`palette-list ${refreshing ? 'is-fetching' : ''}`} role="listbox" aria-busy={refreshing}>
             {items.map((item, i) => {
               const header = item.group !== lastGroup ? <div className="palette-group">{item.group}</div> : null;
               lastGroup = item.group;
@@ -148,9 +158,22 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           </div>
           {focused && (
             <aside className="palette-preview" ref={previewRef} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && go(focused)} aria-label={t('palette.preview')}>
-              {d && d.node.id === focused.id ? (
-                <>
-                  <Thumb id={d.node.id} type={d.node.type} kind={d.node.content_kind} available={!!focused.meta?.thumb} className="preview-thumb" />
+              {d ? (
+                <div className={`preview-inner ${d.node.id === focused.id ? '' : 'is-stale'}`}>
+                  <Thumb
+                    key={d.node.id}
+                    id={d.node.id}
+                    type={d.node.type}
+                    kind={d.node.content_kind}
+                    available={!!items.find((it) => it.id === d.node.id)?.meta?.thumb}
+                    className="preview-thumb"
+                    sheet={{
+                      text: d.pages.map((pg) => pg.text).join('\n'),
+                      ...(d.node.type === 'email'
+                        ? { from: d.edges.find((e) => e.kind === 'sender' && e.direction === 'out')?.other_title ?? null, subject: d.node.title }
+                        : {}),
+                    }}
+                  />
                   <div className="preview-kicker">
                     {typeLabel(d.node.type)} · {formatDate(d.node.occurred_at)}
                   </div>
@@ -173,10 +196,10 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
                       <Link2 size={12} /> {t('palette.links', { count: d.edges.length })}
                     </span>
                   </div>
-                  <button type="button" className="btn primary preview-open" onClick={() => go(focused)}>
+                  <button type="button" className="btn primary preview-open" onClick={() => go(items.find((it) => it.id === d.node.id) ?? focused)}>
                     {t('palette.openItem')} <ArrowRight />
                   </button>
-                </>
+                </div>
               ) : (
                 <div className="empty">{t('common.loading')}</div>
               )}

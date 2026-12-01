@@ -78,13 +78,13 @@ export const en: Messages = {
   },
   nav: {
     search: 'Search',
-    jarvis: 'Jarvis',
+    zia: 'Zia',
     inbox: 'Inbox',
     review: 'Review',
     topics: 'Topics',
     topicsEmpty: 'Nothing yet',
     moreTopics: { one: '+ 1 more without documents', other: '+ {count} more without documents' },
-    sectionJarvis: 'Jarvis',
+    sectionZia: 'Zia',
     insights: 'Learning curve',
     connections: 'Connections',
     domainsSetup: 'Domains & learning sources',
@@ -109,7 +109,7 @@ export const en: Messages = {
   upload: {
     stored: { one: '1 file in the inbox', other: '{count} files in the inbox' },
     duplicates: { one: ', 1 already there', other: ', {count} already there' },
-    sorting: '{stored}{duplicates} – Jarvis is sorting …',
+    sorting: '{stored}{duplicates} – Zia is sorting …',
     failed: 'Upload failed: {message}',
   },
   status: {
@@ -119,7 +119,7 @@ export const en: Messages = {
     quarantined: 'Quarantined',
   },
   palette: {
-    placeholder: 'Search or ask Jarvis …',
+    placeholder: 'Search or ask Zia …',
     groupTitle: 'Title matches',
     groupContent: 'In the content',
     allResults: 'All results for “{q}”',
@@ -133,7 +133,7 @@ export const en: Messages = {
     links: { one: '1 connection', other: '{count} connections' },
     took: '{ms} ms',
   },
-  jarvis: {
+  zia: {
     greeting: {
       night: 'Good night',
       morning: 'Good morning',
@@ -146,8 +146,8 @@ export const en: Messages = {
     readAloud: 'Read aloud',
     stop: 'Stop',
     readAloudTitle: 'Read the briefing aloud',
-    askPlaceholder: 'Ask Jarvis – e.g. “When does my phone contract end?”',
-    askPlaceholderShort: 'Ask Jarvis …',
+    askPlaceholder: 'Ask Zia – e.g. “When does my phone contract end?”',
+    askPlaceholderShort: 'Ask Zia …',
     ask: 'Ask',
     thinking: 'Thinking …',
     hints: {
@@ -163,7 +163,7 @@ export const en: Messages = {
       extractive: 'quoted from your documents',
     },
     feed: {
-      title: 'Jarvis reminds you',
+      title: 'Zia reminds you',
       nothingOpen: 'nothing open',
       open: '{count} open',
       empty: 'All done. I pick up new deadlines and tasks from your incoming mail and documents automatically.',
@@ -188,10 +188,10 @@ export const en: Messages = {
       done: 'Done',
       doneToast: 'Done ✓',
       snoozedToast: "I'll remind you tomorrow",
-      dismissedToast: 'Hidden – Jarvis learns from it',
+      dismissedToast: 'Hidden – Zia learns from it',
       giroHint: 'Scan with your banking app – payee, IBAN, amount and reference are filled in.',
       letterTitle: 'Cancellation – draft',
-      letterHint: 'Jarvis never sends anything itself – check the draft and send it yourself.',
+      letterHint: 'Zia never sends anything itself – check the draft and send it yourself.',
     },
     events: {
       title: 'Appointments',
@@ -229,7 +229,7 @@ export const en: Messages = {
       cta: 'Drop it in',
       ctaHint: 'letters, photos, mails, audio',
       notePlaceholder: 'Quick note … (⌘↵ to save)',
-      noteSaved: 'Note saved – Jarvis links it up.',
+      noteSaved: 'Note saved – Zia links it up.',
     },
     system: {
       title: 'System',
@@ -249,7 +249,7 @@ export const en: Messages = {
   },
   inbox: {
     title: 'Inbox',
-    lead: 'Everything that comes in – uploads, scanner folders, forwarded mail. Jarvis sorts it automatically.',
+    lead: 'Everything that comes in – uploads, scanner folders, forwarded mail. Zia sorts it automatically.',
     uploading: 'Uploading …',
     dropzone: 'Drag files here or click',
     dropzoneHint: 'PDFs, photos, mails, audio – it all lands here',
@@ -271,7 +271,7 @@ export const en: Messages = {
   },
   review: {
     title: 'Review',
-    lead: 'Jarvis decides automatically – this is where you correct it. Least certain first.',
+    lead: 'Zia decides automatically – this is where you correct it. Least certain first.',
     keys: 'Keyboard:',
     keyMove: 'move',
     keyYes: 'correct',
@@ -343,7 +343,7 @@ export const en: Messages = {
     attach: 'Attach file',
     linkTo: 'Link …',
     openMap: 'On the map',
-    askJarvis: 'Ask Jarvis',
+    askZia: 'Ask Zia',
     dropHint: 'Drag files or entries here to link them',
     viewMap: 'Map',
     viewList: 'List',
@@ -399,7 +399,7 @@ export const en: Messages = {
       notes: 'Notes for this appointment',
       linkedByYou: 'linked by you',
       auto: 'automatic · {reasons}',
-      noNotes: 'No notes yet. Jarvis links notes, photos or recordings made during or after the appointment automatically.',
+      noNotes: 'No notes yet. Zia links notes, photos or recordings made during or after the appointment automatically.',
       notePlaceholder: 'Note for this appointment …',
       noteSaved: 'Note saved and linked to the appointment',
       invitation: 'Invitation',
@@ -408,7 +408,7 @@ export const en: Messages = {
   },
   connections: {
     title: 'Connections',
-    lead: 'Mailboxes and calendars that Jarvis reads automatically. Each account can be assigned to a domain.',
+    lead: 'Mailboxes and calendars that Zia reads automatically. Each account can be assigned to a domain.',
     googleConnected: 'Google account connected – first sync is running.',
     googleError: 'Google connection failed: {message}',
     connect: 'Connect account',
@@ -522,7 +522,7 @@ export const en: Messages = {
       modelEnrich: 'Model: classify',
       modelAsk: 'Model: answer',
       budgetTotal: 'Total budget / month',
-      budgetHint: 'Once a budget is used up, Jarvis carries on with local models or rules.',
+      budgetHint: 'Once a budget is used up, Zia carries on with local models or rules.',
       keyWorks: 'Key works: {model} replies “{reply}” ({ms} ms, {cost})',
       models: {
         'claude-haiku-5-5': 'Claude Haiku 5.5 (cheap, fast)',
@@ -590,13 +590,13 @@ export const en: Messages = {
   onboarding: {
     domains: {
       title: 'Which areas of life do you have?',
-      sub: 'Jarvis keeps them apart automatically – reminders, fixed costs and search can then be filtered per domain.',
+      sub: 'Zia keeps them apart automatically – reminders, fixed costs and search can then be filtered per domain.',
       customPlaceholder: 'Your own domain, e.g. “House build” …',
       add: 'Add',
       later: 'Later',
     },
     learn: {
-      title: 'What should Jarvis learn from?',
+      title: 'What should Zia learn from?',
       sub: 'These are the strongest signals in your data. Assign them to a domain – they become rules, and everything connected is sorted along with them.',
       empty: "No senders or organisations recognised yet. As soon as mails and documents arrive, I'll suggest them here. You can already add rules below.",
       kinds: {
@@ -621,8 +621,8 @@ export const en: Messages = {
       rulesSaved: 'Rules saved',
     },
     done: {
-      title: 'Done – Jarvis learns along from now on.',
-      sub: 'Every correction counts: when you change the domain of a document, Jarvis re-sorts related entries straight away. You can adjust rules at any time under “Domains”.',
+      title: 'Done – Zia learns along from now on.',
+      sub: 'Every correction counts: when you change the domain of a document, Zia re-sorts related entries straight away. You can adjust rules at any time under “Domains”.',
       start: "Let's go",
     },
     step: 'Step {step} of {total}',
@@ -642,7 +642,7 @@ export const en: Messages = {
     linkTopic: 'Add to topic “{title}”',
     linkTag: 'Tag with “{title}”',
     setDomain: 'Domain: {domain}',
-    ask: 'Ask Jarvis about “{title}”',
+    ask: 'Ask Zia about “{title}”',
     askQuestion: 'What do you know about “{title}”?',
     moveToday: 'Move to today',
     moveWeek: 'Move to this week',
@@ -739,9 +739,9 @@ export const en: Messages = {
   cases: {
     title: 'Cases',
     one: 'Case',
-    lead: 'Jarvis groups what belongs together into cases: mail threads, attachments, documents sharing a contract, customer or file number, appointments with their notes.',
+    lead: 'Zia groups what belongs together into cases: mail threads, attachments, documents sharing a contract, customer or file number, appointments with their notes.',
     filter: 'Status',
-    status: { open: 'Open', waiting: 'Waiting', closed: 'Done', all: 'All', auto: 'Automatic', autoHint: 'Jarvis sets the status from open tasks and recent activity.' },
+    status: { open: 'Open', waiting: 'Waiting', closed: 'Done', all: 'All', auto: 'Automatic', autoHint: 'Zia sets the status from open tasks and recent activity.' },
     statusLabel: 'Case status',
     members: { one: '1 entry', other: '{count} entries' },
     membersWord: { one: 'entry', other: 'entries' },

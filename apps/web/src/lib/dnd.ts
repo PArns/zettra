@@ -15,7 +15,7 @@ export interface DragNode {
   id: string;
   type: string;
   title: string | null;
-  /** Set for tasks dragged out of the Jarvis feed. */
+  /** Set for tasks dragged out of the Zia feed. */
   bucket?: string;
   /** Set for a member dragged out of a case's timeline. */
   caseId?: string;

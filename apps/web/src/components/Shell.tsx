@@ -27,14 +27,14 @@ import { CommandPalette } from './CommandPalette';
 import { domainColor, useDomain } from './domain';
 import { useDropActions } from './drop';
 import { Onboarding } from './Onboarding';
-import { Brand, LanguageSwitch } from './ui';
+import { Ambient, Brand, LanguageSwitch } from './ui';
 import { AccountRow } from './AuthGate';
 import { useUpload } from './useUpload';
 
 const navClass = ({ isActive }: { isActive: boolean }) => `nav-item ${isActive ? 'active' : ''}`;
 
 /**
- * The frame: a paper "index" sidebar (brand, command bar, domain tabs, navigation, language) next
+ * The frame: a floating glass sidebar (brand, command bar, domain tabs, navigation, language) next
  * to a full-bleed page. Below 860 px the sidebar is a drawer, with a slim top bar and a bottom tab
  * bar. It also owns the global file drop (into the inbox) and the hint pill that names what a drop
  * will do.
@@ -124,13 +124,14 @@ export function Shell({ children }: { children: ReactNode }) {
   const reviewPending = dash.data?.reviewPending ?? 0;
   const rootTopics = (topics.data ?? []).filter((tp) => !tp.parent_id && tp.count > 0);
   const emptyTopics = (topics.data ?? []).filter((tp) => !tp.parent_id && tp.count === 0);
-  const isJarvis = location.pathname === '/';
+  const isZia = location.pathname === '/';
 
   const bannerText =
     drag.hint ?? (drag.mode === 'files' ? t('dnd.filesInbox') : drag.mode === 'task' ? t('dnd.taskIdle') : drag.mode === 'member' ? t('cases.drop.memberIdle') : drag.mode === 'node' ? t('dnd.nodeIdle') : null);
 
   return (
-    <div className={`app ${isJarvis ? 'is-jarvis' : ''}`}>
+    <div className={`app ${isZia ? 'is-zia' : ''}`}>
+      <Ambient />
       {drawer && <button type="button" className="sb-backdrop" aria-label={t('nav.closeMenu')} onClick={() => setDrawer(false)} />}
       <aside className={`sidebar ${drawer ? 'open' : ''}`} aria-label="Zettra">
         <div className="sb-brand">
@@ -162,7 +163,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <nav className="sb-nav">
           <div className="sb-group">
             <NavLink to="/" end className={navClass}>
-              <Sparkles /> <span className="label">{t('nav.jarvis')}</span>
+              <Sparkles /> <span className="label">{t('nav.zia')}</span>
             </NavLink>
             <InboxLink ingesting={ingesting} />
             <NavLink to="/review" className={navClass}>
@@ -194,7 +195,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="sb-group">
-            <div className="sb-label">{t('nav.sectionJarvis')}</div>
+            <div className="sb-label">{t('nav.sectionZia')}</div>
             <NavLink to="/insights" className={navClass}>
               <TrendingUp /> <span className="label">{t('nav.insights')}</span>
             </NavLink>
@@ -241,7 +242,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <main className="main">{children}</main>
 
       <nav className="tabbar" aria-label={t('nav.workspace')}>
-        <TabLink to="/" icon={Sparkles} label={t('nav.jarvis')} end />
+        <TabLink to="/" icon={Sparkles} label={t('nav.zia')} end />
         <TabLink to="/inbox" icon={Inbox} label={t('nav.inbox')} />
         <TabLink to="/calendar" icon={CalendarDays} label={t('nav.calendar')} />
         <TabLink to="/review" icon={ListChecks} label={t('nav.review')} badge={reviewPending} />

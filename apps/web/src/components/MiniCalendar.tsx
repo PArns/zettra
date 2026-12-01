@@ -8,7 +8,7 @@ import { addDays, CAL_KINDS, groupByDay, parseYmd, startOfWeek, today } from '..
 import { CalendarItem } from './CalendarItem';
 import { useDomain } from './domain';
 
-/** Two weeks on the Jarvis page: a dot per item kind and day; a day opens its items inline. */
+/** Two weeks on the Zia page: a dot per item kind and day; a day opens its items inline. */
 export function MiniCalendar() {
   const t = useT();
   const { domain } = useDomain();

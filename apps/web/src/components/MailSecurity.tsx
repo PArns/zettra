@@ -80,7 +80,7 @@ export function MailClassPanel({ d }: { d: NodeDetail }) {
       <div className="mail-actions">
         <div className="seg">
           {(['normal', 'bulk', 'spam'] as const).map((c) => (
-            <button key={c} type="button" className={cls === c ? 'on strong' : ''} disabled={set.isPending} onClick={() => set.mutate(c)}>
+            <button key={c} type="button" className={(set.isPending ? set.variables : cls) === c ? 'on strong' : ''} disabled={set.isPending} onClick={() => set.mutate(c)}>
               {t(`mail.set.${c}`)}
             </button>
           ))}

@@ -3,7 +3,7 @@ import type { Actor, AppContext } from '../context.js';
 import { withTenant } from '../db/db.js';
 import type { Locale } from '@zettra/core';
 import { inDomainSql } from './domains.js';
-import { taskTitle } from './jarvis.js';
+import { taskTitle } from './assistant.js';
 
 /** Date fields that are deadlines in their own right (design doc §6.4 "Fristen"). */
 const DEADLINE_KEYS = ['due_date', 'response_deadline', 'cancel_by', 'contract_end'] as const;

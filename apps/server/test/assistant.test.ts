@@ -5,7 +5,7 @@ import { runPipeline } from '../src/pipeline/pipeline.js';
 import { ask } from '../src/services/ask.js';
 import { applyLearning, chooseDomains, learningSuggestions, listDomains, setDomain } from '../src/services/domains.js';
 import { ingest } from '../src/services/ingest.js';
-import { attention, brief, contracts, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../src/services/jarvis.js';
+import { attention, brief, contracts, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../src/services/assistant.js';
 import { getNode } from '../src/services/nodes.js';
 import { makeEml, setupTestApp } from './helpers.js';
 
@@ -22,7 +22,7 @@ const isoIn = (days: number) => {
 const dmy = (d: Date) => `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`;
 
 beforeAll(async () => {
-  ({ ctx, actor, close } = await setupTestApp('jarvis', { MCP_TOKEN }));
+  ({ ctx, actor, close } = await setupTestApp('assistant', { MCP_TOKEN }));
 });
 afterAll(async () => {
   await close?.();

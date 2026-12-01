@@ -11,13 +11,13 @@ import { upcomingEvents } from './connectors/calendar.js';
 import { getCase, listCases } from './services/cases.js';
 import { domainIdForKey, inDomainSql, listDomains, setDomain } from './services/domains.js';
 import { ingest } from './services/ingest.js';
-import { attention, contracts, ledger, openTasks, updateTask } from './services/jarvis.js';
+import { attention, contracts, ledger, openTasks, updateTask } from './services/assistant.js';
 import { getNode, neighbors, reviewEdge, reviewQueue } from './services/nodes.js';
 import { search } from './services/search.js';
 
 /**
  * MCP server (design doc §10): agents use Zettra as memory. Reads are direct; writes made by
- * agents land as `origin = 'agent'`, `unreviewed` — in the same review queue as Jarvis's own
+ * agents land as `origin = 'agent'`, `unreviewed` — in the same review queue as Zia's own
  * suggestions, so their trust is earned via the acceptance rate (design doc §18 #9).
  */
 function buildServer(ctx: AppContext, actor: Actor): McpServer {

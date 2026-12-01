@@ -57,18 +57,46 @@ export function Highlighted({ text }: { text: string }) {
 }
 
 /**
- * Zettra's mark: an index slip in ink indigo with a folded corner, and a marigold thread running
- * between two notes in the shape of a Z (filed paper, and the links Jarvis draws between them).
+ * Zettra's mark: a drop of glass (a squircle filled turquoise → blue, with a specular highlight)
+ * and a white thread running between two notes in the shape of a Z: the links Zia draws.
+ * The favicon in index.html is the same drawing.
  */
 export function BrandMark({ className = 'brand-mark' }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 32 32" aria-hidden="true">
-      <path d="M7 2.5h13.5l9 9V25a4.5 4.5 0 0 1-4.5 4.5H7A4.5 4.5 0 0 1 2.5 25V7A4.5 4.5 0 0 1 7 2.5z" fill="#4B3FD6" />
-      <path d="M20.5 2.5V8a3.5 3.5 0 0 0 3.5 3.5h5.5z" fill="#fff" fillOpacity=".38" />
-      <path d="M9 12.5h10.5L9 21.5h12" fill="none" stroke="#F2B035" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="9" cy="12.5" r="2.4" fill="#fff" />
-      <circle cx="21" cy="21.5" r="2.4" fill="#fff" />
+      <defs>
+        <linearGradient id="zm-fill" x1="4" y1="2" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#2FD4C8" />
+          <stop offset=".55" stopColor="#1E9BEF" />
+          <stop offset="1" stopColor="#2F5BEA" />
+        </linearGradient>
+        <linearGradient id="zm-shine" x1="16" y1="1" x2="16" y2="17" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#fff" stopOpacity=".55" />
+          <stop offset="1" stopColor="#fff" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path d="M16 1.5c9.2 0 14.5 5.3 14.5 14.5S25.2 30.5 16 30.5 1.5 25.2 1.5 16 6.8 1.5 16 1.5z" fill="url(#zm-fill)" />
+      <path d="M16 2.6c6.4 0 11.2 2.3 12.9 7.4C25 8.6 20.7 8 16 8S7 8.6 3.1 10C4.8 4.9 9.6 2.6 16 2.6z" fill="url(#zm-shine)" />
+      <path d="M10 11.5h11L10.5 21h11.5" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="10" cy="11.5" r="2.3" fill="#fff" />
+      <circle cx="22" cy="21" r="2.3" fill="#fff" />
     </svg>
+  );
+}
+
+/**
+ * The living background behind the glass: slow turquoise and blue light under a fine dot grid.
+ * Purely decorative; motion stops under prefers-reduced-motion.
+ */
+export function Ambient() {
+  return (
+    <div className="ambient" aria-hidden="true">
+      <span />
+      <span />
+      <span />
+      <span />
+      <i />
+    </div>
   );
 }
 
@@ -125,6 +153,22 @@ export function LanguageSwitch() {
         <button key={l} type="button" className={l === locale ? 'on' : ''} aria-pressed={l === locale} onClick={() => setLocale(l)} lang={l}>
           {l.toUpperCase()}
         </button>
+      ))}
+    </div>
+  );
+}
+
+/** A page-shaped placeholder while the first data loads: title, a line and a few rows. */
+export function PageSkeleton() {
+  const t = useT();
+  return (
+    <div className="page" aria-busy="true">
+      <span className="sr-only">{t('common.loading')}</span>
+      <span className="skeleton" style={{ width: 44, height: 44, borderRadius: 14 }} />
+      <span className="skeleton" style={{ width: 'min(420px, 80%)', height: 38, margin: '16px 0 12px' }} />
+      <span className="skeleton" style={{ width: 'min(620px, 95%)', height: 16, marginBottom: 28 }} />
+      {[0, 1, 2, 3, 4].map((i) => (
+        <span key={i} className="skeleton skeleton-row" style={{ opacity: 1 - i * 0.15 }} />
       ))}
     </div>
   );

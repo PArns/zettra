@@ -67,7 +67,7 @@ import {
   setDomain,
   updateDomainRules,
 } from '../services/domains.js';
-import { attention, brief, cancellationDraft, contracts, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../services/jarvis.js';
+import { attention, brief, cancellationDraft, contracts, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../services/assistant.js';
 
 const uuid = z.string().uuid();
 
@@ -283,7 +283,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   // ---- MCP (agents) ------------------------------------------------------------------------
   app.all('/mcp', (c) => handleMcp(ctx, actor, c.req.raw));
 
-  // ---- Jarvis ------------------------------------------------------------------------------
+  // ---- Zia ------------------------------------------------------------------------------
   const domainOf = async (key: string | undefined) =>
     key && key !== 'all' ? withTenant(ctx.db, actor.tenantId, (tx) => domainIdForKey(tx, key)) : undefined;
 

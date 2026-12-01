@@ -14,7 +14,7 @@ import { withTenant } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { chooseDomains, reclassifyAll } from '../src/services/domains.js';
 import { ingest } from '../src/services/ingest.js';
-import { attention, openTasks } from '../src/services/jarvis.js';
+import { attention, openTasks } from '../src/services/assistant.js';
 import { getNode } from '../src/services/nodes.js';
 import { setupTestApp } from './helpers.js';
 

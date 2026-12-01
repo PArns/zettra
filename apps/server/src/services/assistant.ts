@@ -8,7 +8,7 @@ import { inDomainSql } from './domains.js';
 import { upcomingEvents } from '../connectors/calendar.js';
 
 /**
- * Jarvis: the proactive layer on top of the graph — what needs attention, what it costs, what
+ * Zia: the proactive layer on top of the graph — what needs attention, what it costs, what
  * changed — instead of document lists (design doc §18).
  */
 
@@ -229,7 +229,7 @@ export async function contracts(ctx: AppContext, actor: Actor, domainId?: string
   });
 }
 
-/** New machine-made connections the user may want to glance at ("Jarvis hat verknüpft …"). */
+/** New machine-made connections the user may want to glance at ("Zia hat verknüpft …"). */
 export async function recentLinks(ctx: AppContext, actor: Actor, limit = 6, domainId?: string) {
   return withTenant(ctx.db, actor.tenantId, async (tx) =>
     (

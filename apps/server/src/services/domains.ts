@@ -389,7 +389,7 @@ export interface LearningSuggestion {
 }
 
 /**
- * "What can Jarvis learn from?" — the strongest signals in the existing graph (frequent e-mail
+ * "What can Zia learn from?" — the strongest signals in the existing graph (frequent e-mail
  * domains, organisations, people, tags), each with the current guess. The user turns them into
  * rules with one click.
  */

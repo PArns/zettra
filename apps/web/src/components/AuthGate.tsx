@@ -5,7 +5,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, api, type AuthStatus } from '../api';
 import { formatDate } from '../lib/format';
 import { useT } from '../i18n';
-import { Brand, LanguageSwitch, useToast } from './ui';
+import { Ambient, Brand, LanguageSwitch, useToast } from './ui';
 
 /**
  * Shows first-run setup or the sign-in screen until there is a session; renders the app after.
@@ -47,6 +47,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
 function AuthCard({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
   return (
     <div className="onboarding-backdrop auth-backdrop">
+      <Ambient />
       <div className="onboarding glass auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
         <div className="ob-top">
           <Brand />
