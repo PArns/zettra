@@ -2,8 +2,25 @@ import { calendarView } from '../services/calendar-view.js';
 import { messages } from '../i18n.js';
 import { setMailClass } from '../services/mail.js';
 import { thumbnail } from '../services/thumbs.js';
+import {
+  addUser,
+  changePassword,
+  completeSetup,
+  login,
+  logout,
+  MIN_PASSWORD,
+  SESSION_COOKIE,
+  SESSION_DAYS,
+  sessionUser,
+  setupRequired,
+  type SessionUser,
+} from '../services/auth.js';
 import { builtinTitle, EDGE_KINDS, MAIL_CLASSES, resolveLocale, type Locale } from '@zettra/core';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono } from 'hono';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
 import { sql } from 'kysely';
@@ -70,17 +87,130 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
 /** Content types a browser could execute; served as downloads in a sandbox only. */
 const ACTIVE_CONTENT = /^(text\/html|application\/xhtml|image\/svg|text\/xml|application\/xml|application\/javascript|text\/javascript)/i;
 
+/** First-run setup code: fixed via ZETTRA_SETUP_CODE or random per process, printed to the log. */
+let setupCode: string | undefined;
+export function firstRunSetupCode(ctx: AppContext): string {
+  setupCode ??= ctx.config.ZETTRA_SETUP_CODE ?? randomBytes(6).toString('hex').replace(/(.{4})(.{4})(.{4})/, '$1-$2-$3');
+  return setupCode;
+}
+
 /**
- * REST API for the debug UI and the product UI. SPEC-GAP: authentication — v1 binds to
- * localhost and acts as the default tenant's owner (`actor`).
+ * REST API for the product UI. With ZETTRA_AUTH=on (the default) every /api route except health,
+ * the auth routes and the token-guarded admin API needs a session; the acting tenant/user comes
+ * from the session through an async context, so handlers simply use `actor`.
  */
-export function createApi(ctx: AppContext, actor: Actor): Hono {
-  const app = new Hono();
+export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variables: { user?: SessionUser } }> {
+  const app = new Hono<{ Variables: { user?: SessionUser } }>();
+  const current = new AsyncLocalStorage<Actor>();
+  const actor: Actor = {
+    get tenantId() {
+      return (current.getStore() ?? defaultActor).tenantId;
+    },
+    get userId() {
+      return (current.getStore() ?? defaultActor).userId;
+    },
+    get spaceId() {
+      return (current.getStore() ?? defaultActor).spaceId;
+    },
+  };
+  const authOn = ctx.config.ZETTRA_AUTH === 'on';
+  const secureCookie = (c: { req: { url: string; header: (n: string) => string | undefined } }) =>
+    c.req.url.startsWith('https:') || c.req.header('x-forwarded-proto') === 'https' || (ctx.config.PUBLIC_URL ?? '').startsWith('https:');
+  const clientIp = (c: Parameters<typeof getConnInfo>[0]) => {
+    try {
+      return getConnInfo(c).remote.address ?? 'unknown';
+    } catch {
+      return 'local';
+    }
+  };
 
   app.onError((err, c) => {
     if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
     console.error('[api]', err);
     return c.json({ error: 'internal error' }, 500);
+  });
+
+  // ---- authentication --------------------------------------------------------------------
+  const PUBLIC = new Set(['/api/health', '/api/auth/status', '/api/auth/login', '/api/auth/setup', '/api/auth/logout']);
+  app.use('/api/*', async (c, next) => {
+    if (!authOn) return current.run(defaultActor, next);
+    const path = c.req.path;
+    if (path.startsWith('/api/admin')) return next(); // own bearer token
+    // Mutating requests must come from this origin (the session cookie is SameSite=Lax as well).
+    const origin = c.req.header('origin');
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && origin && new URL(origin).host !== new URL(c.req.url).host && origin !== ctx.config.PUBLIC_URL) {
+      return c.json({ error: 'cross-origin request refused' }, 403);
+    }
+    const user = await sessionUser(ctx, getCookie(c, SESSION_COOKIE));
+    if (user) c.set('user', user);
+    if (PUBLIC.has(path)) return user ? current.run(user.actor, next) : next();
+    if (!user) return c.json({ error: 'unauthorized' }, 401);
+    return current.run(user.actor, next);
+  });
+
+  app.get('/api/auth/status', async (c) => {
+    const user = c.get('user');
+    return c.json({
+      authEnabled: authOn,
+      setupRequired: authOn ? await setupRequired(ctx) : false,
+      user: user ? { email: user.email, displayName: user.displayName, role: user.role } : null,
+    });
+  });
+
+  const openSession = (c: Parameters<typeof setCookie>[0], token: string) =>
+    setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: 'Lax', secure: secureCookie(c), path: '/', maxAge: SESSION_DAYS * 86_400 });
+
+  app.post('/api/auth/setup', async (c) => {
+    if (!authOn || !(await setupRequired(ctx))) throw new HttpError(404, 'setup is already done');
+    const input = parse(
+      z.object({ code: z.string().min(1).max(40), email: z.email().max(200), password: z.string().min(MIN_PASSWORD).max(200), displayName: z.string().max(80).optional() }),
+      await c.req.json(),
+    );
+    const a = Buffer.from(input.code.trim().toLowerCase());
+    const b = Buffer.from(firstRunSetupCode(ctx).toLowerCase());
+    if (a.length !== b.length || !timingSafeEqual(a, b)) throw new HttpError(403, 'wrong setup code');
+    if (!(await completeSetup(ctx, defaultActor, input))) throw new HttpError(404, 'setup is already done');
+    const r = await login(ctx, { email: input.email, password: input.password, ip: clientIp(c), ...(c.req.header('user-agent') ? { userAgent: c.req.header('user-agent')! } : {}) });
+    if ('token' in r) openSession(c, r.token);
+    return c.json({ ok: true }, 201);
+  });
+
+  app.post('/api/auth/login', async (c) => {
+    const input = parse(z.object({ email: z.string().min(1).max(200), password: z.string().min(1).max(200) }), await c.req.json());
+    const r = await login(ctx, { email: input.email, password: input.password, ip: clientIp(c), ...(c.req.header('user-agent') ? { userAgent: c.req.header('user-agent')! } : {}) });
+    if ('error' in r) return c.json({ error: r.error === 'throttled' ? 'too many attempts, try again later' : 'wrong e-mail or password' }, r.error === 'throttled' ? 429 : 401);
+    openSession(c, r.token);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/auth/logout', async (c) => {
+    const token = getCookie(c, SESSION_COOKIE);
+    if (token) await logout(ctx, token);
+    deleteCookie(c, SESSION_COOKIE, { path: '/' });
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/account/password', async (c) => {
+    const user = c.get('user');
+    if (!user) throw new HttpError(404, 'login is disabled');
+    const input = parse(z.object({ current: z.string().min(1).max(200), next: z.string().min(MIN_PASSWORD).max(200) }), await c.req.json());
+    if (!(await changePassword(ctx, user.actor.userId, input.current, input.next))) throw new HttpError(403, 'current password is wrong');
+    // The password change ended all sessions — open a fresh one for this browser.
+    const r = await login(ctx, { email: user.email, password: input.next, ip: clientIp(c) });
+    if ('token' in r) openSession(c, r.token);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/account/users', async (c) => {
+    const user = c.get('user');
+    if (!user || user.role !== 'owner') throw new HttpError(403, 'only owners can add users');
+    const input = parse(
+      z.object({ email: z.email().max(200), password: z.string().min(MIN_PASSWORD).max(200), displayName: z.string().max(80).optional(), role: z.enum(['owner', 'member']).default('member') }),
+      await c.req.json(),
+    );
+    const id = await addUser(ctx, user.actor, { email: input.email, password: input.password, role: input.role, ...(input.displayName ? { displayName: input.displayName } : {}) });
+    if (!id) throw new HttpError(400, 'e-mail is already in use');
+    return c.json({ id }, 201);
   });
 
   app.get('/api/health', async (c) => {

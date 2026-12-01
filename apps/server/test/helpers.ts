@@ -18,7 +18,7 @@ export async function setupTestApp(name: string, env: Record<string, string> = {
   const url = new URL(BASE_URL);
   url.pathname = `/${dbName}`;
   const dataDir = await mkdtemp(join(tmpdir(), 'zettra-test-'));
-  const config = loadConfig({ DATABASE_URL: url.toString(), DATA_DIR: dataDir, ...env } as NodeJS.ProcessEnv);
+  const config = loadConfig({ DATABASE_URL: url.toString(), DATA_DIR: dataDir, ZETTRA_AUTH: 'off', ...env } as NodeJS.ProcessEnv);
   return createAppContext(config);
 }
 

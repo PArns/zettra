@@ -27,6 +27,7 @@ import { domainColor, useDomain } from './domain';
 import { useDropActions } from './drop';
 import { Onboarding } from './Onboarding';
 import { Brand, LanguageSwitch } from './ui';
+import { AccountRow } from './AuthGate';
 import { useUpload } from './useUpload';
 
 const navClass = ({ isActive }: { isActive: boolean }) => `nav-item ${isActive ? 'active' : ''}`;
@@ -211,6 +212,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </nav>
 
+        <AccountRow />
         <div className="sb-foot">
           <span className="sb-foot-label">
             <Globe /> {t('common.language')}

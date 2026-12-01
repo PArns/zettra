@@ -26,6 +26,26 @@ export interface AppUserTable {
   display_name: Generated<string>;
   role: Generated<string>;
   created_at: DefaultTimestamp;
+  last_login_at: Timestamp | null;
+}
+
+export interface CredentialTable {
+  email: string;
+  user_id: string;
+  tenant_id: string;
+  password_hash: string;
+  created_at: DefaultTimestamp;
+  updated_at: DefaultTimestamp;
+}
+
+export interface SessionTable {
+  token_hash: string;
+  user_id: string;
+  tenant_id: string;
+  created_at: DefaultTimestamp;
+  last_seen_at: DefaultTimestamp;
+  expires_at: Timestamp;
+  user_agent: string | null;
 }
 
 export interface SpaceTable {
@@ -195,4 +215,6 @@ export interface DB {
   model_run: ModelRunTable;
   account: AccountTable;
   platform_setting: PlatformSettingTable;
+  credential: CredentialTable;
+  session: SessionTable;
 }

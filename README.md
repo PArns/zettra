@@ -123,7 +123,19 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Open <http://localhost:4000>. Files dropped into `./data/inbox` are ingested automatically.
+Open <http://localhost:4000>. On first start Zettra asks you to create your account with a
+one-time setup code from the log:
+
+```bash
+docker compose logs zettra | grep "setup code"
+```
+
+Files dropped into `./data/inbox` are ingested automatically.
+
+**Login:** the web UI and REST API need a session (scrypt-hashed passwords, httpOnly
+`SameSite=Lax` cookie, throttled wrong passwords, cross-origin writes refused). Owners add further
+people under *Account* in the sidebar. MCP and the super admin keep their own bearer tokens.
+`ZETTRA_AUTH=off` disables login — only for tests or a fully trusted network.
 
 With an NVIDIA GPU, add the local model services (LLM + embeddings via Ollama, PaddleOCR-VL via
 vLLM, Whisper via speaches):

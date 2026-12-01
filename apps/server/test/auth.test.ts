@@ -1,0 +1,100 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApi } from '../src/api/app.js';
+import { createTenant } from '../src/bootstrap.js';
+import type { Actor, AppContext } from '../src/context.js';
+import { addUser } from '../src/services/auth.js';
+import { ingest } from '../src/services/ingest.js';
+import { setupTestApp } from './helpers.js';
+
+let ctx: AppContext;
+let actor: Actor;
+let close: () => Promise<void>;
+const CODE = 'abcd-1234-efgh';
+
+beforeAll(async () => {
+  ({ ctx, actor, close } = await setupTestApp('auth', { ZETTRA_AUTH: 'on', ZETTRA_SETUP_CODE: CODE }));
+});
+afterAll(async () => {
+  await close?.();
+});
+
+const api = () => createApi(ctx, actor);
+const json = (body: unknown, cookie?: string, extra: Record<string, string> = {}) => ({
+  method: 'POST',
+  headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}), ...extra },
+  body: JSON.stringify(body),
+});
+const cookieOf = (res: Response) => res.headers.get('set-cookie')?.split(';')[0] ?? '';
+
+describe('login', () => {
+  let owner = '';
+
+  it('everything but status/login/setup needs a session; setup needs the code from the log', async () => {
+    expect((await api().request('/api/tasks')).status).toBe(401);
+    expect((await api().request('/api/nodes/00000000-0000-0000-0000-000000000000/file')).status).toBe(401);
+    const status = (await (await api().request('/api/auth/status')).json()) as { setupRequired: boolean; user: unknown };
+    expect(status).toMatchObject({ setupRequired: true, user: null });
+
+    expect((await api().request('/api/auth/setup', json({ code: 'wrong-code-0000', email: 'alex@example.org', password: 'correct horse battery' }))).status).toBe(403);
+    expect((await api().request('/api/auth/setup', json({ code: CODE, email: 'alex@example.org', password: 'short' }))).status).toBe(400);
+    const res = await api().request('/api/auth/setup', json({ code: CODE, email: 'Alex@Example.org', password: 'correct horse battery', displayName: 'Alex' }));
+    expect(res.status).toBe(201);
+    owner = cookieOf(res);
+    expect(owner).toMatch(/^zettra_session=/);
+    expect(res.headers.get('set-cookie')).toMatch(/HttpOnly/i);
+    expect(res.headers.get('set-cookie')).toMatch(/SameSite=Lax/i);
+    // Setup cannot be repeated.
+    expect((await api().request('/api/auth/setup', json({ code: CODE, email: 'eve@example.org', password: 'another long password' }))).status).toBe(404);
+  });
+
+  it('a session acts as its user; logout ends it', async () => {
+    expect((await api().request('/api/tasks', { headers: { cookie: owner } })).status).toBe(200);
+    const me = (await (await api().request('/api/auth/status', { headers: { cookie: owner } })).json()) as { user: { email: string; role: string } };
+    expect(me.user).toMatchObject({ email: 'alex@example.org', role: 'owner' });
+    const login = await api().request('/api/auth/login', json({ email: 'alex@example.org', password: 'correct horse battery' }));
+    const second = cookieOf(login);
+    expect((await api().request('/api/auth/logout', json({}, second))).status).toBe(200);
+    expect((await api().request('/api/tasks', { headers: { cookie: second } })).status).toBe(401);
+    expect((await api().request('/api/tasks', { headers: { cookie: owner } })).status).toBe(200);
+  });
+
+  it('refuses cross-origin writes even with a valid session', async () => {
+    const res = await api().request('/api/inbox/note', json({ text: 'x' }, owner, { origin: 'https://evil.example' }));
+    expect(res.status).toBe(403);
+    expect((await api().request('http://localhost/api/inbox/note', json({ text: 'Notiz' }, owner, { origin: 'http://localhost' }))).status).toBe(201);
+  });
+
+  it('owners add users; members cannot; a password change ends other sessions', async () => {
+    const add = await api().request('/api/account/users', json({ email: 'kim@example.org', password: 'kims long password', role: 'member' }, owner));
+    expect(add.status).toBe(201);
+    const kim = cookieOf(await api().request('/api/auth/login', json({ email: 'kim@example.org', password: 'kims long password' })));
+    expect((await api().request('/api/tasks', { headers: { cookie: kim } })).status).toBe(200);
+    expect((await api().request('/api/account/users', json({ email: 'x@example.org', password: 'xxxxxxxxxxxx' }, kim))).status).toBe(403);
+
+    const kim2 = cookieOf(await api().request('/api/auth/login', json({ email: 'kim@example.org', password: 'kims long password' })));
+    const changed = await api().request('/api/account/password', json({ current: 'kims long password', next: 'kims new long password' }, kim));
+    expect(changed.status).toBe(200);
+    expect((await api().request('/api/tasks', { headers: { cookie: kim2 } })).status).toBe(401);
+    expect((await api().request('/api/tasks', { headers: { cookie: cookieOf(changed) } })).status).toBe(200);
+  });
+
+  it('a user of another tenant never sees this tenant’s documents', async () => {
+    const note = await ingest(ctx, actor, { bytes: new TextEncoder().encode('Geheime Notiz Alpha'), filename: 'a.md', source: 'note', type: 'note' });
+    const other = await createTenant(ctx.db, 'Andere Firma');
+    await addUser(ctx, other, { email: 'bob@other.example', password: 'bobs long password', role: 'owner' });
+    const bob = cookieOf(await api().request('/api/auth/login', json({ email: 'bob@other.example', password: 'bobs long password' })));
+    expect((await api().request(`/api/nodes/${note.nodeId}`, { headers: { cookie: bob } })).status).toBe(404);
+    // Bob sees his own tenant's built-in topics and domains, but none of Alex's content.
+    const list = (await (await api().request('/api/nodes', { headers: { cookie: bob } })).json()) as Array<{ id: string; type: string }>;
+    expect(list.some((n) => n.id === note.nodeId || n.type === 'note')).toBe(false);
+    const search = (await (await api().request('/api/search?q=Geheime%20Notiz', { headers: { cookie: bob } })).json()) as { hits: unknown[] };
+    expect(search.hits).toHaveLength(0);
+    expect((await api().request(`/api/nodes/${note.nodeId}`, { headers: { cookie: owner } })).status).toBe(200);
+  });
+
+  it('throttles repeated wrong passwords', async () => {
+    let last = 0;
+    for (let i = 0; i < 11; i++) last = (await api().request('/api/auth/login', json({ email: 'alex@example.org', password: `wrong-${i}` }))).status;
+    expect(last).toBe(429);
+  });
+});

@@ -17,6 +17,10 @@ const schema = z.object({
   INBOX_DIR: z.string().optional(),
   WEB_DIST_DIR: z.string().optional(),
   MAX_UPLOAD_MB: z.coerce.number().default(512),
+  /** Login for the web UI and REST API. "off" only for tests or a trusted single-user network. */
+  ZETTRA_AUTH: z.enum(['on', 'off']).default('on'),
+  /** Optional fixed first-run setup code; otherwise a random one is printed to the log at startup. */
+  ZETTRA_SETUP_CODE: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
 
   // Virus scanning: a clamd container (TCP INSTREAM). Without it only the built-in heuristics run.
   CLAMAV_HOST: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),

@@ -6,6 +6,7 @@ import '@fontsource-variable/fraunces/wght.css';
 import '@fontsource-variable/fraunces/wght-italic.css';
 import '@fontsource-variable/instrument-sans/wght.css';
 import '@fontsource-variable/jetbrains-mono/wght.css';
+import { AuthGate } from './components/AuthGate';
 import { DomainProvider } from './components/domain';
 import { Shell } from './components/Shell';
 import { ToastProvider } from './components/ui';
@@ -52,6 +53,7 @@ createRoot(document.getElementById('root')!).render(
       <LocaleSync />
       <ToastProvider>
         <BrowserRouter>
+          <AuthGate>
           <DomainProvider>
           <Shell>
             <Routes>
@@ -70,6 +72,7 @@ createRoot(document.getElementById('root')!).render(
             </Routes>
           </Shell>
           </DomainProvider>
+          </AuthGate>
         </BrowserRouter>
       </ToastProvider>
     </QueryClientProvider>

@@ -314,6 +314,12 @@ export interface AdminOverview {
   system: { av?: { configured: boolean; ok: boolean; version?: string; error?: string; required?: boolean }; dbSizeBytes: number; jobs: Array<{ name: string; state: string; n: number }>; models: Record<string, ModelInfo> };
 }
 
+export interface AuthStatus {
+  authEnabled: boolean;
+  setupRequired: boolean;
+  user: { email: string; displayName: string; role: string } | null;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -328,6 +334,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set('x-zettra-locale', currentLocale());
   const res = await fetch(path, { ...init, headers });
+  // An ended session (logout elsewhere, password change, expiry) sends the UI back to the login.
+  if (res.status === 401 && !path.startsWith('/api/auth/')) window.dispatchEvent(new Event('zettra:unauthorized'));
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`;
     try {
@@ -445,6 +453,12 @@ export const api = {
   setDomain: (nodeId: string, domain: string) => request<{ reclassified: number }>(`/api/nodes/${nodeId}/domain`, { method: 'POST', ...jsonBody({ domain }) }),
   onboarding: () => request<{ domainsDone: boolean }>('/api/onboarding'),
   completeOnboarding: () => request<{ ok: true }>('/api/onboarding/complete', { method: 'POST' }),
+  authStatus: () => request<AuthStatus>('/api/auth/status'),
+  setup: (input: { code: string; email: string; password: string; displayName?: string }) => request<{ ok: true }>('/api/auth/setup', { method: 'POST', ...jsonBody(input) }),
+  login: (email: string, password: string) => request<{ ok: true }>('/api/auth/login', { method: 'POST', ...jsonBody({ email, password }) }),
+  logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST', ...jsonBody({}) }),
+  changePassword: (current: string, next: string) => request<{ ok: true }>('/api/account/password', { method: 'POST', ...jsonBody({ current, next }) }),
+  addUser: (input: { email: string; password: string; displayName?: string; role: 'owner' | 'member' }) => request<{ id: string }>('/api/account/users', { method: 'POST', ...jsonBody(input) }),
   nodeCounts: (type: string) => request<{ all: number; normal: number; bulk: number; spam: number; quarantined: number }>(`/api/nodes/counts?type=${encodeURIComponent(type)}`),
   nodes: (params: { type?: string; limit?: number; mailClass?: MailClass; security?: string; includeSpam?: boolean } = {}) => {
     const q = new URLSearchParams();

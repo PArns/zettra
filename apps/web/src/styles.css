@@ -1032,3 +1032,17 @@ table.grid tr.quarantined td:first-child { box-shadow: inset 3px 0 0 var(--vermi
 .sub-from { color: var(--ink-2); font-weight: 600; }
 .sub-fact { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
 .sub-due { color: var(--vermilion-ink); font-weight: 600; }
+
+/* ===================================================================== Sign-in & account */
+.auth-splash { min-height: 100dvh; display: grid; place-items: center; color: var(--ink-3); }
+.auth-card { width: min(460px, 100%); }
+.auth-form { grid-template-columns: 1fr; }
+.auth-form .ob-group { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; }
+.auth-form .btn { height: 40px; justify-self: start; padding: 0 18px; }
+.auth-form .faint { font-weight: 450; }
+.auth-error { padding: 8px 12px; border-radius: var(--r-md); background: color-mix(in oklab, var(--danger, #c0392b) 12%, transparent); color: var(--danger-ink, #a3261b); font-size: 13px; }
+.sb-account { display: flex; align-items: center; gap: 6px; padding: 8px 12px 0; }
+.sb-account-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
+.sb-account-name:hover { background: var(--paper-3); color: var(--ink); }
+.sb-account-name .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-account .avatar { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 650; background: var(--indigo); color: var(--on-indigo); }

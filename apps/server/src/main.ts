@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { createApi } from './api/app.js';
+import { createApi, firstRunSetupCode } from './api/app.js';
+import { purgeSessions, setupRequired } from './services/auth.js';
 import { createAppContext } from './app-context.js';
 import { loadConfig } from './config.js';
 import { startWorker } from './worker.js';
@@ -28,6 +29,13 @@ if (config.ROLE === 'api' || config.ROLE === 'all') {
   const server = serve({ fetch: app.fetch, port: config.PORT, hostname: config.HOST }, (info) =>
     console.log(`[api] listening on http://${info.address}:${info.port}`),
   );
+  if (config.ZETTRA_AUTH === 'off') {
+    console.warn('[auth] ZETTRA_AUTH=off — the UI and API are open to anyone who can reach this port');
+  } else if (await setupRequired(ctx)) {
+    console.log(`[auth] first-run setup: open the web UI and enter the setup code ${firstRunSetupCode(ctx)}`);
+  }
+  const purge = setInterval(() => void purgeSessions(ctx).catch(() => undefined), 6 * 3600_000);
+  stops.push(() => clearInterval(purge));
   stops.push(() => new Promise<void>((r) => server.close(() => r())));
 }
 

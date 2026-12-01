@@ -837,6 +837,17 @@ Learned while building the foundation — keep these, they are easy to regress:
   global budget, cloud switch, Google OAuth app), per-tenant AI policy + monthly budget,
   `model_run.cost_usd`; budgets are checked before each cloud call.
 
+## 16d. Accounts and sessions (implemented)
+
+`credential` (e-mail → user, tenant, scrypt hash) and `session` (sha256 of the cookie token,
+sliding 30-day expiry) live outside RLS because they are resolved before a tenant is known; the
+`zettra_app` role has no grant on them. A middleware resolves the session cookie and runs the
+request inside an async context whose actor (tenant, user, space) every handler uses — RLS then
+scopes all data as before. First-run setup requires a one-time code from the server log, so
+whoever reaches a fresh instance first cannot claim it. Owners add people to their tenant; a
+password change ends every other session. SPEC-GAP: invitations by e-mail, password reset,
+per-space permissions, passkeys.
+
 ## 17. Open questions
 
 - German handwriting: which model actually works? → needs an eval set from real pages (phase 7, but
