@@ -43,6 +43,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import { registerPageRoutes } from './pages.js';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
@@ -180,6 +182,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
 
   app.onError((err, c) => {
     if (err instanceof HttpError || err instanceof SupertagError) return c.json({ error: err.message }, err.status);
+    if (err instanceof HTTPException) return err.getResponse();
     console.error('[api]', err);
     return c.json({ error: 'internal error' }, 500);
   });
@@ -598,6 +601,8 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     });
     return c.json(r, 201);
   });
+
+  registerPageRoutes(app, ctx, actor);
 
   // ---- Nodes -----------------------------------------------------------------------------
   app.get('/api/nodes', async (c) => {

@@ -34,6 +34,7 @@ import { dueForBucket, nodeDragProps, useDragState, useDropTarget } from '../lib
 import { currentLocale, useT, type MessageKey } from '../i18n';
 import { NodeIcon, useToast } from '../components/ui';
 import { useUpload } from '../components/useUpload';
+import { NewNoteButton } from '../components/editor/NewNote';
 import { daysUntil, formatDate, formatMoney, formatTime, formatWeekdayDate, greeting } from '../lib/format';
 
 const eur = (n: number) => formatMoney(n);
@@ -590,6 +591,7 @@ function DropCard() {
           <Inbox />
         </span>
         {t('zia.drop.title')}
+        <NewNoteButton className="more" />
       </div>
       <div
         className={`drop-glass ${over ? 'over' : ''}`}

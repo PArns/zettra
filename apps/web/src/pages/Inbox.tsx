@@ -11,6 +11,7 @@ import { MailClassChip, SecurityChip } from '../components/MailSecurity';
 import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../components/ui';
 import { formatDate, relativeTime, typeLabel } from '../lib/format';
+import { NewNoteButton } from '../components/editor/NewNote';
 import { CaseChip } from '../components/cases';
 
 const FILTERS: Array<[string, MessageKey]> = [
@@ -51,7 +52,9 @@ export function Inbox() {
 
   return (
     <div className="page wide">
-      <PageHeader icon={InboxIcon} kicker={t('nav.workspace')} title={t('inbox.title')} lead={t('inbox.lead')} />
+      <PageHeader icon={InboxIcon} kicker={t('nav.workspace')} title={t('inbox.title')} lead={t('inbox.lead')}>
+        <NewNoteButton />
+      </PageHeader>
 
       <div
         className={`dropzone ${over ? 'over' : ''}`}

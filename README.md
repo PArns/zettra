@@ -127,6 +127,18 @@ overwritten by a re-run), and open **Typen** for every type as a sortable, filte
 inline editing. You define and change the types; Zettra never invents one.
 REST: `/api/supertags` (CRUD, `/:id/instances`), `/api/nodes/:id/supertags[/:supertagId]`,
 `/api/nodes/:id/fields/:key`; search takes `?supertag=`; MCP tools below.
+### Editing notes and documents (pages)
+
+Notes and documents can be edited like in Notion: a block editor (TipTap) with a `/` menu
+(headings, lists, to-dos, quote, callout, divider, code, table), markdown shortcuts and markdown
+paste, drag handles, a format toolbar on selection, and `@` / `[[` links to any document, person or
+note. "New note" opens straight into the editor. Every edit autosaves as a new version (history,
+restore = a new version); two tabs editing the same page get a conflict instead of overwriting each
+other. A document's original file is never changed: its page sits above the original as your
+notes — or, for text, mail and office files, as a working copy of the recognised text. Page text
+is searchable and Zia cites it; `@` links become confirmed links in the graph.
+`GET/PUT /api/nodes/:id/page` (`If-Match: "<version>"`, 409 with the current version),
+`GET /api/nodes/:id/page/versions[/:v]`, `POST /api/nodes/:id/page/restore`, `POST /api/notes`.
 
 ### Spam and unimportant mail
 

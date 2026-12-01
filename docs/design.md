@@ -990,6 +990,48 @@ appear; `required` is shown, not enforced; the LLM enrichment prompt does not ye
 supertags (no field extraction for user-defined types); doc_types without a built-in (receipt,
 statement) get no suggestion; Ask does not yet answer "all #Auto with HU due in 2027" by supertag;
 the node page still lists all raw fields below the supertag groups.
+## 16j. Editing (implemented)
+
+**Model.** Every node can have one *page*: a ProseMirror/TipTap JSON block document, stored
+append-only in `page_version` (node, version, doc, author, origin `user | restore | working_copy`,
+`restored_from`, `based_on` extraction, RLS; the app role has no update/delete grant). The current
+page is the highest version — no separate head table, the unique `(node_id, version)` is the
+concurrency guard. What the page *is* depends on the node:
+
+- **Note**: the page is the note's content. New notes (`POST /api/notes`) have no blob at all;
+  notes created from text (`/api/inbox/note`, MCP) keep their original blob and the editor starts
+  from its text — the first save makes it version 1, the blob stays as it was.
+- **Document / e-mail / transcript**: the original (blob + extractions) is immutable (invariant 1).
+  The page is the user's layer on top: annotations, or — for text, HTML, office and mail sources —
+  a *working copy* seeded from the newest text extraction (`origin = working_copy`,
+  `based_on` = that extraction). Title and summary are edited in place (`titleSource` /
+  `summarySource = user`, so the pipeline never overwrites them, invariant 5).
+
+**Saving.** `PUT /api/nodes/:id/page` with `If-Match: "<version>"` (or `baseVersion`): under a
+per-node advisory lock the server appends version `base + 1`, or answers **409 with the current
+page** so the client can rebase. The UI autosaves (800 ms debounce, one request in flight, a
+keepalive save when leaving) and on conflict offers "load the other version" or "keep mine"
+(= save on top of theirs; theirs stays in history). Restore copies an old version into a new one.
+
+**Derived data.** `pageText` / `pageMentions` (`@zettra/core`) derive plain text (one line per
+block, mentions as labels) and mentioned node ids. On save, `@`/`[[` mentions become `mentions`
+edges `origin = user`, `confirmed`, evidence `{source: 'page'}` (also confirming a machine guess for
+the same pair); a removed mention deletes exactly those page edges. Unknown or other-tenant ids
+create nothing (RLS). The pipeline runs debounced (pg-boss `sendDebounced`, one run per node per
+10 s) and records a `page_text` extraction keyed by the text hash (invariant 7): a note's chunks
+and enrichment use the page text instead of the initial text; a document's page text is chunked
+*in addition* to the original (anchor `source: 'page'`), while enrichment stays on the original
+(user notes do not alter machine facts about the original). So edited text is in full text,
+embeddings and Ask citations. The pipeline never writes `page_version`.
+
+**Editor.** TipTap 3 (MIT, StarterKit + task list, table, mention, suggestion, markdown,
+placeholder), a custom callout node, slash menu and drag handle (a small ProseMirror plugin;
+TipTap's drag-handle package pulls in the Y.js collaboration stack). Loaded lazily with the node page.
+
+SPEC-GAP: real-time multi-user collaboration (Y.js) and a three-way merge on conflict; inline facts
+(live typed-field chips) in pages; page tools for MCP agents (would be `origin = 'agent'`,
+unreviewed); reuse of embeddings for unchanged chunks on re-index; image/file blocks inside pages;
+a backlink panel listing the pages that mention a node (the edges exist).
 
 ## 17. Open questions
 
