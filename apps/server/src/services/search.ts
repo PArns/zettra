@@ -174,7 +174,9 @@ export async function suggest(ctx: AppContext, actor: Actor, q: string, limit = 
         with cand as materialized (
           select id, type, title, occurred_at, summary from node
           where deleted_at is null and title is not null and mail_class is distinct from 'spam'
-            and (title ilike ${term.replace(/[%_\\]/g, (m) => '\\' + m) + '%'} or ${term} <% title)
+            -- A word of the title starts with the term ("Alli" → "Allianz"), or a close strict match for
+            -- typos; plain word_similarity let "Alli" match "auf alles".
+            and (title ~* ${'\\m' + term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} or ${term} <<% title)
         )
         select id, type, title, occurred_at, summary from cand
         order by (title ilike ${term + '%'}) desc, word_similarity(${term}, title) desc
