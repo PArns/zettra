@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   buildEnrichPrompt,
   chunkPages,
+  chunkText,
   deterministicFacts,
   eventText,
   type CalendarEvent,
@@ -17,6 +18,7 @@ import type { ModelCallReport, PrivacyPolicy } from '../ai/model-router.js';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, vectorLiteral, withTenant, type Tx } from '../db/db.js';
 import { ingestInTx } from '../services/ingest.js';
+import { currentPageText } from '../services/pages.js';
 import { applyEnrichment } from './apply.js';
 import { applyGraph } from './graph.js';
 import { assignCases } from '../services/cases.js';
@@ -30,6 +32,8 @@ import { applyMailClass, type MailSignals } from './mail-class.js';
 import type { MailClass } from '@zettra/core';
 
 const CHUNK_VERSION = 'chunk-v1';
+/** Plain text derived from the user's page (design doc §16j). */
+const PAGE_TEXT_VERSION = 'page-text-v1';
 /** Per-mail limits against attachment bombs. */
 export const MAIL_LIMITS = {
   maxAttachments: 50,
@@ -159,6 +163,28 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
     }
   }
 
+  // ---- the user's page: a note's content, or a document's annotations / working copy --------
+  // Keyed by the text hash like every step (invariant 7); the page itself is never written here
+  // (invariant 5). A note's page replaces its initial text; a document's page is indexed next to
+  // the original's text, which enrichment keeps using alone.
+  let pageChunks: { text: string; extractionId: string } | undefined;
+  const page = await withTenant(ctx.db, tenantId, (tx) => currentPageText(tx, nodeId));
+  if (page) {
+    const pageExtractionId = await withTenant(ctx.db, tenantId, (tx) =>
+      saveExtraction(tx, tenantId, nodeId, 'page_text', PAGE_TEXT_VERSION, hash(page.text), {
+        status: 'succeeded',
+        model: null,
+        error: null,
+        output: { version: page.version, chars: page.text.length },
+      }),
+    );
+    outcome.steps.push({ step: 'page_text', status: 'succeeded', note: `v${page.version}` });
+    if (node.type === 'note') {
+      pages = page.text ? [{ text: page.text }] : [];
+      extractionId = pageExtractionId;
+    } else if (page.text) pageChunks = { text: page.text, extractionId: pageExtractionId };
+  }
+
   // ---- e-mail: spam / bulk / normal, then sender, recipients and attachments ---------------
   let mailClass: MailClass | undefined;
   let mailOutput: { subject?: string; date?: string | null } | undefined;
@@ -175,7 +201,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
   }
 
   // ---- chunk + embed --------------------------------------------------------------------
-  await writeChunks(ctx, tenantId, nodeId, pages, extractionId, outcome, policy, report);
+  await writeChunks(ctx, tenantId, nodeId, pages, extractionId, outcome, policy, report, pageChunks);
 
   // ---- spam: searchable (on request) but nothing is derived from it ------------------------
   if (mailClass === 'spam') {
@@ -289,9 +315,15 @@ async function writeChunks(
   outcome: PipelineOutcome,
   policy: PrivacyPolicy,
   report: (r: ModelCallReport) => Promise<void>,
+  page?: { text: string; extractionId: string },
 ): Promise<void> {
-  const chunks = chunkPages(pages);
-  await withTenant(ctx.db, tenantId, async (tx) => {    await tx.deleteFrom('chunk').where('node_id', '=', nodeId).execute();
+  const base = chunkPages(pages).map((c) => ({ ...c, extractionId }));
+  const chunks = [
+    ...base,
+    ...(page ? chunkText(page.text).map((c, i) => ({ ord: base.length + i, text: c.text, anchor: { ...c.anchor, source: 'page' }, extractionId: page.extractionId })) : []),
+  ];
+  await withTenant(ctx.db, tenantId, async (tx) => {
+    await tx.deleteFrom('chunk').where('node_id', '=', nodeId).execute();
     for (let i = 0; i < chunks.length; i += 200) {
       const batch = chunks.slice(i, i + 200);
       await tx
@@ -301,7 +333,7 @@ async function writeChunks(
             id: newId(),
             tenant_id: tenantId,
             node_id: nodeId,
-            extraction_id: extractionId,
+            extraction_id: c.extractionId,
             ord: c.ord,
             text: c.text,
             anchor: json(c.anchor),

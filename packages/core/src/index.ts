@@ -20,3 +20,4 @@ export * from './mail-class.js';
 export * from './locale.js';
 export * from './change.js';
 export * from './zia.js';
+export * from './page.js';

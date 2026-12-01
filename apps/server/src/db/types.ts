@@ -84,6 +84,20 @@ export interface ZiaMemoryTable {
   updated_at: DefaultTimestamp;
 }
 
+export interface PageVersionTable {
+  id: string;
+  tenant_id: string;
+  node_id: string;
+  version: number;
+  doc: ColumnType<any, string, string>;
+  author_id: string | null;
+  origin: Generated<string>;
+  restored_from: number | null;
+  based_on: string | null;
+  chars: Generated<number>;
+  created_at: DefaultTimestamp;
+}
+
 export interface SpaceTable {
   id: string;
   tenant_id: string;
@@ -255,4 +269,5 @@ export interface DB {
   session: SessionTable;
   auth_token: AuthTokenTable;
   zia_memory: ZiaMemoryTable;
+  page_version: PageVersionTable;
 }

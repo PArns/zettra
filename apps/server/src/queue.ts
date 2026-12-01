@@ -4,6 +4,9 @@ import type { Db, Tx } from './db/db.js';
 
 export const PIPELINE_QUEUE = 'pipeline';
 
+/** Seconds between pipeline runs triggered by page saves of the same node. */
+export const PAGE_INDEX_DEBOUNCE_S = 10;
+
 export interface PipelineJob {
   tenantId: string;
   nodeId: string;
@@ -48,5 +51,10 @@ export class JobQueue {
 
   async enqueuePipeline(tx: Tx, job: PipelineJob): Promise<void> {
     await this.boss.send(PIPELINE_QUEUE, job, { db: fromKysely(tx) });
+  }
+
+  /** After a page edit: at most one pipeline run per node per slot, so autosave does not flood it. */
+  async enqueuePageIndex(tx: Tx, job: PipelineJob): Promise<void> {
+    await this.boss.sendDebounced(PIPELINE_QUEUE, job, { db: fromKysely(tx) }, PAGE_INDEX_DEBOUNCE_S, `page:${job.nodeId}`);
   }
 }
