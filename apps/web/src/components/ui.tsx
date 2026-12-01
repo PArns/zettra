@@ -338,6 +338,44 @@ export function MoreMenu({ items }: { items: Array<{ icon: LucideIcon; label: st
   );
 }
 
+/**
+ * An editable page title that wraps like a heading instead of being clipped like an input: a
+ * one-line textarea that grows with its text. Enter commits (blur); line breaks are not kept.
+ */
+export function TitleField({ value, onChange, onCommit, onEscape, label, placeholder }: { value: string; onChange: (v: string) => void; onCommit: () => void; onEscape?: () => void; label: string; placeholder: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [value]);
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      className="title-input"
+      value={value}
+      placeholder={placeholder}
+      aria-label={label}
+      onChange={(e) => onChange(e.target.value.replace(/\s*\n\s*/g, ' '))}
+      onBlur={onCommit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') onEscape?.();
+      }}
+    />
+  );
+}
+
 /** A page-shaped placeholder while the first data loads: title, a line and a few rows. */
 export function PageSkeleton() {
   const t = useT();

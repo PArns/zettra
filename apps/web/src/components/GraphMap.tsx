@@ -49,7 +49,8 @@ function nodeWidth(n: GNode, root: boolean): number {
 
 function shortTitle(s: string | null, fallback: string): string {
   const v = s ?? fallback;
-  return v.length > 26 ? `${v.slice(0, 25)}…` : v;
+  // Cut in the middle: "Telekom Deutschland GmbH · MM-2024-991" keeps its distinguishing end.
+  return v.length > 26 ? `${v.slice(0, 15).trimEnd()}…${v.slice(-10).trimStart()}` : v;
 }
 
 /** Edge tone by kind: structure, people, attachments/notes, everything else is a plain link. */

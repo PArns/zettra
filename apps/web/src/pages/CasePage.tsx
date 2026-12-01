@@ -8,7 +8,7 @@ import { useDropActions } from '../components/drop';
 import { LinkPicker } from '../components/LinkPicker';
 import { MailClassChip } from '../components/MailSecurity';
 import { Thumb } from '../components/Thumb';
-import { MoreMenu, PageSkeleton, Track, useToast } from '../components/ui';
+import { MoreMenu, PageSkeleton, TitleField, Track, useToast } from '../components/ui';
 import { useT } from '../i18n';
 import { daysUntil, formatDate, typeLabel } from '../lib/format';
 import { nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
@@ -266,17 +266,13 @@ function CaseTitle({ id, title }: { id: string; title: string }) {
     onError: (e) => toast(t('common.error', { message: (e as Error).message })),
   });
   return (
-    <input
-      className="title-input"
+    <TitleField
       value={value}
       placeholder={t('common.untitled')}
-      aria-label={t('cases.titleLabel')}
-      onChange={(e) => setValue(e.target.value)}
-      onBlur={() => value.trim() && value !== title && save.mutate()}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-        if (e.key === 'Escape') setValue(title);
-      }}
+      label={t('cases.titleLabel')}
+      onChange={setValue}
+      onCommit={() => value.trim() && value !== title && save.mutate()}
+      onEscape={() => setValue(title)}
     />
   );
 }

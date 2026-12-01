@@ -33,7 +33,7 @@ import { useDeleteNode } from '../components/useDeleteNode';
 import { NewCaseButton } from '../components/cases';
 import { VersionPanels } from '../components/VersionDiff';
 import { canPreview, DownloadLink, MailClassPanel, SecurityBanner } from '../components/MailSecurity';
-import { iconFor, MoreMenu, NodeIcon, PageSkeleton, StatusPill, Track, useToast } from '../components/ui';
+import { iconFor, MoreMenu, NodeIcon, PageSkeleton, StatusPill, TitleField, Track, useToast } from '../components/ui';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
 import { useT } from '../i18n';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, originLabel, reasonLabel, relativeTime, typeLabel } from '../lib/format';
@@ -170,14 +170,13 @@ function TitleEditor({ id, title }: { id: string; title: string }) {
     onSuccess: () => qc.invalidateQueries(),
   });
   return (
-    <input
-      className="title-input"
+    <TitleField
       value={value}
       placeholder={t('common.untitled')}
-      aria-label={t('inbox.columns.title')}
-      onChange={(e) => setValue(e.target.value)}
-      onBlur={() => value !== title && save.mutate()}
-      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+      label={t('inbox.columns.title')}
+      onChange={setValue}
+      onCommit={() => value !== title && save.mutate()}
+      onEscape={() => setValue(title)}
     />
   );
 }

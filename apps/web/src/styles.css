@@ -2045,3 +2045,4 @@ h2.picker-context { margin: 0 0 var(--s-3); font-size: 15px; font-weight: 620; l
 .seg .domain-btn, .domain-btn { border: 0; }
 .seg button.domain-btn.on { background: var(--dc); color: #fff; }
 .seg button.domain-btn.on::before { background: #fff; }
+textarea.title-input { resize: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; line-height: 1.15; min-height: 1.15em; field-sizing: content; }
