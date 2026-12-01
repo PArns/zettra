@@ -340,7 +340,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Server-generated text (briefing, answers, task titles, built-in names) follows the UI language.
   const headers = new Headers(init?.headers);
   headers.set('x-zettra-locale', currentLocale());
@@ -359,7 +359,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-const jsonBody = (body: unknown): RequestInit => ({
+export const jsonBody = (body: unknown): RequestInit => ({
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify(body),
 });

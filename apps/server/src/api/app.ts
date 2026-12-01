@@ -8,6 +8,7 @@ import {
   answerQuestion,
   correctUtterance,
   createMeeting,
+  deleteMarks,
   deleteVoiceprint,
   getMeeting,
   listQuestions,
@@ -935,6 +936,10 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const r = await addMarks(ctx, actor, noteId, input.marks);
     if (!r) throw new HttpError(404, 'meeting note not found');
     return c.json(r, 201);
+  });
+  app.delete('/api/meetings/:noteId/marks', async (c) => {
+    const input = parse(z.object({ ids: z.array(uuid).min(1).max(500) }), await c.req.json());
+    return c.json({ deleted: await deleteMarks(ctx, actor, parse(uuid, c.req.param('noteId')), input.ids) });
   });
   app.get('/api/meetings/:noteId', async (c) => {
     const m = await getMeeting(ctx, actor, parse(uuid, c.req.param('noteId')));

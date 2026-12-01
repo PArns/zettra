@@ -238,6 +238,9 @@ describe('meetings: speakers, questions, voiceprints', () => {
     const m = await meeting(note1);
     expect(m.marks.map((x) => x.utteranceId)).toEqual([m.utterances[1]!.id, m.utterances[2]!.id, null]);
     expect((await api.request(`/api/meetings/${note1}/marks`, jsonReq('POST', { marks: [{ kind: 'stroke', t: 1, payload: { points: [], color: 'red', width: 2 } }] }))).status).toBe(400);
+    const extra = (await (await api.request(`/api/meetings/${note1}/marks`, jsonReq('POST', { marks: [{ id: '0190f0f0-0000-7000-8000-000000000001', kind: 'stroke', t: 2, payload: { points: [[1, 1, 0.5, 0]], color: '#000', width: 1 } }] }))).json()) as { stored: number };
+    expect(extra.stored).toBe(1);
+    expect(await (await api.request(`/api/meetings/${note1}/marks`, jsonReq('DELETE', { ids: ['0190f0f0-0000-7000-8000-000000000001'] }))).json()).toEqual({ deleted: 1 });
 
     const whole = await api.request(`/api/nodes/${rec1}/file`);
     const size = (await whole.arrayBuffer()).byteLength;

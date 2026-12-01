@@ -93,6 +93,15 @@ export async function addMarks(ctx: AppContext, actor: Actor, noteId: string, ma
   });
 }
 
+/** The eraser: the user removes their own marks. */
+export async function deleteMarks(ctx: AppContext, actor: Actor, noteId: string, ids: string[]): Promise<number> {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const r = await tx.deleteFrom('note_mark').where('note_id', '=', noteId).where('id', 'in', ids).returning('kind').execute();
+    if (r.some((m) => m.kind === 'text')) await ctx.queue.enqueuePipeline(tx, { tenantId: actor.tenantId, nodeId: noteId });
+    return r.length;
+  });
+}
+
 /** The typed paragraphs of a meeting note, in time order — its searchable text. */
 export async function meetingNoteText(tx: Tx, noteId: string): Promise<string> {
   const rows = await tx.selectFrom('note_mark').select('payload').where('note_id', '=', noteId).where('kind', '=', 'text').orderBy('t').orderBy('created_at').execute();

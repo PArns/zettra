@@ -1426,3 +1426,33 @@ body[data-drag='member'] .tl-item { opacity: 0.85; }
   .task-row .task-actions .icon-btn { min-width: 42px; height: 42px; }
   input[type='checkbox'] { width: 22px; height: 22px; }
 }
+
+/* ===================================================================== Meetings (MeetingPage, InkCanvas, SpeakerQuestion) */
+.meeting-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; margin-bottom: 18px; }
+.meeting-audio { flex: 1; min-width: 240px; max-width: 520px; height: 38px; }
+.rec-dot { display: inline-flex; color: var(--red); animation: rec-pulse 1.2s ease-in-out infinite; }
+.rec-dot svg { fill: currentColor; }
+.rec-clock { font-family: var(--mono, ui-monospace, monospace); font-size: 20px; font-weight: 600; color: var(--ink); min-width: 70px; }
+@keyframes rec-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .rec-dot { animation: none; } }
+.meeting-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+@media (max-width: 1100px) { .meeting-grid { grid-template-columns: 1fr; } }
+.meeting-grid h2:first-child { margin-top: 8px; }
+.ink-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+.ink-swatches { display: inline-flex; gap: 6px; }
+.ink-swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--glass-hi); box-shadow: 0 0 0 1px var(--line); cursor: pointer; }
+.ink-swatch.on { box-shadow: 0 0 0 2px var(--blue); }
+.ink-dot { display: inline-block; border-radius: 50%; background: var(--ink); vertical-align: middle; }
+.ink-sheet { display: block; width: 100%; aspect-ratio: 1000 / 1400; touch-action: none; border-radius: var(--r-xl); background: var(--panel-solid); box-shadow: 0 0 0 1px var(--line), var(--shadow-1); cursor: crosshair; }
+.ink-sheet.tool-select { cursor: pointer; }
+.ink-sheet.tool-eraser { cursor: cell; }
+.meeting-paras, .transcript { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.meeting-paras li, .transcript li { display: flex; gap: 10px; align-items: baseline; padding: 6px 8px; border-radius: var(--r-md); }
+.meeting-paras li.on, .transcript li.on { background: var(--aqua-soft); }
+.transcript p { margin: 2px 0 0; }
+.transcript-who { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.meeting-time { flex-shrink: 0; border: 0; background: var(--fill); color: var(--blue-ink); border-radius: var(--r-pill); padding: 1px 8px; font-size: 12px; cursor: pointer; }
+.meeting-time:hover { background: var(--blue-soft); }
+.speaker-q { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; margin-bottom: 14px; }
+.speaker-q-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--ink); }
+.speaker-q-audio { width: 100%; max-width: 420px; height: 36px; }
