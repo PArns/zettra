@@ -386,6 +386,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       z.object({
         name: z.string().min(1).max(80).optional(),
         domain: z.string().max(60).nullable().optional(),
+        domains: z.array(z.string().max(60)).max(10).optional(),
         domainMode: domainMode.optional(),
         enabled: z.boolean().optional(),
         password: z.string().min(1).max(500).optional(),
@@ -396,13 +397,14 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const ok = await updateAccount(ctx, actor, id, {
       ...(patch.name ? { name: patch.name } : {}),
       ...(patch.domain !== undefined ? { domain: patch.domain } : {}),
+      ...(patch.domains !== undefined ? { domains: patch.domains } : {}),
       ...(patch.domainMode ? { domainMode: patch.domainMode } : {}),
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
       ...(patch.password ? { password: patch.password } : {}),
       ...(patch.folders ? { config: { folders: patch.folders } } : {}),
     });
     if (!ok) throw new HttpError(404, 'account not found');
-    const reclassified = patch.domain !== undefined || patch.domainMode ? (await reclassifyAfterAccountChange(ctx, actor)).reclassified : 0;
+    const reclassified = patch.domain !== undefined || patch.domains !== undefined || patch.domainMode ? (await reclassifyAfterAccountChange(ctx, actor)).reclassified : 0;
     return c.json({ ok: true, reclassified });
   });
   app.delete('/api/accounts/:id', async (c) => {

@@ -296,4 +296,22 @@ describe('calendar sync and meeting notes', () => {
     expect(events.length).toBeGreaterThan(0);
     expect(events.every((e) => e.space_id === other.spaceId && e.owner_id === other.userId)).toBe(true);
   });
+
+  it('an account can belong to several domains: "always" then means one of them', async () => {
+    const acc = await createAccount(ctx, actor, { kind: 'ics', name: 'Familienkalender', domains: ['privat', 'verein'], domainMode: 'always', config: { url: icsUrl } });
+    const view = (await listAccounts(ctx, actor)).find((a) => a.id === acc.id)!;
+    expect(view.domains).toEqual(['privat', 'verein']);
+    expect(view.domain).toBe('privat');
+    // A mail-like note from that account about the club lands in Verein, never in Arbeit.
+    const r = await ingest(ctx, actor, {
+      bytes: new TextEncoder().encode('Einladung zur Mitgliederversammlung des Vereins, Mitgliedsbeitrag 2027, Projekt Meeting mit dem Kunden'),
+      filename: 'verein.txt',
+      source: 'upload',
+      props: { accountId: acc.id },
+    });
+    await runPipeline(ctx, actor.tenantId, r.nodeId);
+    expect(['Verein', 'Privat']).toContain(await domainOf(r.nodeId));
+    await updateAccount(ctx, actor, acc.id, { domains: ['arbeit'] });
+    expect((await listAccounts(ctx, actor)).find((a) => a.id === acc.id)!.domains).toEqual(['arbeit']);
+  });
 });

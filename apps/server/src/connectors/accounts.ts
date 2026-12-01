@@ -24,7 +24,20 @@ export const icsConfig = z.object({ url: z.string().url().max(2000) });
 export const caldavConfig = z.object({ serverUrl: z.string().url().max(2000), user: z.string().min(1).max(255) });
 
 export const domainMode = z.enum(['always', 'mostly', 'sometimes', 'none']);
-const common = { name: z.string().min(1).max(80), domain: z.string().max(60).optional(), domainMode: domainMode.default('mostly') };
+const common = {
+  name: z.string().min(1).max(80),
+  /** One or more life domains (e.g. a family mailbox that is Privat, Familie and Verein). */
+  domains: z.array(z.string().max(60)).max(10).optional(),
+  /** Single domain — kept for older clients; `domains` wins. */
+  domain: z.string().max(60).optional(),
+  domainMode: domainMode.default('mostly'),
+};
+
+/** The domains an account config names: the `domains` list, or the older single `domain`. */
+export function accountDomains(config: Record<string, unknown>): string[] {
+  if (Array.isArray(config.domains)) return [...new Set((config.domains as unknown[]).filter((d): d is string => typeof d === 'string' && d.length > 0))];
+  return typeof config.domain === 'string' && config.domain ? [config.domain] : [];
+}
 export const accountInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('imap'), ...common, password: z.string().min(1).max(500), config: imapConfig }),
   z.object({ kind: z.literal('ics'), ...common, config: icsConfig }),
@@ -36,7 +49,9 @@ export interface AccountView {
   id: string;
   kind: string;
   name: string;
+  /** First of `domains` (for older clients). */
   domain: string | null;
+  domains: string[];
   domainMode: string;
   enabled: boolean;
   config: Record<string, unknown>;
@@ -57,8 +72,10 @@ export interface AccountRow {
 
 function view(r: { id: string; kind: string; name: string; config: unknown; secret_ref: string | null; last_sync_at: Date | null; last_error: string | null; cursor: unknown }): AccountView {
   const config = { ...(r.config as Record<string, unknown>) };
-  const meta = { domain: (config.domain as string | undefined) ?? null, domainMode: (config.domainMode as string | undefined) ?? 'mostly', enabled: config.enabled !== false };
+  const domains = accountDomains(config);
+  const meta = { domain: domains[0] ?? null, domains, domainMode: (config.domainMode as string | undefined) ?? 'mostly', enabled: config.enabled !== false };
   delete config.domain;
+  delete config.domains;
   delete config.domainMode;
   delete config.enabled;
   return {
@@ -91,7 +108,7 @@ export async function createAccount(ctx: AppContext, actor: Actor, input: Accoun
         tenant_id: actor.tenantId,
         kind: input.kind,
         name: input.name,
-        config: json({ ...input.config, ...(input.domain ? { domain: input.domain } : {}), domainMode: input.domainMode, enabled: true }),
+        config: json({ ...input.config, domains: input.domains ?? (input.domain ? [input.domain] : []), domainMode: input.domainMode, enabled: true }),
         secret_ref: secret,
         privacy: 'local_only',
       })
@@ -105,15 +122,15 @@ export async function updateAccount(
   ctx: AppContext,
   actor: Actor,
   id: string,
-  patch: { name?: string; domain?: string | null; domainMode?: z.infer<typeof domainMode>; enabled?: boolean; password?: string; config?: Record<string, unknown> },
+  patch: { name?: string; domain?: string | null; domains?: string[]; domainMode?: z.infer<typeof domainMode>; enabled?: boolean; password?: string; config?: Record<string, unknown> },
 ) {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const row = await tx.selectFrom('account').select(['config']).where('id', '=', id).executeTakeFirst();
     if (!row) return false;
     const config = { ...(row.config as Record<string, unknown>) };
-    if (patch.domain !== undefined) {
-      if (patch.domain) config.domain = patch.domain;
-      else delete config.domain;
+    if (patch.domains !== undefined || patch.domain !== undefined) {
+      config.domains = patch.domains ?? (patch.domain ? [patch.domain] : []);
+      delete config.domain;
     }
     if (patch.enabled !== undefined) config.enabled = patch.enabled;
     if (patch.domainMode) config.domainMode = patch.domainMode;

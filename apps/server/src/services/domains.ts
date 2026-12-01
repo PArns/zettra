@@ -1,3 +1,4 @@
+import { accountDomains } from '../connectors/accounts.js';
 import { DEFAULT_DOMAINS, decideDomain, emailDomains, hintVotes, planMerge, type DomainVote, type ReviewState } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
@@ -174,15 +175,19 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
 
   // 2a) The connector account it came from, with the strength the user chose:
   //     always (decides alone) · mostly (strong prior) · sometimes (weak hint) · none.
-  const acc = await sql<{ name: string; domain: string | null; mode: string | null }>`
-    select a.name, a.config->>'domain' as domain, a.config->>'domainMode' as mode
+  //     With several domains the strength applies to each of them: "always" then means "one of
+  //     these" — the other signals decide between them, no other domain can win.
+  const acc = await sql<{ name: string; config: Record<string, unknown> }>`
+    select a.name, a.config
     from node n join account a on a.id::text = n.props->>'accountId'
     where n.id = ${nodeId}`.execute(tx);
   for (const a of acc.rows) {
-    const d = domains.find((x) => x.key === a.domain);
-    const mode = (a.mode ?? 'mostly') as DomainMode;
-    if (!d || mode === 'none') continue;
-    votes.push({ domain: d.key, weight: ACCOUNT_WEIGHT[mode], source: 'account', reason: `Konto „${a.name}“ → ${d.title} (${MODE_LABEL[mode]})` });
+    const mode = ((a.config.domainMode as string | undefined) ?? 'mostly') as DomainMode;
+    if (mode === 'none') continue;
+    const picked = accountDomains(a.config).map((k) => domains.find((x) => x.key === k)).filter((d): d is NonNullable<typeof d> => !!d);
+    for (const d of picked) {
+      votes.push({ domain: d.key, weight: ACCOUNT_WEIGHT[mode], source: 'account', reason: `Konto „${a.name}“ → ${picked.map((x) => x.title).join(' / ')} (${MODE_LABEL[mode]})` });
+    }
   }
 
   // 2b) Entity rules: "Acme GmbH → Arbeit", "Turnverein → Verein".
