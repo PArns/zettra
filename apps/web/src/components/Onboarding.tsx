@@ -36,7 +36,7 @@ const KIND_LABEL = {
 } as const;
 
 /**
- * Domain onboarding: 1) which life domains exist, 2) what Jarvis can learn them from — the
+ * Domain onboarding: 1) which life domains exist, 2) what Zia can learn them from — the
  * strongest signals already in the graph, each with a guess the user confirms or changes.
  */
 export function Onboarding({ onDone }: { onDone: () => void }) {

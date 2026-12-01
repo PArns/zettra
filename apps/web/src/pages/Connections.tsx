@@ -350,7 +350,7 @@ export function Connections() {
   const googleResult = params.get('google');
   return (
     <div className="page wide">
-      <PageHeader kicker={t('nav.sectionJarvis')} icon={Plug} title={t('connections.title')} lead={t('connections.lead')} />
+      <PageHeader kicker={t('nav.sectionZia')} icon={Plug} title={t('connections.title')} lead={t('connections.lead')} />
       {googleResult === 'connected' && <div className="notice" style={{ margin: '8px 0 14px' }}>{t('connections.googleConnected')}</div>}
       {googleResult === 'error' && <div className="error-box" style={{ margin: '8px 0 14px' }}>{t('connections.googleError', { message: params.get('message') ?? '' })}</div>}
       <GoogleConnect />

@@ -14,7 +14,7 @@ import type { ModelCallReport, PrivacyPolicy } from '../ai/model-router.js';
 import type { Actor, AppContext } from '../context.js';
 import { newId, withTenant } from '../db/db.js';
 import { inDomainSql } from './domains.js';
-import { contracts, ledger, openTasks } from './jarvis.js';
+import { contracts, ledger, openTasks } from './assistant.js';
 import { search } from './search.js';
 import { formats, messages } from '../i18n.js';
 

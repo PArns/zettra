@@ -43,7 +43,8 @@ const TYPES = ['document', 'email', 'note', 'event', 'person', 'org', 'topic', '
 
 function nodeWidth(n: GNode, root: boolean): number {
   const len = Math.min((n.title ?? '').length, 26);
-  return Math.max(root ? 120 : 96, Math.min(220, 52 + len * 7));
+  // The root label is bold and slightly larger, so it gets a wider estimate per character.
+  return Math.max(root ? 120 : 96, Math.min(root ? 250 : 220, 52 + len * (root ? 8 : 7)));
 }
 
 function shortTitle(s: string | null, fallback: string): string {
@@ -117,9 +118,25 @@ export function GraphMap({ rootId, mapKey, className = '' }: { rootId: string; m
   const data = graph.data;
   const nodeById = useMemo(() => new Map((data?.nodes ?? []).map((n) => [n.id, n])), [data]);
 
+  const fitRef = useRef<() => void>(() => {});
+  const lastRoot = useRef<string | null>(null);
+  /** Runs the layout to rest off-screen and fits it, so the first paint is already settled. */
+  const settle = () => {
+    const s = sim.current;
+    if (!s) return;
+    s.stop();
+    s.alpha(1);
+    for (let i = 0; i < 300 && s.alpha() > 0.02; i++) s.tick();
+    touched.current = false;
+    fitRef.current();
+    setFrame((f) => f + 1);
+  };
+
   useEffect(() => {
     if (!data) return;
     const map = simNodes.current;
+    const fresh = map.size === 0 || lastRoot.current !== rootId;
+    lastRoot.current = rootId;
     const keep = new Set(data.nodes.map((n) => n.id));
     for (const id of [...map.keys()]) if (!keep.has(id)) map.delete(id);
     for (const n of data.nodes) {
@@ -163,7 +180,10 @@ export function GraphMap({ rootId, mapKey, className = '' }: { rootId: string; m
     }
     sim.current.nodes(nodes);
     sim.current.force('link', forceLink<SimNode, SimLink>(links).id((d) => d.id).distance(130).strength(0.5));
-    sim.current.alpha(0.7).restart();
+    // A new map settles before it is shown; expansions only nudge the existing layout.
+    if (fresh) settle();
+    else sim.current.alpha(0.3).restart();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, rootId]);
 
   useEffect(
@@ -179,7 +199,6 @@ export function GraphMap({ rootId, mapKey, className = '' }: { rootId: string; m
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ w: 800, h: 560 });
   const [view, setView] = useState({ x: 400, y: 280, k: 1 });
-  const fitted = useRef(false);
   useEffect(() => {
     const el = wrap.current;
     if (!el) return;
@@ -206,37 +225,48 @@ export function GraphMap({ rootId, mapKey, className = '' }: { rootId: string; m
     const k = Math.max(0.25, Math.min(1.4, (size.w - pad * 2) / Math.max(1, x1 - x0), (size.h - pad * 2) / Math.max(1, y1 - y0)));
     setView({ k, x: size.w / 2 - ((x0 + x1) / 2) * k, y: size.h / 2 - ((y0 + y1) / 2) * k });
   }, [size]);
-
+  fitRef.current = fit;
+  // The real size arrives after the first layout pass: refit an untouched view once it does.
+  const touched = useRef(false);
   useEffect(() => {
-    fitted.current = false;
-  }, [rootId]);
-  useEffect(() => {
-    if (!data || fitted.current) return;
-    // Fit once the layout has mostly settled.
-    const id = setTimeout(() => {
-      fit();
-      fitted.current = true;
-    }, 900);
-    return () => clearTimeout(id);
-  }, [data, fit]);
+    if (!touched.current) fit();
+  }, [fit]);
 
-  const zoomBy = (factor: number, cx = size.w / 2, cy = size.h / 2) =>
+  const zoomBy = (factor: number, cx = size.w / 2, cy = size.h / 2) => {
+    touched.current = true;
     setView((v) => {
       const k = Math.max(0.2, Math.min(3, v.k * factor));
       return { k, x: cx - ((cx - v.x) * k) / v.k, y: cy - ((cy - v.y) * k) / v.k };
     });
+  };
+  const zoomRef = useRef(zoomBy);
+  zoomRef.current = zoomBy;
 
   useEffect(() => {
     const el = svg.current;
     if (!el) return;
+    // Wheel events are coalesced into one zoom step per animation frame.
+    let factor = 1;
+    let at = { x: 0, y: 0 };
+    let frame = 0;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const r = el.getBoundingClientRect();
-      zoomBy(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
+      factor *= Math.exp(-e.deltaY * 0.0015);
+      at = { x: e.clientX - r.left, y: e.clientY - r.top };
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          zoomRef.current(factor, at.x, at.y);
+          factor = 1;
+          frame = 0;
+        });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
 
   const toGraph = (clientX: number, clientY: number) => {
     const r = svg.current!.getBoundingClientRect();
@@ -292,6 +322,7 @@ export function GraphMap({ rootId, mapKey, className = '' }: { rootId: string; m
     const g = gesture.current;
     if (!g) return;
     if (g.kind === 'pan') {
+      touched.current = true;
       setView((v) => ({ ...v, x: g.vx + e.clientX - g.sx, y: g.vy + e.clientY - g.sy }));
     } else if (g.kind === 'node') {
       if (!g.moved && Math.hypot(e.clientX - g.sx, e.clientY - g.sy) < 4) return;
@@ -439,7 +470,7 @@ export function GraphMap({ rootId, mapKey, className = '' }: { rootId: string; m
         aria-label={t('map.aria')}
       >
         <defs>
-          <pattern id="map-dots" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform={`translate(${view.x % 22} ${view.y % 22})`}>
+          <pattern id="map-dots" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
             <circle cx="1" cy="1" r="1" className="map-dot" />
           </pattern>
         </defs>
@@ -503,6 +534,7 @@ export function GraphMap({ rootId, mapKey, className = '' }: { rootId: string; m
                 }}
               >
                 <title>{`${typeLabel(n.type)} · ${n.title ?? ''}`}</title>
+                <rect className="slip-shadow" width={p.w} height={NODE_H} rx={9} y={3} />
                 <rect className="slip" width={p.w} height={NODE_H} rx={9} />
                 <rect className="stripe" width={4} height={NODE_H - 12} x={6} y={6} rx={2} />
                 <Icon x={16} y={10} width={16} height={16} className="ico" />
@@ -545,8 +577,7 @@ export function GraphMap({ rootId, mapKey, className = '' }: { rootId: string; m
               n.fx = null;
               n.fy = null;
             }
-            sim.current?.alpha(0.8).restart();
-            setTimeout(fit, 900);
+            settle();
           }}
         >
           <RotateCcw />

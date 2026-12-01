@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, AppContext } from '../src/context.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { ingest } from '../src/services/ingest.js';
-import { ledger, openTasks } from '../src/services/jarvis.js';
+import { ledger, openTasks } from '../src/services/assistant.js';
 import { getNode } from '../src/services/nodes.js';
 import { setupTestApp } from './helpers.js';
 

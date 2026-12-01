@@ -1,11 +1,10 @@
-import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { MutationCache, QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { StrictMode, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
-import '@fontsource-variable/fraunces/wght.css';
-import '@fontsource-variable/fraunces/wght-italic.css';
-import '@fontsource-variable/instrument-sans/wght.css';
-import '@fontsource-variable/jetbrains-mono/wght.css';
+import '@fontsource-variable/fraunces/full.css';
+import '@fontsource-variable/geist/wght.css';
+import '@fontsource-variable/geist-mono/wght.css';
 import { AuthGate } from './components/AuthGate';
 import { DomainProvider } from './components/domain';
 import { Shell } from './components/Shell';
@@ -46,7 +45,11 @@ function LocaleSync() {
   return null;
 }
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 2000, retry: 1 } } });
+// Every finished mutation refreshes what is on screen, so no view ever needs a reload.
+const queryClient: QueryClient = new QueryClient({
+  defaultOptions: { queries: { staleTime: 2000, retry: 1, refetchOnWindowFocus: true } },
+  mutationCache: new MutationCache({ onSettled: () => void queryClient.invalidateQueries({ type: 'active' }) }),
+});
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

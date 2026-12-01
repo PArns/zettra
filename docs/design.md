@@ -1,6 +1,6 @@
 # Zettra — Design Document
 
-Status: **v0.5** — phase 0, phase 3 and the first Jarvis features implemented · 2026-12-01 · supersedes the previous "second brain / supertag" concept
+Status: **v0.5** — phase 0, phase 3 and the first Zia features implemented · 2026-12-01 · supersedes the previous "second brain / supertag" concept
 (still available in git history on `main`). v0.2 incorporates the feature interview (§1.4).
 
 ---
@@ -742,7 +742,7 @@ loaded as a native module via napi-rs without changing the architecture.
 
 | Phase | Scope | Exit criterion |
 | ----- | ----- | -------------- |
-| **0 — Foundation** ✅ | Repo, compose (incl. GPU model services), multi-tenant schema + RLS, migrations, blob store, queue, benchmark suite (§7.5), plus a first slice of phases 1–2: Briefkasten, extraction, heuristic + LLM enrichment, hybrid search, review queue, Jarvis dashboard | Benchmarks within budget; system runs end-to-end |
+| **0 — Foundation** ✅ | Repo, compose (incl. GPU model services), multi-tenant schema + RLS, migrations, blob store, queue, benchmark suite (§7.5), plus a first slice of phases 1–2: Briefkasten, extraction, heuristic + LLM enrichment, hybrid search, review queue, Zia dashboard | Benchmarks within budget; system runs end-to-end |
 | **1 — Briefkasten & documents** | Web upload + watched folder + mail-forward address, PDF text, OCR tiers (OCRmyPDF + VLM), layout JSON, scan splitting, chunking, embeddings, hybrid search, debug UI (ingest, inspector with bbox overlay, search playground) | Throw 1 k real documents in, find them; bbox overlays work |
 | **2 — Enrichment & corrections** | doc_type + field schemas, topics/tags, summaries, deadlines → reminders, review queue, `feedback`, correction propagation, eval dashboards, rules | Precision per task measured on own data |
 | **3 — MCP & Ask** | MCP server (search/get/neighbors/ingest/review/timeline/ask), natural-language Q&A with citations | Claude can search, read, tag and answer via MCP |
@@ -795,7 +795,7 @@ Learned while building the foundation — keep these, they are easy to regress:
 - **Jobs** are enqueued with pg-boss *inside* the tenant transaction (`fromKysely(tx)`), so a node
   never exists without its pipeline job.
 
-## 16b. Implemented after phase 0 (Jarvis release)
+## 16b. Implemented after phase 0 (Zia release)
 
 - **Ask** (§7.3, §18 #4): intent parser routes deadline/task/cost/contract/spending questions to SQL
   over typed fields; other questions use hybrid retrieval (OR over key terms) and either an LLM
@@ -813,7 +813,7 @@ Learned while building the foundation — keep these, they are easy to regress:
   domains, keyword hints and topic priors; the user's own address is detected and ignored.
   A user correction re-classifies unreviewed nodes within two hops. Onboarding asks for domains,
   then shows learning suggestions — guesses are hints only, rules come from explicit clicks.
-- **Jarvis feed**: tasks by urgency, ledger (recurring costs per provider, monthly-normalised),
+- **Zia feed**: tasks by urgency, ledger (recurring costs per provider, monthly-normalised),
   contract radar (notice period, minimum term, automatic renewal → next cancel-by date),
   GiroCode (EPC-QR) for pay tasks, cancellation letter drafts, spoken morning brief.
 
@@ -893,7 +893,7 @@ changed passages.
 ## 18. Innovation backlog — what nobody has yet
 
 Zettra's edge is not "AI tags documents" (paperless-ai does that) but a **graph of typed,
-evidenced facts that the user can trust and correct**, plus a Jarvis that *acts* on it.
+evidenced facts that the user can trust and correct**, plus a Zia that *acts* on it.
 Candidates, roughly ordered by value / effort:
 
 | # | Idea | Why it is new | Builds on |
@@ -901,14 +901,14 @@ Candidates, roughly ordered by value / effort:
 | 1 | **Life ledger** — all recurring costs (contracts, insurances, subscriptions) aggregated from typed fields into a live monthly-fixed-costs view, with "you pay for 3 streaming services" style findings | DMS tools store PDFs; nobody turns them into a queryable household balance sheet | §5.6 fields, SQL aggregates |
 | 2 | **Paper-to-action** — every incoming letter yields the *required action* (pay / respond / cancel / sign) as a task with deadline; invoices get a generated **GiroCode (EPC-QR)** to pay in one scan | Closes the loop from paper to done, offline-capable, bank-agnostic | deadlines, IBAN/amount fields |
 | 3 | **Contract radar** — notice periods computed into a "cancel by" date, reminders before renewal, auto-drafted cancellation letter (draft only, invariant 11) | Turns passive archives into savings | §5.8 |
-| 4 | **Answers with proof** — every Jarvis answer cites node + page + highlighted bbox / audio timestamp; numbers come from SQL over typed fields, never from LLM arithmetic | Trustworthy RAG instead of plausible prose | chunks with anchors, typed fields |
+| 4 | **Answers with proof** — every Zia answer cites node + page + highlighted bbox / audio timestamp; numbers come from SQL over typed fields, never from LLM arithmetic | Trustworthy RAG instead of plausible prose | chunks with anchors, typed fields |
 | 5 | **Visible learning curve** — each correction becomes an eval label and a few-shot example; the dashboard shows precision per task rising over time and auto-tunes thresholds per edge kind | Users see that their corrections pay off | §8.3 feedback |
-| 6 | **Version diff for documents** — a new version of terms / contract / policy is matched to the old one; changed clauses and price increases are highlighted | Nobody reads new T&Cs; Jarvis does | same_entity / follows_up edges |
+| 6 | **Version diff for documents** — a new version of terms / contract / policy is matched to the old one; changed clauses and price increases are highlighted | Nobody reads new T&Cs; Zia does | same_entity / follows_up edges |
 | 7 | **Ink becomes objects live** — while writing on the iPad, dates turn into reminders, "☐" into tasks, names into person links; lasso → "make this a case" | Handwriting as a first-class input to the graph, not a picture | §12 canvas + HWR |
 | 8 | **Cases assemble themselves** — mail thread + attachments + meeting transcript + calendar event + scanned reply form one timeline per matter (car purchase, tax return, damage claim) | The "Vorgang" is the unit people think in; tools store files | §5.7 |
-| 9 | **Agents as colleagues via MCP** — external agents (Claude etc.) propose links, tasks and summaries into the same review queue as Jarvis; trust is earned per agent from its acceptance rate | Multi-agent memory with human-in-the-loop accountability | §10 MCP, review queue |
+| 9 | **Agents as colleagues via MCP** — external agents (Claude etc.) propose links, tasks and summaries into the same review queue as Zia; trust is earned per agent from its acceptance rate | Multi-agent memory with human-in-the-loop accountability | §10 MCP, review queue |
 | 10 | **Time travel** — "what did I know about X on date Y": facts and edges are versioned, the graph can be viewed as of any date | Audit trail + explanation for every decision | feedback / extraction history |
-| 11 | **Morning brief, spoken** — Jarvis reads deadlines, new mail that matters and today's events; voice reply creates notes/tasks | Ambient interface on top of the graph | dashboard data + ASR/TTS |
+| 11 | **Morning brief, spoken** — Zia reads deadlines, new mail that matters and today's events; voice reply creates notes/tasks | Ambient interface on top of the graph | dashboard data + ASR/TTS |
 | 12 | **Privacy per fact** — routing decisions per field/topic (health and finance stay local, everything else may use cloud models) shown transparently per answer | Fine-grained, explainable privacy instead of all-or-nothing | §9 router |
 
 ## 19. References

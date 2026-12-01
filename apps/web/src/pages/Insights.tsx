@@ -53,14 +53,14 @@ function Table({ rows, label }: { rows: QualityRow[]; label: (task: string) => s
   );
 }
 
-/** Learning curve (design doc §18 #5): how often Jarvis was right — per task, origin and agent. */
+/** Learning curve (design doc §18 #5): how often Zia was right — per task, origin and agent. */
 export function Insights() {
   const t = useT();
   const q = useQuery({ queryKey: ['quality'], queryFn: api.quality, refetchInterval: 10_000 });
   const max = Math.max(1, ...(q.data?.weekly ?? []).map((w) => w.correct + w.wrong));
   return (
     <div className="page wide">
-      <PageHeader kicker={t('nav.sectionJarvis')} icon={TrendingUp} title={t('insights.title')} lead={t('insights.lead')} />
+      <PageHeader kicker={t('nav.sectionZia')} icon={TrendingUp} title={t('insights.title')} lead={t('insights.lead')} />
       {q.data && (
         <>
           <h2>{t('insights.weekly')}</h2>

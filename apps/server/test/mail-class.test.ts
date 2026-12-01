@@ -3,7 +3,7 @@ import { createApi } from '../src/api/app.js';
 import type { Actor, AppContext } from '../src/context.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { ingest } from '../src/services/ingest.js';
-import { openTasks } from '../src/services/jarvis.js';
+import { openTasks } from '../src/services/assistant.js';
 import { getNode } from '../src/services/nodes.js';
 import { search } from '../src/services/search.js';
 import { makeEml, setupTestApp } from './helpers.js';

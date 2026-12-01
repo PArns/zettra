@@ -190,7 +190,7 @@ export async function syncCalendar(ctx: AppContext, actor: Actor, account: Accou
   return res;
 }
 
-/** Upcoming (and running) events for the Jarvis feed. */
+/** Upcoming (and running) events for the Zia feed. */
 export async function upcomingEvents(ctx: AppContext, actor: Actor, days = 7, domainSql?: (alias: string) => ReturnType<typeof sql<boolean>>) {
   return withTenant(ctx.db, actor.tenantId, async (tx) =>
     (

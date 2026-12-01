@@ -30,7 +30,7 @@ import { LinkPicker } from '../components/LinkPicker';
 import { NewCaseButton } from '../components/cases';
 import { VersionPanels } from '../components/VersionDiff';
 import { canPreview, DownloadLink, MailClassPanel, SecurityBanner } from '../components/MailSecurity';
-import { iconFor, NodeIcon, StatusPill, useToast } from '../components/ui';
+import { iconFor, NodeIcon, PageSkeleton, StatusPill, useToast } from '../components/ui';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
 import { useT } from '../i18n';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, relativeTime, typeLabel } from '../lib/format';
@@ -48,7 +48,7 @@ export function NodePage() {
   });
 
   if (q.error) return <div className="page"><div className="error-box">{(q.error as Error).message}</div></div>;
-  if (!q.data) return <div className="page muted">{t('common.loading')}</div>;
+  if (!q.data) return <PageSkeleton />;
   // A case has its own page.
   if (q.data.node.type === 'case') return <Navigate to={`/case/${q.data.node.id}`} replace />;
   return <NodeView d={q.data} tab={tab} setTab={setTab} />;
@@ -103,7 +103,7 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
           <Network /> {t('node.openMap')}
         </button>
         <button type="button" className="btn ghost" onClick={() => navigate(`/?ask=${encodeURIComponent(t('dnd.askQuestion', { title: d.node.title ?? '' }))}`)}>
-          <Sparkles /> {t('node.askJarvis')}
+          <Sparkles /> {t('node.askZia')}
         </button>
         {!d.edges.some((e) => e.kind === 'in_case' && e.direction === 'out' && e.review !== 'rejected') && !isEntity && (
           <NewCaseButton nodeIds={[d.node.id]} className="btn ghost" />
@@ -540,7 +540,8 @@ function DomainRow({ d }: { d: NodeDetail }) {
       <div className="prop-value">
         <div className="seg">
           {domains.map((dm) => {
-            const on = current?.other_id === dm.id;
+            // Optimistic: the clicked domain lights up at once; an error falls back to the server state.
+            const on = set.isPending ? set.variables === dm.key : current?.other_id === dm.id;
             return (
               <button key={dm.key} className={on ? 'on' : ''} style={on ? { background: domainColor(dm.key), color: '#fff' } : undefined} onClick={() => set.mutate(dm.key)}>
                 {dm.title}

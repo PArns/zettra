@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { withTenant } from '../db/db.js';
 
-/** Everything the Jarvis start page needs in one round trip. */
+/** Everything the Zia start page needs in one round trip. */
 export async function dashboard(ctx: AppContext, actor: Actor) {
   const data = await withTenant(ctx.db, actor.tenantId, async (tx) => {
     const user = await tx.selectFrom('app_user').select(['display_name']).where('id', '=', actor.userId).executeTakeFirst();

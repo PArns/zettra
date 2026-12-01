@@ -37,14 +37,14 @@ import { useUpload } from '../components/useUpload';
 import { daysUntil, formatDate, formatMoney, formatTime, formatWeekdayDate, greeting } from '../lib/format';
 
 const eur = (n: number) => formatMoney(n);
-const HINTS: MessageKey[] = ['jarvis.hints.todo', 'jarvis.hints.fixedCosts', 'jarvis.hints.cancel', 'jarvis.hints.insurance'];
+const HINTS: MessageKey[] = ['zia.hints.todo', 'zia.hints.fixedCosts', 'zia.hints.cancel', 'zia.hints.insurance'];
 
 const BUCKETS: Array<{ key: TaskItem['bucket']; label: MessageKey }> = [
-  { key: 'overdue', label: 'jarvis.feed.buckets.overdue' },
-  { key: 'today', label: 'jarvis.feed.buckets.today' },
-  { key: 'week', label: 'jarvis.feed.buckets.week' },
-  { key: 'later', label: 'jarvis.feed.buckets.later' },
-  { key: 'undated', label: 'jarvis.feed.buckets.undated' },
+  { key: 'overdue', label: 'zia.feed.buckets.overdue' },
+  { key: 'today', label: 'zia.feed.buckets.today' },
+  { key: 'week', label: 'zia.feed.buckets.week' },
+  { key: 'later', label: 'zia.feed.buckets.later' },
+  { key: 'undated', label: 'zia.feed.buckets.undated' },
 ];
 
 const KIND_ICON = { pay: Wallet, respond: MessageSquareReply, cancel_review: FileSignature, sign: FileSignature, appointment: CalendarClock, price_change: TrendingUp } as const;
@@ -84,25 +84,18 @@ export function Dashboard() {
   const domainTitle = domains.find((d) => d.key === domain)?.title;
   const t = useT();
 
-  const sub = brief.data ? brief.data.lines.slice(1, 3).join(' ') : t('jarvis.moment');
+  const sub = brief.data ? brief.data.lines.slice(1, 3).join(' ') : t('zia.moment');
   return (
-    <div className="jarvis">
-      <div className="mesh" aria-hidden>
-        <span />
-        <span />
-        <span />
-        <span />
-      </div>
-      <div className="grain" aria-hidden />
-      <div className="jarvis-inner">
+    <div className="zia">
+      <div className="zia-inner">
         <section className="hero">
           <div className={`orb ${dash.data?.status.ingesting || speech.speaking ? 'busy' : ''}`} />
-          <h1>{dash.data?.userName ? t('jarvis.greetingName', { greeting: greeting(), name: dash.data.userName }) : t('jarvis.greetingPlain', { greeting: greeting() })}</h1>
+          <h1>{dash.data?.userName ? t('zia.greetingName', { greeting: greeting(), name: dash.data.userName }) : t('zia.greetingPlain', { greeting: greeting() })}</h1>
           <p>
             {domainTitle && <span className="domain-badge">{domainTitle}</span>} {sub}{' '}
             {speech.supported && brief.data && (
-              <button className="speak" onClick={() => (speech.speaking ? speech.stop() : speech.speak(brief.data!.text))} title={t('jarvis.readAloudTitle')}>
-                {speech.speaking ? <Square size={13} /> : <Volume2 size={13} />} {speech.speaking ? t('jarvis.stop') : t('jarvis.readAloud')}
+              <button className="speak" onClick={() => (speech.speaking ? speech.stop() : speech.speak(brief.data!.text))} title={t('zia.readAloudTitle')}>
+                {speech.speaking ? <Square size={13} /> : <Volume2 size={13} />} {speech.speaking ? t('zia.stop') : t('zia.readAloud')}
               </button>
             )}
           </p>
@@ -153,7 +146,7 @@ function AskBox() {
     setQ(question);
     askM.mutate(question.trim());
   };
-  // `/?ask=…` (from "Jarvis fragen" on a node page) asks straight away.
+  // `/?ask=…` (from "Zia fragen" on a node page) asks straight away.
   const [params, setParams] = useSearchParams();
   const preset = params.get('ask');
   useEffect(() => {
@@ -180,9 +173,9 @@ function AskBox() {
         }}
       >
         <Search />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={narrow ? t('jarvis.askPlaceholderShort') : t('jarvis.askPlaceholder')} aria-label={t('jarvis.askPlaceholderShort')} />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={narrow ? t('zia.askPlaceholderShort') : t('zia.askPlaceholder')} aria-label={t('zia.askPlaceholderShort')} />
         <button type="submit" disabled={askM.isPending}>
-          <Sparkles size={16} /> {askM.isPending ? t('jarvis.thinking') : t('jarvis.ask')}
+          <Sparkles size={16} /> {askM.isPending ? t('zia.thinking') : t('zia.ask')}
         </button>
       </form>
       {askM.data ? (
@@ -229,11 +222,11 @@ function AnswerCard({ r, onClose }: { r: AskResult; onClose: () => void }) {
   );
   const modeLabel =
     r.mode === 'facts'
-      ? t('jarvis.mode.facts')
+      ? t('zia.mode.facts')
       : r.mode === 'llm'
-        ? t('jarvis.mode.llm', { model: r.model ?? t('jarvis.mode.llmFallback') })
+        ? t('zia.mode.llm', { model: r.model ?? t('zia.mode.llmFallback') })
         : r.mode === 'extractive'
-          ? t('jarvis.mode.extractive')
+          ? t('zia.mode.extractive')
           : '';
   return (
     <div className="answer glass">
@@ -259,12 +252,12 @@ function AnswerCard({ r, onClose }: { r: AskResult; onClose: () => void }) {
 }
 
 function dueLabel(task: TaskItem, t: ReturnType<typeof useT>): { text: string; cls: string } {
-  if (!task.due) return { text: t('jarvis.feed.due.open'), cls: '' };
+  if (!task.due) return { text: t('zia.feed.due.open'), cls: '' };
   const d = daysUntil(task.due);
-  if (d < 0) return { text: t('jarvis.feed.due.overdue', { count: -d }), cls: 'today' };
-  if (d === 0) return { text: t('jarvis.feed.due.today'), cls: 'today' };
-  if (d === 1) return { text: t('jarvis.feed.due.tomorrow'), cls: 'soon' };
-  return { text: d <= 7 ? t('jarvis.feed.due.inDays', { count: d }) : formatDate(task.due), cls: d <= 7 ? 'soon' : '' };
+  if (d < 0) return { text: t('zia.feed.due.overdue', { count: -d }), cls: 'today' };
+  if (d === 0) return { text: t('zia.feed.due.today'), cls: 'today' };
+  if (d === 1) return { text: t('zia.feed.due.tomorrow'), cls: 'soon' };
+  return { text: d <= 7 ? t('zia.feed.due.inDays', { count: d }) : formatDate(task.due), cls: d <= 7 ? 'soon' : '' };
 }
 
 function FeedCard({ a }: { a: Attention }) {
@@ -274,10 +267,21 @@ function FeedCard({ a }: { a: Attention }) {
   const toast = useToast();
   const [giro, setGiro] = useState<TaskItem | null>(null);
   const [letter, setLetter] = useState<{ title: string; text: string } | null>(null);
+  // Done, snoozed or dismissed tasks leave the feed at once; an error brings them back.
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const update = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number } }) => api.updateTask(id, patch),
+    onMutate: ({ id }) => setGone((g) => new Set(g).add(id)),
+    onError: (e, { id }) => {
+      setGone((g) => {
+        const next = new Set(g);
+        next.delete(id);
+        return next;
+      });
+      toast(t('common.error', { message: (e as Error).message }));
+    },
     onSuccess: (_r, v) => {
-      toast(v.patch.done ? t('jarvis.feed.doneToast') : v.patch.snoozeDays ? t('jarvis.feed.snoozedToast') : t('jarvis.feed.dismissedToast'));
+      toast(v.patch.done ? t('zia.feed.doneToast') : v.patch.snoozeDays ? t('zia.feed.snoozedToast') : t('zia.feed.dismissedToast'));
       void qc.invalidateQueries();
     },
   });
@@ -286,19 +290,20 @@ function FeedCard({ a }: { a: Attention }) {
     const r = await api.cancellation(t.docId);
     setLetter({ title: t.title, text: r.letter });
   };
-  const total = a.tasks.length;
+  const tasks = a.tasks.filter((x) => !gone.has(x.id));
+  const total = tasks.length;
   return (
     <div className="glass card span-7 feed">
       <div className="card-head">
         <span className="ico">
           <Bell />
         </span>
-        {t('jarvis.feed.title')}
-        <span className="more">{total === 0 ? t('jarvis.feed.nothingOpen') : t('jarvis.feed.open', { count: total })}</span>
+        {t('zia.feed.title')}
+        <span className="more">{total === 0 ? t('zia.feed.nothingOpen') : t('zia.feed.open', { count: total })}</span>
       </div>
-      {total === 0 && <div className="feed-empty">{t('jarvis.feed.empty')}</div>}
+      {total === 0 && <div className="feed-empty">{t('zia.feed.empty')}</div>}
       {BUCKETS.map(({ key, label }) => {
-        const items = a.tasks.filter((t) => t.bucket === key);
+        const items = tasks.filter((t) => t.bucket === key);
         const movable = key === 'today' || key === 'week' || key === 'later';
         if (!items.length && !(movable && drag.mode === 'task')) return null;
         return (
@@ -326,22 +331,22 @@ function FeedCard({ a }: { a: Attention }) {
                   <div className="task-actions">
                     <RescheduleButton task={task} />
                     {task.canPay && (
-                      <button className="icon-btn" title={t('jarvis.feed.giro')} aria-label={t('jarvis.feed.giro')} onClick={() => setGiro(task)}>
+                      <button className="icon-btn" title={t('zia.feed.giro')} aria-label={t('zia.feed.giro')} onClick={() => setGiro(task)}>
                         <QrCode />
                       </button>
                     )}
                     {task.kind === 'cancel_review' && (
-                      <button className="icon-btn" title={t('jarvis.feed.draftCancel')} aria-label={t('jarvis.feed.draftCancel')} onClick={() => void openLetter(task)}>
+                      <button className="icon-btn" title={t('zia.feed.draftCancel')} aria-label={t('zia.feed.draftCancel')} onClick={() => void openLetter(task)}>
                         <FileSignature />
                       </button>
                     )}
-                    <button className="icon-btn" title={t('jarvis.feed.snooze')} aria-label={t('jarvis.feed.snooze')} onClick={() => update.mutate({ id: task.id, patch: { snoozeDays: 1 } })}>
+                    <button className="icon-btn" title={t('zia.feed.snooze')} aria-label={t('zia.feed.snooze')} onClick={() => update.mutate({ id: task.id, patch: { snoozeDays: 1 } })}>
                       <AlarmClock />
                     </button>
-                    <button className="icon-btn no" title={t('jarvis.feed.dismiss')} aria-label={t('jarvis.feed.dismiss')} onClick={() => update.mutate({ id: task.id, patch: { dismissed: true } })}>
+                    <button className="icon-btn no" title={t('zia.feed.dismiss')} aria-label={t('zia.feed.dismiss')} onClick={() => update.mutate({ id: task.id, patch: { dismissed: true } })}>
                       <X />
                     </button>
-                    <button className="icon-btn ok" title={t('jarvis.feed.done')} aria-label={t('jarvis.feed.done')} onClick={() => update.mutate({ id: task.id, patch: { done: true } })}>
+                    <button className="icon-btn ok" title={t('zia.feed.done')} aria-label={t('zia.feed.done')} onClick={() => update.mutate({ id: task.id, patch: { done: true } })}>
                       <Check />
                     </button>
                   </div>
@@ -356,12 +361,12 @@ function FeedCard({ a }: { a: Attention }) {
         <Modal onClose={() => setGiro(null)} title={giro.title}>
           <img src={`/api/nodes/${giro.docId}/girocode.svg`} alt="GiroCode" className="girocode" />
           <p className="answer-mode" style={{ textAlign: 'center', fontSize: 13 }}>
-            {t('jarvis.feed.giroHint')}
+            {t('zia.feed.giroHint')}
           </p>
         </Modal>
       )}
       {letter && (
-        <Modal onClose={() => setLetter(null)} title={t('jarvis.feed.letterTitle')}>
+        <Modal onClose={() => setLetter(null)} title={t('zia.feed.letterTitle')}>
           <pre className="letter">{letter.text}</pre>
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
             <button
@@ -374,7 +379,7 @@ function FeedCard({ a }: { a: Attention }) {
               <Copy /> {t('common.copy')}
             </button>
           </div>
-          <p className="answer-mode" style={{ fontSize: 12 }}>{t('jarvis.feed.letterHint')}</p>
+          <p className="answer-mode" style={{ fontSize: 12 }}>{t('zia.feed.letterHint')}</p>
         </Modal>
       )}
     </div>
@@ -411,7 +416,7 @@ function EventsCard({ a }: { a: Attention }) {
     if (e.all_day) return formatDate(e.start);
     const d = new Date(e.start);
     const today = new Date().toDateString() === d.toDateString();
-    return `${today ? t('jarvis.events.today') : formatWeekdayDate(d)} ${formatTime(d)}`;
+    return `${today ? t('zia.events.today') : formatWeekdayDate(d)} ${formatTime(d)}`;
   };
   return (
     <div className="glass card">
@@ -419,7 +424,7 @@ function EventsCard({ a }: { a: Attention }) {
         <span className="ico">
           <CalendarClock />
         </span>
-        {t('jarvis.events.title')}
+        {t('zia.events.title')}
       </div>
       <div className="glass-list">
         {a.events.slice(0, 6).map((e) => (
@@ -429,10 +434,10 @@ function EventsCard({ a }: { a: Attention }) {
               <div className="m">
                 {fmt(e)}
                 {e.location ? ` · ${e.location}` : ''}
-                {e.attendees ? ` · ${t('jarvis.events.attendees', { count: e.attendees })}` : ''}
+                {e.attendees ? ` · ${t('zia.events.attendees', { count: e.attendees })}` : ''}
               </div>
             </span>
-            {e.notes > 0 && <span className="due">{t('jarvis.events.notes', { count: e.notes })}</span>}
+            {e.notes > 0 && <span className="due">{t('zia.events.notes', { count: e.notes })}</span>}
           </EventRow>
         ))}
       </div>
@@ -450,15 +455,15 @@ function LedgerCard({ a }: { a: Attention }) {
         <span className="ico">
           <Wallet />
         </span>
-        {t('jarvis.ledger.title')}
+        {t('zia.ledger.title')}
       </div>
       {l.items.length === 0 ? (
-        <div className="feed-empty">{t('jarvis.ledger.empty')}</div>
+        <div className="feed-empty">{t('zia.ledger.empty')}</div>
       ) : (
         <>
           <div className="stat">
             <span className="value gradient-text">{eur(l.monthlyTotal)}</span>
-            <span className="label">{t('jarvis.ledger.perMonth', { yearly: eur(l.yearlyTotal) })}</span>
+            <span className="label">{t('zia.ledger.perMonth', { yearly: eur(l.yearlyTotal) })}</span>
           </div>
           <div className="glass-list">
             {l.items.slice(0, 5).map((i) => (
@@ -484,7 +489,7 @@ function ContractsCard({ a }: { a: Attention }) {
         <span className="ico">
           <FileSignature />
         </span>
-        {t('jarvis.contracts.title')}
+        {t('zia.contracts.title')}
       </div>
       <div className="glass-list">
         {a.contracts.slice(0, 4).map((c) => (
@@ -492,12 +497,12 @@ function ContractsCard({ a }: { a: Attention }) {
             <span className="t">
               {c.issuer ?? c.title}
               <div className="m">
-                {t('jarvis.contracts.cancelBy', { date: formatDate(c.cancelBy) })}
-                {c.monthly ? ` · ${t('jarvis.contracts.perMonth', { amount: eur(c.monthly) })}` : ''}
+                {t('zia.contracts.cancelBy', { date: formatDate(c.cancelBy) })}
+                {c.monthly ? ` · ${t('zia.contracts.perMonth', { amount: eur(c.monthly) })}` : ''}
               </div>
             </span>
             <span className={`due ${c.daysLeft !== null && c.daysLeft <= 14 ? 'today' : c.daysLeft !== null && c.daysLeft <= 30 ? 'soon' : ''}`}>
-              {t('jarvis.contracts.daysLeft', { count: c.daysLeft ?? '–' })}
+              {t('zia.contracts.daysLeft', { count: c.daysLeft ?? '–' })}
             </span>
           </div>
         ))}
@@ -507,12 +512,12 @@ function ContractsCard({ a }: { a: Attention }) {
 }
 
 const LINK_KINDS: Record<string, MessageKey> = {
-  related: 'jarvis.links.kinds.related',
-  mentions: 'jarvis.links.kinds.mentions',
-  sender: 'jarvis.links.kinds.sender',
-  in_case: 'jarvis.links.kinds.in_case',
-  follows_up: 'jarvis.links.kinds.follows_up',
-  same_entity: 'jarvis.links.kinds.same_entity',
+  related: 'zia.links.kinds.related',
+  mentions: 'zia.links.kinds.mentions',
+  sender: 'zia.links.kinds.sender',
+  in_case: 'zia.links.kinds.in_case',
+  follows_up: 'zia.links.kinds.follows_up',
+  same_entity: 'zia.links.kinds.same_entity',
 };
 
 function LinksCard({ a }: { a: Attention }) {
@@ -529,12 +534,12 @@ function LinksCard({ a }: { a: Attention }) {
         <span className="ico">
           <LinkIcon />
         </span>
-        {t('jarvis.links.title')}
+        {t('zia.links.title')}
         <Link to="/review" className="more">
-          {t('jarvis.links.reviewAll')} <ArrowRight size={12} />
+          {t('zia.links.reviewAll')} <ArrowRight size={12} />
         </Link>
       </div>
-      {a.links.length === 0 && <div className="feed-empty">{t('jarvis.links.empty')}</div>}
+      {a.links.length === 0 && <div className="feed-empty">{t('zia.links.empty')}</div>}
       <div className="glass-list">
         {a.links.map((l) => (
           <div key={l.id} className="link-row">
@@ -547,7 +552,7 @@ function LinksCard({ a }: { a: Attention }) {
             </Link>
             <span className="m link-reason">
               {l.evidence?.[0]?.reason ?? ''}
-              {l.origin === 'agent' ? ` · ${t('jarvis.links.agent', { name: l.evidence?.[0]?.agent ?? '' })}` : ''}
+              {l.origin === 'agent' ? ` · ${t('zia.links.agent', { name: l.evidence?.[0]?.agent ?? '' })}` : ''}
             </span>
             <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => review.mutate({ id: l.id, ok: true })}>
               <Check />
@@ -574,7 +579,7 @@ function DropCard() {
     mutationFn: () => api.note(note),
     onSuccess: () => {
       setNote('');
-      toast(t('jarvis.drop.noteSaved'));
+      toast(t('zia.drop.noteSaved'));
       void qc.invalidateQueries();
     },
   });
@@ -584,7 +589,7 @@ function DropCard() {
         <span className="ico">
           <Inbox />
         </span>
-        {t('jarvis.drop.title')}
+        {t('zia.drop.title')}
       </div>
       <div
         className={`drop-glass ${over ? 'over' : ''}`}
@@ -598,7 +603,7 @@ function DropCard() {
       >
         <Upload />
         <div>
-          <b>{t('jarvis.drop.cta')}</b> – {t('jarvis.drop.ctaHint')}
+          <b>{t('zia.drop.cta')}</b> – {t('zia.drop.ctaHint')}
         </div>
         <input
           ref={fileInput}
@@ -614,8 +619,8 @@ function DropCard() {
       </div>
       <textarea
         className="note-input"
-        placeholder={t('jarvis.drop.notePlaceholder')}
-        aria-label={t('jarvis.drop.notePlaceholder')}
+        placeholder={t('zia.drop.notePlaceholder')}
+        aria-label={t('zia.drop.notePlaceholder')}
         value={note}
         onChange={(e) => setNote(e.target.value)}
         onKeyDown={(e) => {
@@ -630,10 +635,10 @@ function SystemCard({ d }: { d: DashboardData }) {
   const navigate = useNavigate();
   const t = useT();
   const roles: Array<[keyof DashboardData['models'], MessageKey]> = [
-    ['llm', 'jarvis.system.roles.llm'],
-    ['embed', 'jarvis.system.roles.embed'],
-    ['ocr', 'jarvis.system.roles.ocr'],
-    ['asr', 'jarvis.system.roles.asr'],
+    ['llm', 'zia.system.roles.llm'],
+    ['embed', 'zia.system.roles.embed'],
+    ['ocr', 'zia.system.roles.ocr'],
+    ['asr', 'zia.system.roles.asr'],
   ];
   return (
     <div className="glass card span-12">
@@ -641,20 +646,20 @@ function SystemCard({ d }: { d: DashboardData }) {
         <span className="ico">
           <Cpu />
         </span>
-        {t('jarvis.system.title')}
+        {t('zia.system.title')}
         <button type="button" className="more" onClick={() => navigate('/insights')}>
-          {t('jarvis.system.insightsLink')} <ArrowRight size={12} />
+          {t('zia.system.insightsLink')} <ArrowRight size={12} />
         </button>
       </div>
       <div className="model-grid four">
         {roles.map(([role, label]) => {
           const m = d.models[role];
           return (
-            <div key={role} className="model" title={m.url ?? t('jarvis.system.notConfigured')}>
+            <div key={role} className="model" title={m.url ?? t('zia.system.notConfigured')}>
               <span className={`led ${m.configured ? 'on' : ''}`} />
               <div style={{ minWidth: 0 }}>
                 {t(label)}
-                <div className="name">{m.configured ? (m.cloud ? t('jarvis.system.cloud', { model: m.model ?? '' }) : m.model) : t('jarvis.system.notConnected')}</div>
+                <div className="name">{m.configured ? (m.cloud ? t('zia.system.cloud', { model: m.model ?? '' }) : m.model) : t('zia.system.notConnected')}</div>
               </div>
             </div>
           );
@@ -662,7 +667,7 @@ function SystemCard({ d }: { d: DashboardData }) {
       </div>
       <div className="sys-line">
         <span>
-          {t('jarvis.system.counts', {
+          {t('zia.system.counts', {
             docs: (d.counts.document ?? 0) + (d.counts.note ?? 0),
             mails: d.counts.email ?? 0,
             orgs: d.counts.org ?? 0,
@@ -672,7 +677,7 @@ function SystemCard({ d }: { d: DashboardData }) {
         </span>
         {d.reviewPending > 0 && (
           <button type="button" className="more" onClick={() => navigate('/review')}>
-            {t('jarvis.system.reviewDecisions', { count: d.reviewPending })} <ArrowRight size={12} />
+            {t('zia.system.reviewDecisions', { count: d.reviewPending })} <ArrowRight size={12} />
           </button>
         )}
       </div>
@@ -696,7 +701,7 @@ function FeedGroup({ bucket, children }: { bucket: TaskItem['bucket']; children:
       ? {
           node: (n) =>
             n.bucket && n.bucket !== bucket
-              ? { label: t(BUCKET_LABEL[bucket]), run: () => actions.reschedule(n, dueForBucket(bucket), t(`jarvis.feed.buckets.${bucket}`)) }
+              ? { label: t(BUCKET_LABEL[bucket]), run: () => actions.reschedule(n, dueForBucket(bucket), t(`zia.feed.buckets.${bucket}`)) }
               : null,
         }
       : null,
@@ -761,7 +766,7 @@ function RescheduleButton({ task }: { task: TaskItem }) {
               type="button"
               onClick={() => {
                 setOpen(false);
-                void actions.reschedule(node, dueForBucket(b), t(`jarvis.feed.buckets.${b}`));
+                void actions.reschedule(node, dueForBucket(b), t(`zia.feed.buckets.${b}`));
               }}
             >
               {t(BUCKET_LABEL[b])}

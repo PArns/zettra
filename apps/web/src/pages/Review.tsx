@@ -16,8 +16,10 @@ type Item =
 export function Review() {
   const t = useT();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['review'], queryFn: api.review });
+  const q = useQuery({ queryKey: ['review'], queryFn: api.review, refetchInterval: 15_000 });
   const [sel, setSel] = useState(0);
+  // Decided items leave the list at once; an error brings them back.
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
 
   const items = useMemo<Item[]>(() => {
     const d = q.data;
@@ -46,12 +48,19 @@ export function Review() {
       ...(f.evidence?.[0]?.quote ? { quote: f.evidence[0].quote } : {}),
       origin: f.origin,
     }));
-    return [...edges, ...fields].sort((a, b) => a.confidence - b.confidence);
-  }, [q.data, t]);
+    return [...edges, ...fields].filter((i) => !gone.has(i.id)).sort((a, b) => a.confidence - b.confidence);
+  }, [q.data, t, gone]);
 
   const decide = useMutation({
     mutationFn: ({ item, ok }: { item: Item; ok: boolean }) =>
       item.kind === 'edge' ? api.reviewEdge(item.id, ok ? 'confirmed' : 'rejected') : api.reviewField(item.id, ok ? 'confirmed' : 'rejected'),
+    onMutate: ({ item }) => setGone((g) => new Set(g).add(item.id)),
+    onError: (_e, { item }) =>
+      setGone((g) => {
+        const next = new Set(g);
+        next.delete(item.id);
+        return next;
+      }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['review'] });
       void qc.invalidateQueries({ queryKey: ['dashboard'] });

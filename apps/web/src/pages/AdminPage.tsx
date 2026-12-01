@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { KeyRound, Plus, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { api, ApiError, type AdminOverview } from '../api';
-import { PageHeader, useToast } from '../components/ui';
+import { PageHeader, PageSkeleton, useToast } from '../components/ui';
 import { lookup, useT } from '../i18n';
 import { formatDate, formatMoney, formatNumber } from '../lib/format';
 
@@ -30,7 +30,7 @@ export function AdminPage() {
   const viaSession = !!me.data?.user?.superadmin;
   const q = useQuery({ queryKey: ['admin', token, viaSession], queryFn: () => api.admin.overview(viaSession ? '' : token), enabled: viaSession || !!token, retry: false, refetchInterval: 15_000 });
 
-  if (me.isPending) return <div className="page muted">{t('common.loading')}</div>;
+  if (me.isPending) return <PageSkeleton />;
   if (!viaSession && (!token || (q.error instanceof ApiError && q.error.status === 401))) {
     return (
       <div className="page">
@@ -60,7 +60,7 @@ export function AdminPage() {
     );
   }
   if (q.error) return <div className="page"><div className="error-box">{(q.error as Error).message}</div></div>;
-  if (!q.data) return <div className="page muted">{t('common.loading')}</div>;
+  if (!q.data) return <PageSkeleton />;
   return <AdminView token={viaSession ? '' : token} o={q.data} />;
 }
 

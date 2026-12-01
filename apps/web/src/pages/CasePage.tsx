@@ -8,14 +8,14 @@ import { useDropActions } from '../components/drop';
 import { LinkPicker } from '../components/LinkPicker';
 import { MailClassChip } from '../components/MailSecurity';
 import { Thumb } from '../components/Thumb';
-import { useToast } from '../components/ui';
+import { PageSkeleton, useToast } from '../components/ui';
 import { useT } from '../i18n';
 import { daysUntil, formatDate, typeLabel } from '../lib/format';
 import { nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
 
 /**
  * One case as a dossier: the editable title and status on top, the members as a dated timeline
- * on a marigold thread, and tasks and parties beside it. Files and nodes dropped anywhere on the
+ * on a turquoise thread, and tasks and parties beside it. Files and nodes dropped anywhere on the
  * page join the case; a member dragged onto the remove zone leaves it.
  */
 export function CasePage() {
@@ -23,7 +23,7 @@ export function CasePage() {
   const t = useT();
   const q = useQuery({ queryKey: ['case', id], queryFn: () => api.caseDetail(id), refetchInterval: 10_000 });
   if (q.error) return <div className="page"><div className="error-box">{(q.error as Error).message}</div></div>;
-  if (!q.data) return <div className="page muted">{t('common.loading')}</div>;
+  if (!q.data) return <PageSkeleton />;
   return <CaseView c={q.data} />;
 }
 
