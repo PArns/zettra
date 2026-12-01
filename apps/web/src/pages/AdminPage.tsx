@@ -25,9 +25,13 @@ export function AdminPage() {
   const t = useT();
   const [token, setToken] = useState(readToken);
   const [input, setInput] = useState('');
-  const q = useQuery({ queryKey: ['admin', token], queryFn: () => api.admin.overview(token), enabled: !!token, retry: false, refetchInterval: 15_000 });
+  // A super-admin session needs no token; the API accepts the session cookie.
+  const me = useQuery({ queryKey: ['auth'], queryFn: api.authStatus, staleTime: 60_000, retry: false });
+  const viaSession = !!me.data?.user?.superadmin;
+  const q = useQuery({ queryKey: ['admin', token, viaSession], queryFn: () => api.admin.overview(viaSession ? '' : token), enabled: viaSession || !!token, retry: false, refetchInterval: 15_000 });
 
-  if (!token || (q.error instanceof ApiError && q.error.status === 401)) {
+  if (me.isPending) return <div className="page muted">{t('common.loading')}</div>;
+  if (!viaSession && (!token || (q.error instanceof ApiError && q.error.status === 401))) {
     return (
       <div className="page">
         <PageHeader kicker={t('nav.sectionDebug')}
@@ -57,7 +61,7 @@ export function AdminPage() {
   }
   if (q.error) return <div className="page"><div className="error-box">{(q.error as Error).message}</div></div>;
   if (!q.data) return <div className="page muted">{t('common.loading')}</div>;
-  return <AdminView token={token} o={q.data} />;
+  return <AdminView token={viaSession ? '' : token} o={q.data} />;
 }
 
 function AdminView({ token, o }: { token: string; o: AdminOverview }) {
@@ -67,6 +71,9 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
   const refresh = () => void qc.invalidateQueries({ queryKey: ['admin'] });
   const [key, setKey] = useState('');
   const [newTenant, setNewTenant] = useState('');
+  const [ownerEmail, setOwnerEmail] = useState('');
+  const [withDemo, setWithDemo] = useState(true);
+  const [createdInfo, setCreatedInfo] = useState<{ inviteLink?: string; inviteError?: string; seeded?: number } | null>(null);
   const ai = useMutation({
     mutationFn: (patch: Record<string, unknown>) => api.admin.updateAi(token, patch),
     onSuccess: () => {
@@ -94,11 +101,15 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
     },
   });
   const create = useMutation({
-    mutationFn: () => api.admin.createTenant(token, newTenant),
-    onSuccess: () => {
+    mutationFn: () => api.admin.createTenant(token, { name: newTenant.trim(), ...(ownerEmail.trim() ? { ownerEmail: ownerEmail.trim() } : {}), demo: withDemo }),
+    onSuccess: (r) => {
       setNewTenant('');
+      setOwnerEmail('');
+      setCreatedInfo(r);
+      toast(t('admin.tenants.created'));
       refresh();
     },
+    onError: (e) => toast(t('common.error', { message: (e as Error).message })),
   });
 
   return (
@@ -237,6 +248,7 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
                 <td>
                   <BudgetInput value={tn.budgetUsd} onSave={(v) => tenant.mutate({ id: tn.id, patch: { budgetUsd: v } })} />
                   <OwnerReset token={token} tenantId={tn.id} />
+                  <SeedButton token={token} tenantId={tn.id} onDone={refresh} />
                 </td>
                 <td>
                   <select
@@ -268,10 +280,21 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
         }}
       >
         <input className="field" value={newTenant} onChange={(e) => setNewTenant(e.target.value)} placeholder={t('admin.tenants.newTenant')} aria-label={t('admin.tenants.newTenant')} />
-        <button className="btn">
-          <Plus /> {t('admin.tenants.create')}
+        <input className="field" type="email" value={ownerEmail} onChange={(e) => setOwnerEmail(e.target.value)} placeholder={t('admin.tenants.ownerEmail')} aria-label={t('admin.tenants.ownerEmail')} />
+        <label className="toggle">
+          <input type="checkbox" checked={withDemo} onChange={(e) => setWithDemo(e.target.checked)} /> {t('admin.tenants.withDemo')}
+        </label>
+        <button className="btn" disabled={create.isPending}>
+          <Plus /> {create.isPending ? t('admin.tenants.seeding') : t('admin.tenants.create')}
         </button>
       </form>
+      {createdInfo?.inviteLink && (
+        <div className="faint" style={{ maxWidth: 720, marginTop: 8 }}>
+          {t('admin.tenants.inviteForOwner')}
+          <input className="field" readOnly value={createdInfo.inviteLink} onFocus={(e) => e.target.select()} style={{ width: '100%' }} />
+        </div>
+      )}
+      {createdInfo?.inviteError && <div className="error-box">{createdInfo.inviteError}</div>}
 
       <h2>{t('admin.system.title')}</h2>
       <div className="table-wrap panel">
@@ -411,5 +434,24 @@ function OwnerReset({ token, tenantId }: { token: string; tenantId: string }) {
       )}
       {error && <div className="auth-error">{error}</div>}
     </div>
+  );
+}
+
+/** Demo data for a tenant (runs once per tenant). */
+function SeedButton({ token, tenantId, onDone }: { token: string; tenantId: string; onDone: () => void }) {
+  const t = useT();
+  const toast = useToast();
+  const seed = useMutation({
+    mutationFn: () => api.admin.seedTenant(token, tenantId),
+    onSuccess: (r) => {
+      toast(r.skipped ? t('admin.tenants.alreadySeeded') : t('admin.tenants.seeded', { count: r.items }));
+      onDone();
+    },
+    onError: (e) => toast(t('common.error', { message: (e as Error).message })),
+  });
+  return (
+    <button type="button" className="btn sm" style={{ marginTop: 4 }} disabled={seed.isPending} onClick={() => seed.mutate()}>
+      {seed.isPending ? t('admin.tenants.seeding') : t('admin.tenants.seed')}
+    </button>
   );
 }

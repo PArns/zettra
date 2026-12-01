@@ -37,6 +37,8 @@ export interface SessionUser {
   email: string;
   displayName: string;
   role: string;
+  /** Platform operator: may use the super-admin API with this session. */
+  superadmin: boolean;
 }
 
 /** True until the first account has a password (first-run setup). */
@@ -57,7 +59,8 @@ export async function completeSetup(ctx: AppContext, actor: Actor, input: { emai
     const email = input.email.trim().toLowerCase();
     await trx
       .insertInto('credential')
-      .values({ email, user_id: actor.userId, tenant_id: actor.tenantId, password_hash: await hashPassword(input.password) })
+      // The person who sets up the instance operates it.
+      .values({ email, user_id: actor.userId, tenant_id: actor.tenantId, password_hash: await hashPassword(input.password), is_superadmin: true })
       .execute();
     await trx
       .updateTable('app_user')
@@ -146,7 +149,12 @@ export async function logout(ctx: AppContext, token: string): Promise<void> {
 export async function sessionUser(ctx: AppContext, token: string | undefined): Promise<SessionUser | undefined> {
   if (!token || token.length > 200) return undefined;
   const hash = tokenHash(token);
-  const s = await ctx.db.selectFrom('session').select(['user_id', 'tenant_id', 'expires_at', 'last_seen_at']).where('token_hash', '=', hash).executeTakeFirst();
+  const s = await ctx.db
+    .selectFrom('session')
+    .leftJoin('credential', 'credential.user_id', 'session.user_id')
+    .select(['session.user_id', 'session.tenant_id', 'session.expires_at', 'session.last_seen_at', 'credential.is_superadmin'])
+    .where('session.token_hash', '=', hash)
+    .executeTakeFirst();
   if (!s) return undefined;
   if (s.expires_at.getTime() < Date.now()) {
     await ctx.db.deleteFrom('session').where('token_hash', '=', hash).execute();
@@ -171,6 +179,7 @@ export async function sessionUser(ctx: AppContext, token: string | undefined): P
     email: user.u.email ?? '',
     displayName: user.u.display_name,
     role: user.u.role,
+    superadmin: s.is_superadmin === true,
   };
 }
 
@@ -300,4 +309,10 @@ export async function listPeople(ctx: AppContext, actor: Actor) {
     users: users.map((u) => ({ id: u.id, email: u.email, displayName: u.display_name, role: u.role, lastLoginAt: u.last_login_at, isYou: u.id === actor.userId })),
     invites: invites.map((i) => ({ email: i.email, role: i.role, expiresAt: i.expires_at })),
   };
+}
+
+/** Grants or revokes platform-operator rights (CLI / operator action). */
+export async function setSuperadmin(ctx: AppContext, email: string, on: boolean): Promise<boolean> {
+  const r = await ctx.db.updateTable('credential').set({ is_superadmin: on }).where('email', '=', email.trim().toLowerCase()).executeTakeFirst();
+  return Number(r.numUpdatedRows) === 1;
 }

@@ -34,6 +34,7 @@ export interface CredentialTable {
   user_id: string;
   tenant_id: string;
   password_hash: string;
+  is_superadmin: Generated<boolean>;
   created_at: DefaultTimestamp;
   updated_at: DefaultTimestamp;
 }

@@ -109,6 +109,33 @@ describe('login', () => {
     expect((await api().request('/api/account/invites', json({ email: 'x@example.org' }, samNow))).status).toBe(403);
   });
 
+  it('the setup account is super admin: admin API and demo seeding with the session, members are refused', async () => {
+    const status = (await (await api().request('/api/auth/status', { headers: { cookie: owner } })).json()) as { user: { superadmin: boolean } };
+    expect(status.user.superadmin).toBe(true);
+    expect((await api().request('/api/admin/overview', { headers: { cookie: owner } })).status).toBe(200);
+    expect((await api().request('/api/admin/overview')).status).toBe(401);
+    const sam = cookieOf(await api().request('/api/auth/login', json({ email: 'sam@example.org', password: 'sams new password' })));
+    expect((await api().request('/api/admin/overview', { headers: { cookie: sam } })).status).toBe(401);
+    // Cookie-authenticated admin writes are bound to the origin too.
+    expect((await api().request('/api/admin/tenants', json({ name: 'X' }, owner, { origin: 'https://evil.example' }))).status).toBe(403);
+
+    const created = await api().request('/api/admin/tenants', json({ name: 'Demo GmbH', ownerEmail: 'chef@demo.example', demo: true }, owner));
+    expect(created.status).toBe(201);
+    const t = (await created.json()) as { id: string; inviteLink: string; seeded: number };
+    expect(t.seeded).toBeGreaterThan(5);
+    expect(t.inviteLink).toMatch(/\/accept#token=/);
+    const again = (await (await api().request(`/api/admin/tenants/${t.id}/seed`, json({}, owner))).json()) as { skipped: boolean };
+    expect(again.skipped).toBe(true);
+
+    // The invited owner signs in and finds the demo data — in their tenant only.
+    const accepted = await api().request('/api/auth/accept', json({ token: t.inviteLink.split('#token=')[1]!, password: 'chefs long password' }));
+    const chef = cookieOf(accepted);
+    const tasks = (await (await api().request('/api/tasks', { headers: { cookie: chef } })).json()) as unknown[];
+    expect(tasks.length).toBeGreaterThan(0);
+    const ownTasks = (await (await api().request('/api/tasks', { headers: { cookie: owner } })).json()) as Array<{ title: string }>;
+    expect(ownTasks.some((x) => /Stadtwerke/.test(x.title))).toBe(false);
+  });
+
   it('a user of another tenant never sees this tenant’s documents', async () => {
     const note = await ingest(ctx, actor, { bytes: new TextEncoder().encode('Geheime Notiz Alpha'), filename: 'a.md', source: 'note', type: 'note' });
     const other = await createTenant(ctx.db, 'Andere Firma');

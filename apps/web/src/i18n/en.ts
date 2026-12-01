@@ -493,6 +493,7 @@ export const en: Messages = {
     },
   },
   admin: {
+    sessionHint: 'You are signed in as a super admin.',
     title: 'Super admin',
     lead: 'Platform-wide settings: all tenants, the Anthropic key, models and budgets. Sign in with the admin token ({env}).',
     tokenInvalid: 'Invalid token.',
@@ -542,6 +543,14 @@ export const en: Messages = {
       help: 'In the Google Cloud Console: create an OAuth client (web application), add the redirect URI above and enable the Gmail API and Google Calendar API. Zettra only asks for read access.',
     },
     tenants: {
+      ownerEmail: 'Owner e-mail (optional, gets an invitation link)',
+      withDemo: 'with demo data',
+      created: 'Tenant created',
+      inviteForOwner: 'Invitation link for the owner (7 days, single use):',
+      seed: 'Demo data',
+      seeded: '{count} demo items added',
+      alreadySeeded: 'Demo data is already there',
+      seeding: 'Adding …',
       ownerReset: 'Owner reset link',
       ownerResetDone: 'Reset link (valid 24 h, single use):',
       title: 'Tenants',

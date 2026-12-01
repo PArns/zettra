@@ -328,7 +328,7 @@ export interface AdminOverview {
 export interface AuthStatus {
   authEnabled: boolean;
   setupRequired: boolean;
-  user: { email: string; displayName: string; role: string } | null;
+  user: { email: string; displayName: string; role: string; superadmin?: boolean } | null;
 }
 
 export class ApiError extends Error {
@@ -364,8 +364,9 @@ const jsonBody = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+/** Admin calls: the bearer token when one was entered, else the super-admin session cookie. */
 function adminInit(token: string, init: RequestInit = {}): RequestInit {
-  return { ...init, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...(init.headers ?? {}) } };
+  return { ...init, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(init.headers ?? {}) } };
 }
 
 export interface CalEvent {
@@ -473,7 +474,10 @@ export const api = {
     updateTenant: (token: string, id: string, patch: Record<string, unknown>) =>
       request<{ ok: true }>(`/api/admin/tenants/${id}`, adminInit(token, { method: 'PATCH', body: JSON.stringify(patch) })),
     ownerReset: (token: string, id: string) => request<{ link: string; expiresAt: string }>(`/api/admin/tenants/${id}/owner-reset`, adminInit(token, { method: 'POST' })),
-    createTenant: (token: string, name: string) => request<{ id: string }>('/api/admin/tenants', adminInit(token, { method: 'POST', body: JSON.stringify({ name }) })),
+    createTenant: (token: string, input: { name: string; ownerEmail?: string; demo?: boolean }) =>
+      request<{ id: string; inviteLink?: string; inviteError?: string; seeded?: number }>('/api/admin/tenants', adminInit(token, { method: 'POST', body: JSON.stringify(input) })),
+    seedTenant: (token: string, id: string, force = false) =>
+      request<{ items: number; skipped: boolean }>(`/api/admin/tenants/${id}/seed`, adminInit(token, { method: 'POST', body: JSON.stringify({ force }) })),
   },
   cases: (status?: CaseStatus, domain?: string) => {
     const q = new URLSearchParams();

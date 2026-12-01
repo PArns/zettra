@@ -96,10 +96,22 @@ never overwritten by a later run).
 
 ### Super admin
 
-Set `ZETTRA_ADMIN_TOKEN` and open `/admin`: all tenants with usage and cost, the Anthropic key
-(stored encrypted), the Claude model per purpose (default Claude Haiku 5.5), global and per-tenant
-monthly budgets (when reached, Jarvis continues with local models/rules), per-tenant AI policy and the
+`/admin` (sidebar *Super-Admin*): all tenants with usage and cost, the Anthropic key (stored
+encrypted), the Claude model per purpose (default Claude Haiku 5.5), global and per-tenant monthly
+budgets (when reached, Jarvis continues with local models/rules), per-tenant AI policy and the
 Google OAuth app.
+
+- **Sign in as super admin:** the account created in the first-run setup is the super admin —
+  no token needed. Grant or revoke it for other logins:
+
+  ```bash
+  pnpm --filter @zettra/server superadmin someone@example.org
+  ```
+
+  For scripts, `ZETTRA_ADMIN_TOKEN` (bearer token) still works.
+- **Tenants:** create a tenant with an owner invitation link and demo data in one step; per tenant
+  *Demo-Daten* adds the sample set (once), *Reset-Link* helps a locked-out owner.
+- **Demo data** from the shell: `pnpm --filter @zettra/server seed` (first tenant, once).
 
 ### Connect an agent via MCP
 

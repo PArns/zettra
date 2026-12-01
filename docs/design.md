@@ -847,7 +847,9 @@ scopes all data as before. First-run setup requires a one-time code from the ser
 whoever reaches a fresh instance first cannot claim it. Owners add people to their tenant; a
 password change ends every other session. Invitations and resets are single-use links
 (`auth_token`, sha256 only, 7 days / 24 h, claimed atomically); the operator can issue an owner
-reset. SPEC-GAP: sending links by e-mail (needs SMTP), per-space permissions, passkeys.
+reset. Super admins are logins with `credential.is_superadmin` (the first-run account; more via
+CLI); their session may use the admin API next to the bearer token, with the same origin check.
+SPEC-GAP: sending links by e-mail (needs SMTP), per-space permissions, passkeys.
 
 ## 16e. Cases (implemented)
 

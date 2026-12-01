@@ -141,7 +141,6 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   app.use('/api/*', async (c, next) => {
     if (!authOn) return current.run(defaultActor, next);
     const path = c.req.path;
-    if (path.startsWith('/api/admin')) return next(); // own bearer token
     // Mutating requests must come from this origin (the session cookie is SameSite=Lax as well).
     const origin = c.req.header('origin');
     if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && origin && new URL(origin).host !== new URL(c.req.url).host && origin !== ctx.config.PUBLIC_URL) {
@@ -149,6 +148,8 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     }
     const user = await sessionUser(ctx, getCookie(c, SESSION_COOKIE));
     if (user) c.set('user', user);
+    // The admin API checks its own bearer token or a super-admin session.
+    if (path.startsWith('/api/admin')) return next();
     if (PUBLIC.has(path)) return user ? current.run(user.actor, next) : next();
     if (!user) return c.json({ error: 'unauthorized' }, 401);
     return current.run(user.actor, next);
@@ -159,7 +160,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({
       authEnabled: authOn,
       setupRequired: authOn ? await setupRequired(ctx) : false,
-      user: user ? { email: user.email, displayName: user.displayName, role: user.role } : null,
+      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin } : null,
     });
   });
 

@@ -45,6 +45,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [drawer, setDrawer] = useState(false);
   const { domain, setDomain, domains } = useDomain();
   const onboarding = useQuery({ queryKey: ['onboarding'], queryFn: api.onboarding });
+  const auth = useQuery({ queryKey: ['auth'], queryFn: api.authStatus, staleTime: 60_000, retry: false });
   const [showOnboarding, setShowOnboarding] = useState(false);
   useEffect(() => {
     if (onboarding.data && !onboarding.data.domainsDone) setShowOnboarding(true);
@@ -210,9 +211,12 @@ export function Shell({ children }: { children: ReactNode }) {
             <NavLink to="/debug" className={navClass}>
               <Activity /> <span className="label">{t('nav.debug')}</span>
             </NavLink>
-            <NavLink to="/admin" className={navClass}>
-              <ShieldCheck /> <span className="label">{t('nav.admin')}</span>
-            </NavLink>
+            {/* Super admin: for operators (or everyone when login is off). */}
+            {(!auth.data?.authEnabled || auth.data?.user?.superadmin) && (
+              <NavLink to="/admin" className={navClass}>
+                <ShieldCheck /> <span className="label">{t('nav.admin')}</span>
+              </NavLink>
+            )}
           </div>
         </nav>
 

@@ -7,7 +7,10 @@ import { createTenant } from '../bootstrap.js';
 import type { AppContext } from '../context.js';
 import { withTenant } from '../db/db.js';
 import { CLOUD_MODELS, costUsd } from '../services/platform.js';
-import { createReset } from '../services/auth.js';
+import { createInvite, createReset, type SessionUser } from '../services/auth.js';
+import { seedDemo } from '../services/demo.js';
+
+const baseUrlOf = (ctx: AppContext, url: string) => (ctx.config.PUBLIC_URL ?? new URL(url).origin).replace(/\/$/, '');
 
 function tokenOk(header: string | undefined, expected: string): boolean {
   const given = Buffer.from(header?.match(/^Bearer\s+(.+)$/i)?.[1] ?? '');
@@ -20,14 +23,18 @@ function tokenOk(header: string | undefined, expected: string): boolean {
  * the Anthropic key and models, budgets and AI policies. Guarded by ZETTRA_ADMIN_TOKEN.
  * Tenant data is still read through RLS-scoped transactions, one tenant at a time.
  */
-export function createAdminApi(ctx: AppContext): Hono {
-  const app = new Hono();
+export function createAdminApi(ctx: AppContext): Hono<{ Variables: { user?: SessionUser } }> {
+  const app = new Hono<{ Variables: { user?: SessionUser } }>();
+  const baseUrl = (c: { req: { url: string } }) => baseUrlOf(ctx, c.req.url);
 
+  // Either a super-admin session (signed in through the UI) or the ZETTRA_ADMIN_TOKEN bearer token.
   app.use('*', async (c, next) => {
+    if (c.get('user')?.superadmin) return next();
     const token = ctx.config.ZETTRA_ADMIN_TOKEN;
-    if (!token) return c.json({ error: 'super admin is disabled — set ZETTRA_ADMIN_TOKEN (≥16 chars)' }, 404);
-    if (!tokenOk(c.req.header('authorization'), token)) return c.json({ error: 'unauthorized' }, 401);
-    await next();
+    const bearer = c.req.header('authorization');
+    if (token && tokenOk(bearer, token)) return next();
+    if (!token && !c.get('user')) return c.json({ error: 'super admin: sign in as a super admin or set ZETTRA_ADMIN_TOKEN (≥16 chars)' }, 401);
+    return c.json({ error: 'unauthorized' }, 401);
   });
 
   app.get('/overview', async (c) => {
@@ -168,16 +175,41 @@ export function createAdminApi(ctx: AppContext): Hono {
     ).catch(() => undefined);
     const r = ownerRow ? await createReset(ctx, tenantId, ownerRow.id) : undefined;
     if (!r) return c.json({ error: 'no owner with a login in this tenant' }, 404);
-    const base = (ctx.config.PUBLIC_URL ?? new URL(c.req.url).origin).replace(/\/$/, '');
-    return c.json({ link: `${base}/accept#token=${r.token}`, expiresAt: r.expiresAt }, 201);
+    return c.json({ link: `${baseUrl(c)}/accept#token=${r.token}`, expiresAt: r.expiresAt }, 201);
   });
 
+  /** A new tenant; optionally with an owner invitation and demo data. */
   app.post('/tenants', async (c) => {
-    const body = z.object({ name: z.string().min(1).max(120) }).safeParse(await c.req.json());
+    const body = z
+      .object({ name: z.string().min(1).max(120), ownerEmail: z.email().max(200).optional(), demo: z.boolean().optional() })
+      .safeParse(await c.req.json());
     if (!body.success) return c.json({ error: 'name required' }, 400);
     const actor = await createTenant(ctx.db, body.data.name);
     await ctx.platform.refresh();
-    return c.json({ id: actor.tenantId }, 201);
+    const invite = body.data.ownerEmail ? await createInvite(ctx, actor, { email: body.data.ownerEmail, role: 'owner' }) : undefined;
+    const seeded = body.data.demo ? await seedDemo(ctx, actor) : undefined;
+    return c.json(
+      {
+        id: actor.tenantId,
+        ...(invite ? { inviteLink: `${baseUrl(c)}/accept#token=${invite.token}` } : body.data.ownerEmail ? { inviteError: 'e-mail is already in use' } : {}),
+        ...(seeded ? { seeded: seeded.items } : {}),
+      },
+      201,
+    );
+  });
+
+  /** Demo data for a tenant (once; `force` adds it again). */
+  app.post('/tenants/:id/seed', async (c) => {
+    const tenantId = c.req.param('id');
+    const force = (await c.req.json().catch(() => ({}))) as { force?: boolean };
+    const actor = await withTenant(ctx.db, tenantId, async (tx) => {
+      const user = await tx.selectFrom('app_user').select('id').orderBy('created_at').limit(1).executeTakeFirst();
+      const space = await tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirst();
+      return user && space ? { tenantId, userId: user.id, spaceId: space.id } : undefined;
+    }).catch(() => undefined);
+    if (!actor) return c.json({ error: 'tenant not found' }, 404);
+    const r = await seedDemo(ctx, actor, { force: force.force === true });
+    return c.json(r, r.skipped ? 200 : 201);
   });
 
   return app;

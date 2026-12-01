@@ -497,6 +497,7 @@ export const de = {
     },
   },
   admin: {
+    sessionHint: 'Du bist als Super-Admin angemeldet.',
     title: 'Super-Admin',
     lead: 'Plattformweite Einstellungen: alle Mandanten, Anthropic-Key, Modelle und Budgets. Zugang mit dem Admin-Token ({env}).',
     tokenInvalid: 'Token ungültig.',
@@ -546,6 +547,14 @@ export const de = {
       help: 'In der Google Cloud Console: OAuth-Client (Webanwendung) anlegen, obige Redirect-URI eintragen und Gmail API + Google Calendar API aktivieren. Zettra fragt nur Lesezugriff an.',
     },
     tenants: {
+      ownerEmail: 'E-Mail des Besitzers (optional, erhält Einladungslink)',
+      withDemo: 'mit Demo-Daten',
+      created: 'Mandant angelegt',
+      inviteForOwner: 'Einladungslink für den Besitzer (7 Tage, einmalig):',
+      seed: 'Demo-Daten',
+      seeded: '{count} Demo-Einträge eingespielt',
+      alreadySeeded: 'Demo-Daten sind schon da',
+      seeding: 'Spiele ein …',
       ownerReset: 'Reset-Link für Besitzer',
       ownerResetDone: 'Reset-Link (24 h gültig, einmalig):',
       title: 'Mandanten',
