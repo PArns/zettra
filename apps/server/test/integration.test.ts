@@ -187,7 +187,7 @@ describe('API', () => {
     expect(dash.deadlines.some((x) => x.key === 'due_date')).toBe(true);
 
     const file = await app.request(`/api/nodes/${results[0]!.nodeId}/file`);
-    expect(file.headers.get('content-security-policy')).toBe('sandbox');
+    expect(file.headers.get('content-security-policy')).toBe('sandbox'); // text/plain stays sandboxed
     expect(await file.text()).toContain('Finanzamt');
   });
 });

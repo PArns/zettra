@@ -64,10 +64,15 @@ export function matchHints(
   const haystack = text.toLowerCase();
   const out: HintMatch[] = [];
   for (const e of entries) {
-    const hits = e.hints.filter((h) => haystack.includes(h));
+    // Hints must start a word: "amt" matches "Amt" / "Amtsgericht", never "Gesamtbetrag".
+    const hits = e.hints.filter((h) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(h)}`, 'u').test(haystack));
     if (hits.length >= minHits) {
       out.push({ key: e.key, hits, confidence: Math.min(0.9, 0.35 + 0.15 * hits.length) });
     }
   }
   return out.sort((a, b) => b.confidence - a.confidence || a.key.localeCompare(b.key));
+}
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

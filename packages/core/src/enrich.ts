@@ -97,7 +97,7 @@ export function deriveTitle(filename: string | undefined, firstLine: string | un
     .replace(/\s+/g, ' ')
     .trim();
   // Scanner names like "scan_0001" or "IMG_2034" carry no meaning.
-  const meaningless = !fromFile || /^(scan|img|image|dsc|document|dokument|file|upload)[\s-]*\d*$/i.test(fromFile);
+  const meaningless = !fromFile || /^(scan|img|image|dsc|document|dokument|file|upload|note|notiz|untitled)[\s-]*\d*$/i.test(fromFile);
   if (!meaningless) return fromFile!.slice(0, 200);
   return firstLine?.slice(0, 200) ?? fromFile ?? null;
 }

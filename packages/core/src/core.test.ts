@@ -119,6 +119,11 @@ describe('taxonomy', () => {
     expect(m.map((x) => x.key)).toContain('versicherung-kfz');
     expect(m.every((x) => x.confidence < 1)).toBe(true);
   });
+
+  it('only matches hints at word starts', () => {
+    expect(matchHints('Gesamtbetrag 10 €', DEFAULT_TOPICS).map((x) => x.key)).not.toContain('behoerden');
+    expect(matchHints('Schreiben vom Amt', DEFAULT_TOPICS).map((x) => x.key)).toContain('behoerden');
+  });
 });
 
 describe('heuristicEnrichment', () => {

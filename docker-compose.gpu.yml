@@ -1,0 +1,51 @@
+# Local model services on an NVIDIA GPU (needs the NVIDIA Container Toolkit).
+# All speak OpenAI-compatible HTTP; Zettra only talks to them through its model router.
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]
+
+services:
+  ollama:           # LLM (enrichment) + embeddings
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    <<: *gpu
+    volumes:
+      - ollama:/root/.ollama
+  ollama-pull:      # one-shot: pull the configured models
+    image: ollama/ollama:latest
+    depends_on: [ollama]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c", "ollama pull ${LLM_MODEL:-qwen3:8b} && ollama pull ${EMBED_MODEL:-bge-m3}"]
+    restart: "no"
+
+  ocr:              # vision OCR incl. handwriting + layout (PaddleOCR-VL via vLLM)
+    image: vllm/vllm-openai:latest
+    restart: unless-stopped
+    <<: *gpu
+    command: ["--model", "${OCR_MODEL:-PaddlePaddle/PaddleOCR-VL}", "--trust-remote-code", "--max-model-len", "16384", "--gpu-memory-utilization", "0.35"]
+    volumes:
+      - hf-cache:/root/.cache/huggingface
+
+  asr:              # transcription (faster-whisper behind an OpenAI-compatible API)
+    image: ghcr.io/speaches-ai/speaches:latest-cuda
+    restart: unless-stopped
+    <<: *gpu
+    volumes:
+      - hf-cache:/home/ubuntu/.cache/huggingface
+
+  zettra:
+    environment:
+      LLM_URL: http://ollama:11434/v1
+      EMBED_URL: http://ollama:11434/v1
+      OCR_URL: http://ocr:8000/v1
+      ASR_URL: http://asr:8000/v1
+
+volumes:
+  ollama:
+  hf-cache:

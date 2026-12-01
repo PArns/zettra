@@ -165,7 +165,8 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
       'content-type': active ? 'text/plain; charset=utf-8' : mime,
       'content-disposition': `${active ? 'attachment' : 'inline'}; filename*=UTF-8''${name}`,
       'x-content-type-options': 'nosniff',
-      'content-security-policy': 'sandbox',
+      // Sandbox everything except formats the browser renders natively (its PDF viewer needs plugins).
+      ...(/^(application\/pdf|image\/(png|jpe?g|gif|webp|avif)|audio\/|video\/)/i.test(mime) ? {} : { 'content-security-policy': 'sandbox' }),
       'cache-control': 'private, max-age=31536000, immutable',
     });
   });

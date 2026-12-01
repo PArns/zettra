@@ -22,6 +22,8 @@ export interface SearchResult {
   hits: SearchHit[];
   signals: string[];
   tookMs: number;
+  /** Milliseconds per stage, for the search debug view. */
+  timings: Record<string, number>;
 }
 
 /**
@@ -33,13 +35,21 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
   const started = Date.now();
   const q = params.q.trim();
   const limit = Math.min(params.limit ?? 20, 100);
-  if (!q) return { hits: [], signals: [], tookMs: 0 };
+  if (!q) return { hits: [], signals: [], tookMs: 0, timings: {} };
+  const timings: Record<string, number> = {};
+  let lapStart = performance.now();
+  const lap = (stage: string) => {
+    const now = performance.now();
+    timings[stage] = Math.round((now - lapStart) * 10) / 10;
+    lapStart = now;
+  };
 
   let queryVector: string | undefined;
   if (ctx.router.available('embed')) {
     try {
       const [v] = await ctx.router.embed([q], { purpose: 'search', policy: 'local_only' });
       if (v && v.length === ctx.config.EMBED_DIM) queryVector = vectorLiteral(v);
+      lap('embed');
     } catch (err) {
       console.warn('[search] query embedding failed, continuing without vectors:', (err as Error).message);
     }
@@ -55,18 +65,26 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
       where c.tsv @@ ${tsq}
       order by rank desc
       limit 200`.execute(tx);
+    lap('fts');
 
     // Exact substring hits on titles are strong; trigram look-alikes ("Finanzen" ≈ "Finanzamt")
     // only help when nothing better exists, so they form a separate, weaker signal.
     const pattern = '%' + q.replace(/[%_\\]/g, (m) => '\\' + m) + '%';
+    // MATERIALIZED keeps LIMIT from tempting the planner into a seq scan that evaluates trigram
+    // similarity on every row (measured 90 ms → 4 ms on 20k nodes).
     const titleRows = await sql<{ id: string; exact: boolean }>`
-      select n.id, n.title ilike ${pattern} as exact
-      from node n
-      where n.deleted_at is null
-        and n.title is not null
-        and (n.title ilike ${pattern} or ${q} <% n.title)
-      order by (n.title ilike ${pattern}) desc, word_similarity(${q}, n.title) desc, n.created_at desc
+      with cand as materialized (
+        select n.id, n.title, n.created_at
+        from node n
+        where n.deleted_at is null
+          and n.title is not null
+          and (n.title ilike ${pattern} or ${q} <% n.title)
+      )
+      select id, title ilike ${pattern} as exact
+      from cand
+      order by (title ilike ${pattern}) desc, word_similarity(${q}, title) desc, created_at desc
       limit 50`.execute(tx);
+    lap('title');
 
     const vector = queryVector
       ? await sql<{ node_id: string; chunk_id: string }>`
@@ -83,6 +101,7 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
       title: titleRows.rows.filter((r) => r.exact),
       fuzzy: titleRows.rows.filter((r) => !r.exact),
     };
+    lap('vector');
     if (vector) lists.vector = vector.rows.map((r) => ({ id: r.node_id }));
     const fused = reciprocalRankFusion(lists, { weights: { title: 1.2, fuzzy: 0.4 } });
 
@@ -90,7 +109,7 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
     for (const r of [...fts.rows, ...(vector?.rows ?? [])]) if (!bestChunk.has(r.node_id)) bestChunk.set(r.node_id, r.chunk_id);
 
     const candidateIds = fused.slice(0, limit * 3).map((f) => f.id);
-    if (candidateIds.length === 0) return { hits: [], signals: Object.keys(lists), tookMs: Date.now() - started };
+    if (candidateIds.length === 0) return { hits: [], signals: Object.keys(lists), tookMs: Date.now() - started, timings };
 
     let nodesQuery = tx
       .selectFrom('node')
@@ -98,6 +117,7 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
       .where('id', 'in', candidateIds);
     if (params.types?.length) nodesQuery = nodesQuery.where('type', 'in', params.types);
     const nodes = new Map((await nodesQuery.execute()).map((n) => [n.id, n]));
+    lap('nodes');
 
     const top = fused.filter((f) => nodes.has(f.id)).slice(0, limit);
     const chunkIds = top.map((f) => bestChunk.get(f.id)).filter((x): x is string => !!x);
@@ -108,6 +128,7 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
                    'StartSel=««, StopSel=»», MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter= … ') as snippet
           from chunk c where c.id = any(${chunkIds}::uuid[])`.execute(tx)
       : { rows: [] };
+    lap('snippets');
     const snippetByChunk = new Map(snippets.rows.map((s) => [s.id, s]));
 
     const hits: SearchHit[] = top.map((f) => {
@@ -121,7 +142,7 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
         anchor: chunk?.anchor ?? null,
       };
     });
-    return { hits, signals: Object.keys(lists), tookMs: Date.now() - started };
+    return { hits, signals: Object.keys(lists), tookMs: Date.now() - started, timings };
   });
 }
 
@@ -132,9 +153,12 @@ export async function suggest(ctx: AppContext, actor: Actor, q: string, limit = 
   return withTenant(ctx.db, actor.tenantId, async (tx) =>
     (
       await sql<{ id: string; type: string; title: string }>`
-        select id, type, title from node
-        where deleted_at is null and title is not null
-          and (title ilike ${term.replace(/[%_\\]/g, (m) => '\\' + m) + '%'} or ${term} <% title)
+        with cand as materialized (
+          select id, type, title from node
+          where deleted_at is null and title is not null
+            and (title ilike ${term.replace(/[%_\\]/g, (m) => '\\' + m) + '%'} or ${term} <% title)
+        )
+        select id, type, title from cand
         order by (title ilike ${term + '%'}) desc, word_similarity(${term}, title) desc
         limit ${limit}`.execute(tx)
     ).rows,

@@ -1,0 +1,39 @@
+# Zettra — base stack (CPU only). Models are optional; without them Zettra runs on heuristics.
+#   docker compose up -d --build                                   → http://localhost:4000
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d   (NVIDIA GPU models)
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: zettra
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zettra}
+      POSTGRES_DB: zettra
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zettra -d zettra"]
+      interval: 5s
+      retries: 20
+
+  zettra:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://zettra:${POSTGRES_PASSWORD:-zettra}@postgres:5432/zettra
+      INBOX_DIR: /inbox
+    ports:
+      - "${ZETTRA_PORT:-4000}:4000"
+    volumes:
+      - zettra-data:/data
+      - ${ZETTRA_INBOX:-./data/inbox}:/inbox
+
+volumes:
+  pgdata:
+  zettra-data:
