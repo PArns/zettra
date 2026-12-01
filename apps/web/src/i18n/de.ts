@@ -167,6 +167,8 @@ export const de = {
     review: 'Prüfen',
     topics: 'Themen',
     topicsEmpty: 'Noch leer',
+    topicsAll: { one: 'Alle anzeigen', other: 'Alle {count} anzeigen' },
+    topicsFewer: 'Weniger anzeigen',
     moreTopics: { one: '+ 1 weiteres ohne Dokumente', other: '+ {count} weitere ohne Dokumente' },
     sectionZia: 'Zia',
     insights: 'Lernkurve',

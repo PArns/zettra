@@ -163,6 +163,8 @@ export const en: Messages = {
     review: 'Review',
     topics: 'Topics',
     topicsEmpty: 'Nothing yet',
+    topicsAll: { one: 'Show all', other: 'Show all {count}' },
+    topicsFewer: 'Show fewer',
     moreTopics: { one: '+ 1 more without documents', other: '+ {count} more without documents' },
     sectionZia: 'Zia',
     insights: 'Learning curve',

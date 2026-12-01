@@ -579,7 +579,13 @@ function Thumbs({ pages, rotation, current, onPick }: { pages: PDFPageProxy[]; r
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    box.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+    // Scroll the strip only: scrollIntoView would also scroll the window to the viewer.
+    const strip = box.current;
+    const on = strip?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!strip || !on) return;
+    const top = on.getBoundingClientRect().top - strip.getBoundingClientRect().top + strip.scrollTop;
+    if (top < strip.scrollTop) strip.scrollTop = top;
+    else if (top + on.offsetHeight > strip.scrollTop + strip.clientHeight) strip.scrollTop = top + on.offsetHeight - strip.clientHeight;
   }, [current]);
   return (
     <nav ref={box} className="dv-thumbs" aria-label={t('viewer.thumbnails')}>

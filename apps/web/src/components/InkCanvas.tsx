@@ -1,6 +1,7 @@
 import { Eraser, MousePointer2, PenLine } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useT } from '../i18n';
+import { Track } from './ui';
 import { simplifyStroke, strokeHit, widthFor, type InkPoint, type StrokePayload } from '../lib/meeting';
 
 /** Page units: strokes are stored resolution-independent on a 1000 × 1400 sheet. */
@@ -143,17 +144,17 @@ export function InkCanvas({
   return (
     <div className="ink">
       <div className="ink-tools" role="toolbar" aria-label={t('meeting.ink')}>
-        <div className="segmented">
-          <button type="button" className={tool === 'pen' ? 'on' : ''} aria-pressed={tool === 'pen'} title={t('meeting.pen')} onClick={() => setTool('pen')}>
+        <Track className="segmented" role="group">
+          <button type="button" className={tool === 'pen' ? 'on' : ''} aria-pressed={tool === 'pen'} title={t('meeting.pen')} aria-label={t('meeting.pen')} onClick={() => setTool('pen')}>
             <PenLine size={15} />
           </button>
-          <button type="button" className={tool === 'eraser' ? 'on' : ''} aria-pressed={tool === 'eraser'} title={t('meeting.eraser')} onClick={() => setTool('eraser')}>
+          <button type="button" className={tool === 'eraser' ? 'on' : ''} aria-pressed={tool === 'eraser'} title={t('meeting.eraser')} aria-label={t('meeting.eraser')} onClick={() => setTool('eraser')}>
             <Eraser size={15} />
           </button>
-          <button type="button" className={tool === 'select' ? 'on' : ''} aria-pressed={tool === 'select'} title={t('meeting.select')} onClick={() => setTool('select')}>
+          <button type="button" className={tool === 'select' ? 'on' : ''} aria-pressed={tool === 'select'} title={t('meeting.select')} aria-label={t('meeting.select')} onClick={() => setTool('select')}>
             <MousePointer2 size={15} />
           </button>
-        </div>
+        </Track>
         <div className="ink-swatches">
           {COLORS.map((c) => (
             <button
@@ -170,13 +171,13 @@ export function InkCanvas({
             />
           ))}
         </div>
-        <div className="segmented">
+        <Track className="segmented" role="group">
           {WIDTHS.map((w) => (
-            <button key={w} type="button" className={w === width ? 'on' : ''} aria-pressed={w === width} aria-label={t('meeting.width', { width: w })} onClick={() => setWidth(w)}>
+            <button key={w} type="button" className={w === width ? 'on' : ''} aria-pressed={w === width} aria-label={t('meeting.width', { width: w })} title={t('meeting.width', { width: w })} onClick={() => setWidth(w)}>
               <span className="ink-dot" style={{ width: w * 2 + 2, height: w * 2 + 2 }} />
             </button>
           ))}
-        </div>
+        </Track>
         {penSeen && <span className="small-note">{t('meeting.penOnly')}</span>}
       </div>
       <canvas

@@ -37,6 +37,8 @@ import { Ambient, Brand, LanguageSwitch } from './ui';
 import { AccountRow } from './AuthGate';
 import { useUpload } from './useUpload';
 
+/** Topics shown before "Alle anzeigen", so Zia's section and the settings stay reachable. */
+const TOPIC_CAP = 5;
 const navClass = ({ isActive }: { isActive: boolean }) => `nav-item ${isActive ? 'active' : ''}`;
 /** Entries that the phone tab bar already shows; the drawer leaves them out. */
 const tabNavClass = (a: { isActive: boolean }) => `${navClass(a)} in-tabbar`;
@@ -144,6 +146,18 @@ export function Shell({ children }: { children: ReactNode }) {
     if (topics.data) writeNumber('zettra.topicRows', rootTopics.length);
   }, [topics.data, rootTopics.length]);
   const emptyTopics = (topics.data ?? []).filter((tp) => !tp.parent_id && tp.count === 0);
+  const [allTopics, setAllTopics] = useState(false);
+  const shownTopics = allTopics ? rootTopics : rootTopics.slice(0, TOPIC_CAP);
+  // Keep the current page's entry visible in the nav (scrollTop only, so the window never scrolls).
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = navRef.current;
+    const on = nav?.querySelector<HTMLElement>('.nav-item.active');
+    if (!nav || !on) return;
+    const top = on.getBoundingClientRect().top - nav.getBoundingClientRect().top + nav.scrollTop;
+    if (top < nav.scrollTop) nav.scrollTop = top - 8;
+    else if (top + on.offsetHeight > nav.scrollTop + nav.clientHeight) nav.scrollTop = top + on.offsetHeight - nav.clientHeight + 8;
+  }, [location.pathname, topics.isPending]);
   const isZia = location.pathname === '/';
   const isOperator = !auth.data?.authEnabled || !!auth.data?.user?.superadmin || new URLSearchParams(location.search).has('debug');
   const settingsActive = ['/connections', '/debug', '/admin'].includes(location.pathname);
@@ -189,7 +203,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        <nav className="sb-nav">
+        <nav className="sb-nav" ref={navRef}>
           <div className="sb-group">
             <NavLink to="/" end className={tabNavClass}>
               <Sparkles /> <span className="label">{t('nav.zia')}</span>
@@ -219,10 +233,15 @@ export function Shell({ children }: { children: ReactNode }) {
 
           <div className="sb-group">
             <div className="sb-label">{t('nav.topics')}</div>
-            {topics.isPending && Array.from({ length: topicSlots }, (_, i) => <span key={i} className="skeleton nav-skeleton" />)}
-            {rootTopics.map((tp) => (
+            {topics.isPending && Array.from({ length: Math.min(topicSlots, TOPIC_CAP) }, (_, i) => <span key={i} className="skeleton nav-skeleton" />)}
+            {shownTopics.map((tp) => (
               <TopicLink key={tp.id} tp={tp} />
             ))}
+            {rootTopics.length > TOPIC_CAP && (
+              <button type="button" className="nav-item nav-more" aria-expanded={allTopics} onClick={() => setAllTopics((a) => !a)}>
+                {allTopics ? t('nav.topicsFewer') : t('nav.topicsAll', { count: rootTopics.length })}
+              </button>
+            )}
             {rootTopics.length === 0 && <div className="nav-item static">{t('nav.topicsEmpty')}</div>}
             {emptyTopics.length > 0 && rootTopics.length > 0 && <div className="nav-item static">{t('nav.moreTopics', { count: emptyTopics.length })}</div>}
           </div>

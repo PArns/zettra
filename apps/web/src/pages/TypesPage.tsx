@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, GripVertical, Hash, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { PageHeader, useToast } from '../components/ui';
+import { PageHeader, Track, useToast } from '../components/ui';
 import { useT } from '../i18n';
 import { formatDate } from '../lib/format';
 import { FIELD_TYPES, stApi, type FilterOp, type InstanceFilter, type StField, type Supertag } from '../supertags/api';
@@ -79,13 +79,13 @@ function Detail({ s, all }: { s: Supertag; all: Supertag[] }) {
             {t('supertags.extends')} <Link to={`/types/${parent.id}`}>#{parent.name}</Link>
           </span>
         )}
-        <div className="segmented" role="tablist">
+        <Track className="segmented" role="tablist">
           {(['instances', 'definition'] as const).map((k) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
               {t(k === 'instances' ? 'supertags.instances' : 'supertags.definition')}
             </button>
           ))}
-        </div>
+        </Track>
       </div>
       {tab === 'instances' ? <InstanceTable s={s} /> : <Editor s={s} all={all} />}
     </>
