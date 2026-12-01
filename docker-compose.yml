@@ -19,7 +19,7 @@ services:
   # Virus scanner for every upload and mail attachment (clamd, TCP 3310). Needs ~3 GB RAM and
   # downloads its signatures on first start (a few minutes until healthy).
   clamav:
-    image: clamav/clamav:stable
+    image: clamav/clamav-debian:stable  # multi-arch (amd64 + arm64, e.g. Apple Silicon)
     restart: unless-stopped
     volumes:
       - clamav-db:/var/lib/clamav
