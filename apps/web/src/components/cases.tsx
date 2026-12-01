@@ -60,15 +60,14 @@ export function CaseCard({ c, compact = false }: { c: CaseSummary; compact?: boo
       onKeyDown={(e) => e.key === 'Enter' && open()}
       {...drop.props}
     >
-      <div className="case-tab" aria-hidden="true" />
       <header className="case-card-head">
         <span className="case-ico">
           <Briefcase />
         </span>
-        <h3 className="case-title">{c.title ?? t('common.untitled')}</h3>
-        <CaseStatusChip status={c.status} source={c.statusSource} />
+        <h3 className="case-title">{c.title ? <NoBreakIds text={c.title} /> : t('common.untitled')}</h3>
       </header>
       <div className="case-facts">
+        <CaseStatusChip status={c.status} source={c.statusSource} />
         <span>
           <Layers /> {t('cases.members', { count: c.members })}
         </span>
@@ -86,6 +85,23 @@ export function CaseCard({ c, compact = false }: { c: CaseSummary; compact?: boo
       </div>
       {!compact && c.lastAt && <div className="case-last">{t('cases.lastActivity', { time: relativeTime(c.lastAt) })}</div>}
     </article>
+  );
+}
+
+/** Keeps reference numbers ("MM-2024-991", "4711/0815") on one line inside wrapping text. */
+export function NoBreakIds({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/((?:[\p{L}\d]+[-/.])+[\p{L}\d]+)/u).map((part, i) =>
+        i % 2 === 1 && /\d/.test(part) ? (
+          <span key={i} className="nowrap-id">
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )}
+    </>
   );
 }
 

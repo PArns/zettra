@@ -1237,8 +1237,6 @@ table.grid tr.quarantined td:first-child { box-shadow: inset 3px 0 0 var(--red);
 .case-card.status-waiting { --st: var(--amber); }
 .case-card.status-closed { --st: var(--ink-3); }
 .case-card:hover { transform: translateY(-2px); box-shadow: inset 0 1px 0 var(--rim-top), 0 0 0 1px color-mix(in oklab, var(--st) 35%, transparent), var(--shadow-2); }
-.case-tab { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: linear-gradient(90deg, var(--st), color-mix(in oklab, var(--st) 20%, transparent)); }
-.case-card:not(.status-waiting):not(.status-closed) .case-tab { background: var(--tide); }
 .case-card-head { display: flex; align-items: flex-start; gap: 11px; min-width: 0; }
 .case-ico { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; flex-shrink: 0; color: var(--st); background: color-mix(in oklab, var(--st) 14%, transparent); }
 .case-ico svg { width: 17px; height: 17px; }
@@ -1276,8 +1274,9 @@ table.grid tr.quarantined td:first-child { box-shadow: inset 3px 0 0 var(--red);
 .tl-year-label { position: relative; z-index: 1; display: inline-block; margin: 4px 0 12px 74px; padding: 3px 12px; border-radius: var(--r-pill); background: var(--glass-hi); box-shadow: inset 0 1px 0 var(--rim-top), 0 0 0 1px var(--line-soft); font-size: 12.5px; font-weight: 650; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .tl-item { position: relative; display: grid; grid-template-columns: 86px 26px minmax(0, 1fr); align-items: start; margin-bottom: 12px; }
 .tl-date { grid-column: 1; grid-row: 1; padding-top: 15px; text-align: right; font-size: 12px; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.tl-knot { grid-column: 2; grid-row: 1; justify-self: center; margin-top: 16px; width: 12px; height: 12px; border-radius: 50%; background: var(--panel-solid); border: 2.5px solid var(--tc, var(--blue)); z-index: 1; box-shadow: 0 0 0 3px var(--bg); }
-.tl-item.unreviewed .tl-knot { border-style: dashed; border-color: var(--aqua-ink); }
+.tl-knot { grid-column: 2; grid-row: 1; justify-self: center; margin-top: 16px; width: 12px; height: 12px; border-radius: 50%; background: var(--tc, var(--blue)); z-index: 1; box-shadow: 0 0 0 3px var(--bg); }
+/* A suggested member: the same solid dot inside a turquoise ring. */
+.tl-item.unreviewed .tl-knot { box-shadow: 0 0 0 2px var(--panel-solid), 0 0 0 4px var(--aqua); }
 .tl-card { position: relative; grid-column: 3; grid-row: 1; display: flex; align-items: flex-start; gap: 12px; padding: 12px; border-radius: var(--r-lg); background: var(--panel); box-shadow: inset 0 1px 0 var(--rim-top), var(--shadow-1); min-width: 0; backdrop-filter: var(--blur-soft); -webkit-backdrop-filter: var(--blur-soft); }
 .tl-item.unreviewed .tl-card { background: color-mix(in oklab, var(--aqua) 7%, var(--panel)); outline: 1.5px dashed color-mix(in oklab, var(--aqua) 60%, transparent); outline-offset: -1.5px; }
 .tl-thumb.thumb { width: 46px; height: 58px; border-radius: var(--r-sm); flex-shrink: 0; }
@@ -1313,6 +1312,7 @@ table.grid tr.quarantined td:first-child { box-shadow: inset 3px 0 0 var(--red);
 .side-task:hover { background: var(--hover); }
 .side-task svg { width: 15px; height: 15px; color: var(--red); flex-shrink: 0; }
 .side-task-title { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; }
+.side-task-amount { flex-shrink: 0; min-width: 64px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .side-task.done .side-task-title { text-decoration: line-through; opacity: 0.55; }
 .party-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .party { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: var(--r-pill); background: color-mix(in oklab, var(--tc) 11%, var(--glass-hi)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tc) 22%, transparent); font-size: 13px; font-weight: 560; max-width: 100%; }
@@ -1681,8 +1681,6 @@ h2 svg { color: var(--ink-3); width: 18px; height: 18px; }
 .toast::before { background: var(--blue); box-shadow: none; }
 .steps span.on { background: var(--blue); box-shadow: none; }
 .sb-account .avatar, .people-list .avatar { background: var(--blue); box-shadow: none; }
-.case-card:not(.status-waiting):not(.status-closed) .case-tab { background: var(--blue); }
-.case-tab { height: 2px; }
 .case-ico { border-radius: 10px; }
 .legend-chip.on i { box-shadow: none; }
 .model .led.on { box-shadow: none; }

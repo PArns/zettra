@@ -10,7 +10,7 @@ import { MailClassChip } from '../components/MailSecurity';
 import { Thumb } from '../components/Thumb';
 import { MoreMenu, PageSkeleton, TitleField, Track, useToast } from '../components/ui';
 import { useT } from '../i18n';
-import { daysUntil, formatDate, typeLabel } from '../lib/format';
+import { daysUntil, formatDate, formatMoney, typeLabel } from '../lib/format';
 import { nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
 
 /**
@@ -214,7 +214,9 @@ function CaseView({ c }: { c: CaseDetail }) {
               return (
                 <Link key={task.id} to={`/n/${task.nodeId ?? task.id}`} className={`side-task ${task.done ? 'done' : ''}`}>
                   {task.taskKind === 'price_change' ? <TrendingUp /> : task.taskKind === 'pay' ? <Wallet /> : <CalendarClock />}
-                  <span className="side-task-title">{task.title}</span>
+                  {/* A pay task's amount gets its own column; the generated title ends with it, so it is cut there. */}
+                  <span className="side-task-title">{task.amount != null ? task.title.replace(/:\s*[^:]*$/, '') : task.title}</span>
+                  {task.amount != null && <span className="side-task-amount tabular">{formatMoney(task.amount)}</span>}
                   {task.due && (
                     <span className={`due ${task.done ? '' : d !== null && d < 0 ? 'today' : d !== null && d <= 7 ? 'soon' : ''}`}>{formatDate(task.due)}</span>
                   )}

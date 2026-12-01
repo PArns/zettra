@@ -487,7 +487,7 @@ export interface CaseDetail extends CaseSummary {
     /** Set by servers that report thumbnails per member; without it no thumbnail is requested. */
     thumb?: boolean;
   }>;
-  tasks: Array<{ id: string; title: string; taskKind?: string; due: string | null; done: boolean; nodeId: string }>;
+  tasks: Array<{ id: string; title: string; taskKind?: string; due: string | null; done: boolean; nodeId: string; amount?: number | null }>;
   parties: Array<{ id: string; type: string; title: string | null; n: number }>;
 }
 

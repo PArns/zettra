@@ -48,6 +48,8 @@ describe('cases assemble themselves', () => {
     expect(c.title).toBe('Telekom Deutschland GmbH · MM-2024-991');
     expect(c.timeline.map((t) => t.id).sort()).toEqual([contract, invoice].sort());
     expect(c.tasks.length).toBeGreaterThan(0);
+    // The pay task carries its amount for a column of its own.
+    expect(c.tasks.find((t) => t.taskKind === 'pay')?.amount).toBe(39.95);
     expect(c.status).toBe('open');
   });
 

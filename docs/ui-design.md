@@ -455,14 +455,15 @@ More behaviour:
 ## Cases (Vorgänge)
 
 A case is a folder:
-- **List (`/cases`):** glass cards with a glow along the top edge in the status colour (tide
-  gradient for open, amber for waiting, grey for done). Each card shows the member count, open tasks, the next deadline, suggestions to review and
-  the last activity. The status filter and the domain filter apply. "Neuer Vorgang" creates one.
+- **List (`/cases`):** glass cards without a coloured rim; the status is a pill at the start of
+  the meta line. Each card shows the member count, open tasks, the next deadline, suggestions to
+  review and the last activity. Reference numbers in titles ("MM-2024-991") never break. The status filter and the domain filter apply. "Neuer Vorgang" creates one.
 - **Case page (`/case/:id`), a dossier:**
   - title edited in place;
   - a status control (Offen / Wartet / Erledigt / Automatisch);
-  - the members as a dated timeline on a turquoise → blue thread, grouped by year. Machine
-    suggestions are dashed in turquoise, with confirm and remove.
+  - the members as a dated timeline on a turquoise → blue thread, grouped by year, each on a solid
+    dot. Machine suggestions get a turquoise ring on the dot and a dashed card, with confirm and
+    remove.
   - tasks and parties beside the timeline;
   - "Auf der Karte" opens the map centred on the case.
 - **Node pages:** "Teil von Vorgang …" banners.
