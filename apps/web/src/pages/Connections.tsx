@@ -7,6 +7,18 @@ import { PageHeader, useToast } from '../components/ui';
 import { useT, type MessageKey } from '../i18n';
 import { relativeTime } from '../lib/format';
 
+/** Sync statistics the connectors store in `cursor.stats`, mapped to catalog keys. */
+const STAT_KEYS = {
+  lastImported: 'connections.account.stats.lastImported',
+  lastSkipped: 'connections.account.stats.lastSkipped',
+  mailsImported: 'connections.account.stats.mailsImported',
+  events: 'connections.account.stats.events',
+  calendars: 'connections.account.stats.calendars',
+  created: 'connections.account.stats.created',
+  updated: 'connections.account.stats.updated',
+  removed: 'connections.account.stats.removed',
+} as const;
+
 const MODES: Array<{ key: DomainMode; label: MessageKey; hint: MessageKey }> = [
   { key: 'always', label: 'connections.modes.always', hint: 'connections.modes.alwaysHint' },
   { key: 'mostly', label: 'connections.modes.mostly', hint: 'connections.modes.mostlyHint' },
@@ -121,7 +133,8 @@ function AccountCard({ a }: { a: Account }) {
         {Object.keys(a.stats).length > 0 && (
           <span className="faint" style={{ fontSize: 12 }}>
             {Object.entries(a.stats)
-              .map(([k, v]) => `${k}: ${String(v)}`)
+              .filter(([k, v]) => k in STAT_KEYS && typeof v === 'number' && (v > 0 || k === 'events' || k === 'lastImported'))
+              .map(([k, v]) => t(STAT_KEYS[k as keyof typeof STAT_KEYS], { count: v as number }))
               .join(' · ')}
           </span>
         )}
@@ -326,7 +339,12 @@ function GoogleConnect() {
 
 export function Connections() {
   const t = useT();
-  const accounts = useQuery({ queryKey: ['accounts'], queryFn: api.accounts, refetchInterval: 10_000 });
+  const accounts = useQuery({
+    queryKey: ['accounts'],
+    queryFn: api.accounts,
+    // Poll quickly while a freshly added account waits for its first sync.
+    refetchInterval: (q) => (q.state.data?.some((a) => a.enabled && !a.lastSyncAt && !a.lastError) ? 1_500 : 10_000),
+  });
   const [adding, setAdding] = useState(false);
   const params = new URLSearchParams(window.location.search);
   const googleResult = params.get('google');
