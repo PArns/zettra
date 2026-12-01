@@ -1,4 +1,4 @@
-import { AlarmClockCheck, CalendarDays, CheckSquare2, Flag, Square, TrendingUp } from 'lucide-react';
+import { AlarmClockCheck, CheckSquare2, Clock, Flag, Square, TrendingUp } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useT } from '../i18n';
 import { accountHue, isOverdue, itemHref, itemTitle, type CalItem } from '../lib/calendar';
@@ -34,7 +34,8 @@ export function CalendarItem({ item, compact = false }: { item: CalItem; compact
   let meta = '';
   let style: React.CSSProperties | undefined;
   if (item.kind === 'event') {
-    icon = <CalendarDays />;
+    // A clock, so an event never reads as a checkbox (that is the task's icon).
+    icon = <Clock />;
     meta = item.allDay ? t('calendar.allDay') : formatTime(new Date(item.start));
     style = { ['--src' as string]: String(accountHue(item)) };
   } else if (item.kind === 'task') {

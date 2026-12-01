@@ -7,7 +7,7 @@ import { useT } from '../i18n';
 import { fieldLabel, fieldValue, formatDate, typeLabel } from '../lib/format';
 import { useDomain } from './domain';
 import { ResultRow } from './ResultRow';
-import { StatusPill } from './ui';
+import { Portal, StatusPill } from './ui';
 import { Thumb } from './Thumb';
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -118,110 +118,112 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   let lastGroup = '';
   const d = preview.data;
   return (
-    <div className="palette-backdrop" onMouseDown={onClose}>
-      <div className="palette quick" role="dialog" aria-label={t('palette.placeholder')} onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKey}>
-        <div className="palette-input">
-          <Search />
-          <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('palette.placeholder')} aria-label={t('palette.placeholder')} />
-          <span className="kbd">esc</span>
-        </div>
-        <div className="palette-body">
-          <div className={`palette-list ${refreshing ? 'is-fetching' : ''}`} role="listbox" aria-busy={refreshing}>
-            {items.map((item, i) => {
-              const header = item.group !== lastGroup ? <div className="palette-group">{item.group}</div> : null;
-              lastGroup = item.group;
-              return (
-                <div key={item.key}>
-                  {header}
-                  <ResultRow
-                    id={item.id}
-                    type={item.type}
-                    title={item.title}
-                    snippet={item.snippet}
-                    date={item.date}
-                    meta={item.meta}
-                    selected={i === sel}
-                    onHover={() => setSel(i)}
-                    onOpen={() => go(item)}
-                    draggable={false}
-                  />
-                </div>
-              );
-            })}
-            {q.trim() && (
-              <div className={`row all-results ${sel === items.length ? 'selected' : ''}`} onMouseEnter={() => setSel(items.length)} onClick={() => go()}>
-                <ArrowRight />
-                <div className="row-title">{t('palette.allResults', { q: q.trim() })}</div>
-              </div>
-            )}
-            {!q.trim() && <div className="empty">{t('palette.empty')}</div>}
+    <Portal>
+      <div className="palette-backdrop" onMouseDown={onClose}>
+        <div className="palette quick" role="dialog" aria-label={t('palette.placeholder')} onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKey}>
+          <div className="palette-input">
+            <Search />
+            <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('palette.placeholder')} aria-label={t('palette.placeholder')} />
+            <span className="kbd">esc</span>
           </div>
-          {focused && (
-            <aside className="palette-preview" ref={previewRef} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && go(focused)} aria-label={t('palette.preview')}>
-              {d ? (
-                <div className={`preview-inner ${d.node.id === focused.id ? '' : 'is-stale'}`}>
-                  <Thumb
-                    key={d.node.id}
-                    id={d.node.id}
-                    type={d.node.type}
-                    kind={d.node.content_kind}
-                    available={!!items.find((it) => it.id === d.node.id)?.meta?.thumb}
-                    className="preview-thumb"
-                    sheet={{
-                      text: d.pages.map((pg) => pg.text).join('\n'),
-                      ...(d.node.type === 'email'
-                        ? { from: d.edges.find((e) => e.kind === 'sender' && e.direction === 'out')?.other_title ?? null, subject: d.node.title }
-                        : {}),
-                    }}
-                  />
-                  <div className="preview-kicker">
-                    {typeLabel(d.node.type)} · {formatDate(d.node.occurred_at)}
+          <div className="palette-body">
+            <div className={`palette-list ${refreshing ? 'is-fetching' : ''}`} role="listbox" aria-busy={refreshing}>
+              {items.map((item, i) => {
+                const header = item.group !== lastGroup ? <div className="palette-group">{item.group}</div> : null;
+                lastGroup = item.group;
+                return (
+                  <div key={item.key}>
+                    {header}
+                    <ResultRow
+                      id={item.id}
+                      type={item.type}
+                      title={item.title}
+                      snippet={item.snippet}
+                      date={item.date}
+                      meta={item.meta}
+                      selected={i === sel}
+                      onHover={() => setSel(i)}
+                      onOpen={() => go(item)}
+                      draggable={false}
+                    />
                   </div>
-                  <h3 className="preview-title">{d.node.title ?? t('common.untitled')}</h3>
-                  {d.node.summary && <p className="preview-summary">{d.node.summary}</p>}
-                  <dl className="preview-facts">
-                    {d.fields
-                      .filter((f) => f.review !== 'rejected')
-                      .slice(0, 5)
-                      .map((f) => (
-                        <div key={f.id}>
-                          <dt>{fieldLabel(f.key)}</dt>
-                          <dd>{fieldValue(f)}</dd>
-                        </div>
-                      ))}
-                  </dl>
-                  <div className="preview-foot">
-                    <StatusPill status={d.node.status} />
-                    <span className="chip-tone muted">
-                      <Link2 size={12} /> {t('palette.links', { count: d.edges.length })}
-                    </span>
-                  </div>
-                  <button type="button" className="btn primary preview-open" onClick={() => go(items.find((it) => it.id === d.node.id) ?? focused)}>
-                    {t('palette.openItem')} <ArrowRight />
-                  </button>
+                );
+              })}
+              {q.trim() && (
+                <div className={`row all-results ${sel === items.length ? 'selected' : ''}`} onMouseEnter={() => setSel(items.length)} onClick={() => go()}>
+                  <ArrowRight />
+                  <div className="row-title">{t('palette.allResults', { q: q.trim() })}</div>
                 </div>
-              ) : (
-                <div className="empty">{t('common.loading')}</div>
               )}
-            </aside>
-          )}
-        </div>
-        <div className="palette-foot">
-          <span>
-            <span className="kbd">↑↓</span> {t('palette.move')}
-          </span>
-          <span>
-            <span className="kbd">↵</span> {t('palette.open')}
-          </span>
-          <span>
-            <span className="kbd">⇥</span> {t('palette.toPreview')}
-          </span>
-          <span>
-            <span className="kbd">esc</span> {t('palette.close')}
-          </span>
-          {search.data && <span style={{ marginLeft: 'auto' }}>{t('palette.took', { ms: search.data.tookMs })}</span>}
+              {!q.trim() && <div className="empty">{t('palette.empty')}</div>}
+            </div>
+            {focused && (
+              <aside className="palette-preview" ref={previewRef} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && go(focused)} aria-label={t('palette.preview')}>
+                {d ? (
+                  <div className={`preview-inner ${d.node.id === focused.id ? '' : 'is-stale'}`}>
+                    <Thumb
+                      key={d.node.id}
+                      id={d.node.id}
+                      type={d.node.type}
+                      kind={d.node.content_kind}
+                      available={!!items.find((it) => it.id === d.node.id)?.meta?.thumb}
+                      className="preview-thumb"
+                      sheet={{
+                        text: d.pages.map((pg) => pg.text).join('\n'),
+                        ...(d.node.type === 'email'
+                          ? { from: d.edges.find((e) => e.kind === 'sender' && e.direction === 'out')?.other_title ?? null, subject: d.node.title }
+                          : {}),
+                      }}
+                    />
+                    <div className="preview-kicker">
+                      {typeLabel(d.node.type)} · {formatDate(d.node.occurred_at)}
+                    </div>
+                    <h3 className="preview-title">{d.node.title ?? t('common.untitled')}</h3>
+                    {d.node.summary && <p className="preview-summary">{d.node.summary}</p>}
+                    <dl className="preview-facts">
+                      {d.fields
+                        .filter((f) => f.review !== 'rejected')
+                        .slice(0, 5)
+                        .map((f) => (
+                          <div key={f.id}>
+                            <dt>{fieldLabel(f.key)}</dt>
+                            <dd>{fieldValue(f)}</dd>
+                          </div>
+                        ))}
+                    </dl>
+                    <div className="preview-foot">
+                      <StatusPill status={d.node.status} />
+                      <span className="chip-tone muted">
+                        <Link2 size={12} /> {t('palette.links', { count: d.edges.length })}
+                      </span>
+                    </div>
+                    <button type="button" className="btn primary preview-open" onClick={() => go(items.find((it) => it.id === d.node.id) ?? focused)}>
+                      {t('palette.openItem')} <ArrowRight />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="empty">{t('common.loading')}</div>
+                )}
+              </aside>
+            )}
+          </div>
+          <div className="palette-foot">
+            <span>
+              <span className="kbd">↑↓</span> {t('palette.move')}
+            </span>
+            <span>
+              <span className="kbd">↵</span> {t('palette.open')}
+            </span>
+            <span>
+              <span className="kbd">⇥</span> {t('palette.toPreview')}
+            </span>
+            <span>
+              <span className="kbd">esc</span> {t('palette.close')}
+            </span>
+            {search.data && <span style={{ marginLeft: 'auto' }}>{t('palette.took', { ms: search.data.tookMs })}</span>}
+          </div>
         </div>
       </div>
-    </div>
+    </Portal>
   );
 }

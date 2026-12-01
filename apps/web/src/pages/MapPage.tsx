@@ -5,7 +5,7 @@ import { useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useDomain } from '../components/domain';
 import { GraphMap } from '../components/GraphMap';
-import { NodeIcon } from '../components/ui';
+import { NodeIcon, PageHeader } from '../components/ui';
 import { useT } from '../i18n';
 import { typeLabel } from '../lib/format';
 
@@ -31,17 +31,11 @@ export function MapPage() {
   return (
     <div className="map-page">
       <header className="map-page-head">
-        <div>
-          <div className="kicker">{t('nav.workspace')}</div>
-          <h1 className="page-title">
-            <Network className="title-ico" /> {t('map.title')}
-          </h1>
-          {rootTitle.data && (
-            <p className="page-lead">
-              {t('map.centredOn', { title: rootTitle.data.node.title ?? t('common.untitled') })} · {typeLabel(rootTitle.data.node.type)}
-            </p>
-          )}
-        </div>
+        <PageHeader
+          icon={Network}
+          title={t('map.title')}
+          lead={rootTitle.data ? `${t('map.centredOn', { title: rootTitle.data.node.title ?? t('common.untitled') })} · ${typeLabel(rootTitle.data.node.type)}` : undefined}
+        />
         <div className="map-start">
           <Search />
           <input

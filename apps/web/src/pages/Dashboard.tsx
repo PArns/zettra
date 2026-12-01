@@ -11,14 +11,12 @@ import {
   Copy,
   Cpu,
   FileSignature,
-  Inbox,
   Link as LinkIcon,
   MessageSquareReply,
   QrCode,
   Search,
   Sparkles,
   Square,
-  Upload,
   Volume2,
   Wallet,
   X,
@@ -32,10 +30,8 @@ import { MiniCalendar } from '../components/MiniCalendar';
 import { CaseStatusChip } from '../components/cases';
 import { dueForBucket, nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
 import { currentLocale, useT, type MessageKey } from '../i18n';
-import { NodeIcon, useToast } from '../components/ui';
-import { useUpload } from '../components/useUpload';
-import { NewNoteButton } from '../components/editor/NewNote';
-import { daysUntil, formatDate, formatMoney, formatTime, formatWeekdayDate, greeting } from '../lib/format';
+import { CountUp, NodeIcon, Portal, useDialog, useLeaving, useToast } from '../components/ui';
+import { daysUntil, formatDate, formatMoney, formatTime, formatWeekdayDate, greeting, reasonLabel } from '../lib/format';
 
 const eur = (n: number) => formatMoney(n);
 const HINTS: MessageKey[] = ['zia.hints.todo', 'zia.hints.fixedCosts', 'zia.hints.cancel', 'zia.hints.insurance'];
@@ -114,7 +110,6 @@ export function Dashboard() {
               <ContractsCard a={att.data} />
             </div>
             <LinksCard a={att.data} />
-            <DropCard />
             <SystemCard d={dash.data} />
           </div>
         )}
@@ -247,7 +242,54 @@ function AnswerCard({ r, onClose }: { r: AskResult; onClose: () => void }) {
           ))}
         </div>
       )}
+      <AnswerMemory r={r} />
       {modeLabel && <div className="answer-mode">{modeLabel}</div>}
+    </div>
+  );
+}
+
+/** Under an answer, quietly: what Zia used from memory, and what it noted (confirm or forget). */
+function AnswerMemory({ r }: { r: AskResult }) {
+  const t = useT();
+  const toast = useToast();
+  const [done, setDone] = useState<ReadonlySet<string>>(new Set());
+  const settle = useMutation({
+    mutationFn: async ({ id, keep }: { id: string; keep: boolean }) => {
+      if (keep) await api.updateMemory(id, { review: 'confirmed' });
+      else await api.forgetMemory(id);
+    },
+    onMutate: ({ id }) => setDone((s) => new Set(s).add(id)),
+    onSuccess: (_r, { keep }) => toast(keep ? t('memory.confirmedToast') : t('memory.forgotten')),
+    onError: (e, { id }) => {
+      setDone((s) => {
+        const next = new Set(s);
+        next.delete(id);
+        return next;
+      });
+      toast(t('common.error', { message: (e as Error).message }));
+    },
+  });
+  const used = r.memories ?? [];
+  const noted = (r.noted ?? []).filter((m) => !done.has(m.id));
+  if (!used.length && !noted.length) return null;
+  return (
+    <div className="answer-memory">
+      {used.length > 0 && (
+        <div>
+          <span className="faint">{t('memory.used')}</span> {used.map((m) => m.text).join(' · ')}
+        </div>
+      )}
+      {noted.map((m) => (
+        <div key={m.id} className="answer-noted">
+          <span className="faint">{t('memory.noted')}</span> {m.text}
+          <button type="button" className="link-btn" onClick={() => settle.mutate({ id: m.id, keep: true })}>
+            {t('memory.confirm')}
+          </button>
+          <button type="button" className="link-btn" onClick={() => settle.mutate({ id: m.id, keep: false })}>
+            {t('memory.forget')}
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
@@ -269,16 +311,12 @@ function FeedCard({ a }: { a: Attention }) {
   const [giro, setGiro] = useState<TaskItem | null>(null);
   const [letter, setLetter] = useState<{ title: string; text: string } | null>(null);
   // Done, snoozed or dismissed tasks leave the feed at once; an error brings them back.
-  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const { leaving, gone, remove, restore } = useLeaving();
   const update = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number } }) => api.updateTask(id, patch),
-    onMutate: ({ id }) => setGone((g) => new Set(g).add(id)),
+    onMutate: ({ id }) => remove(id),
     onError: (e, { id }) => {
-      setGone((g) => {
-        const next = new Set(g);
-        next.delete(id);
-        return next;
-      });
+      restore(id);
       toast(t('common.error', { message: (e as Error).message }));
     },
     onSuccess: (_r, v) => {
@@ -316,7 +354,7 @@ function FeedCard({ a }: { a: Attention }) {
               const Icon = KIND_ICON[task.kind as keyof typeof KIND_ICON] ?? Bell;
               const due = dueLabel(task, t);
               return (
-                <TaskRowShell key={task.id} task={task}>
+                <TaskRowShell key={task.id} task={task} leaving={leaving.has(task.id)}>
                   <div className="ico-tile">
                     <Icon size={16} />
                   </div>
@@ -328,7 +366,9 @@ function FeedCard({ a }: { a: Attention }) {
                       </Link>
                     )}
                   </div>
-                  <span className={`due ${due.cls}`}>{due.text}</span>
+                  <span className={`due ${due.cls}`} title={task.due ? t('zia.feed.dueOn', { date: formatDate(task.due) }) : undefined}>
+                    {due.text}
+                  </span>
                   <div className="task-actions">
                     <RescheduleButton task={task} />
                     {task.canPay && (
@@ -389,23 +429,22 @@ function FeedCard({ a }: { a: Attention }) {
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   const t = useT();
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
+  const ref = useRef<HTMLDivElement>(null);
+  useDialog(ref, onClose);
   return (
-    <div className="palette-backdrop" onMouseDown={onClose}>
-      <div className="modal glass" role="dialog" aria-label={title} onMouseDown={(e) => e.stopPropagation()}>
-        <div className="answer-head">
-          <b>{title}</b>
-          <button className="icon-btn" onClick={onClose} style={{ marginLeft: 'auto' }} aria-label={t('common.close')}>
-            <X />
-          </button>
+    <Portal>
+      <div className="palette-backdrop" onMouseDown={onClose}>
+        <div ref={ref} className="modal glass" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}>
+          <div className="answer-head">
+            <b>{title}</b>
+            <button className="icon-btn" onClick={onClose} style={{ marginLeft: 'auto' }} aria-label={t('common.close')}>
+              <X />
+            </button>
+          </div>
+          {children}
         </div>
-        {children}
       </div>
-    </div>
+    </Portal>
   );
 }
 
@@ -463,7 +502,7 @@ function LedgerCard({ a }: { a: Attention }) {
       ) : (
         <>
           <div className="stat">
-            <span className="value gradient-text">{eur(l.monthlyTotal)}</span>
+            <span className="value gradient-text"><CountUp value={l.monthlyTotal} format={eur} /></span>
             <span className="label">{t('zia.ledger.perMonth', { yearly: eur(l.yearlyTotal) })}</span>
           </div>
           <div className="glass-list">
@@ -530,7 +569,7 @@ function LinksCard({ a }: { a: Attention }) {
   });
   const kindLabel = (kind: string) => (LINK_KINDS[kind] ? t(LINK_KINDS[kind]!) : kind);
   return (
-    <div className="glass card span-7">
+    <div className="glass card span-12">
       <div className="card-head">
         <span className="ico">
           <LinkIcon />
@@ -552,7 +591,7 @@ function LinksCard({ a }: { a: Attention }) {
               <NodeIcon type={l.dst_type} size={14} /> {l.dst_title}
             </Link>
             <span className="m link-reason">
-              {l.evidence?.[0]?.reason ?? ''}
+              {reasonLabel(l.evidence?.[0]?.reason ?? '')}
               {l.origin === 'agent' ? ` · ${t('zia.links.agent', { name: l.evidence?.[0]?.agent ?? '' })}` : ''}
             </span>
             <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => review.mutate({ id: l.id, ok: true })}>
@@ -568,71 +607,6 @@ function LinksCard({ a }: { a: Attention }) {
   );
 }
 
-function DropCard() {
-  const t = useT();
-  const upload = useUpload();
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [over, setOver] = useState(false);
-  const [note, setNote] = useState('');
-  const qc = useQueryClient();
-  const toast = useToast();
-  const saveNote = useMutation({
-    mutationFn: () => api.note(note),
-    onSuccess: () => {
-      setNote('');
-      toast(t('zia.drop.noteSaved'));
-      void qc.invalidateQueries();
-    },
-  });
-  return (
-    <div className="glass card span-5">
-      <div className="card-head">
-        <span className="ico">
-          <Inbox />
-        </span>
-        {t('zia.drop.title')}
-        <NewNoteButton className="more" />
-      </div>
-      <div
-        className={`drop-glass ${over ? 'over' : ''}`}
-        onClick={() => fileInput.current?.click()}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setOver(true);
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={() => setOver(false)}
-      >
-        <Upload />
-        <div>
-          <b>{t('zia.drop.cta')}</b> – {t('zia.drop.ctaHint')}
-        </div>
-        <input
-          ref={fileInput}
-          type="file"
-          multiple
-          hidden
-          onChange={(e) => {
-            const files = [...(e.target.files ?? [])];
-            if (files.length) upload.mutate(files);
-            e.target.value = '';
-          }}
-        />
-      </div>
-      <textarea
-        className="note-input"
-        placeholder={t('zia.drop.notePlaceholder')}
-        aria-label={t('zia.drop.notePlaceholder')}
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && note.trim()) saveNote.mutate();
-        }}
-      />
-    </div>
-  );
-}
-
 function SystemCard({ d }: { d: DashboardData }) {
   const navigate = useNavigate();
   const t = useT();
@@ -642,6 +616,7 @@ function SystemCard({ d }: { d: DashboardData }) {
     ['ocr', 'zia.system.roles.ocr'],
     ['asr', 'zia.system.roles.asr'],
   ];
+  const connected = roles.filter(([role]) => d.models[role].configured);
   return (
     <div className="glass card span-12">
       <div className="card-head">
@@ -653,20 +628,16 @@ function SystemCard({ d }: { d: DashboardData }) {
           {t('zia.system.insightsLink')} <ArrowRight size={12} />
         </button>
       </div>
-      <div className="model-grid four">
-        {roles.map(([role, label]) => {
-          const m = d.models[role];
-          return (
-            <div key={role} className="model" title={m.url ?? t('zia.system.notConfigured')}>
-              <span className={`led ${m.configured ? 'on' : ''}`} />
-              <div style={{ minWidth: 0 }}>
-                {t(label)}
-                <div className="name">{m.configured ? (m.cloud ? t('zia.system.cloud', { model: m.model ?? '' }) : m.model) : t('zia.system.notConnected')}</div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      {/* One plain sentence instead of four jargon tiles. */}
+      <p className="sys-status">
+        <span className={`led ${connected.length ? 'on' : ''}`} aria-hidden="true" />
+        {connected.length === 0
+          ? t('zia.system.rulesOnly')
+          : t('zia.system.connected', { list: connected.map(([, label]) => t(label)).join(', ') })}
+        <button type="button" className="more" onClick={() => navigate('/admin')}>
+          {t('zia.system.setup')} <ArrowRight size={12} />
+        </button>
+      </p>
       <div className="sys-line">
         <span>
           {t('zia.system.counts', {
@@ -716,14 +687,14 @@ function FeedGroup({ bucket, children }: { bucket: TaskItem['bucket']; children:
 }
 
 /** A task row: draggable (between buckets, onto domains, …) and a drop target for files and nodes. */
-function TaskRowShell({ task, children }: { task: TaskItem; children: React.ReactNode }) {
+function TaskRowShell({ task, leaving, children }: { task: TaskItem; leaving?: boolean; children: React.ReactNode }) {
   const actions = useDropActions();
   const target = { id: task.id, type: 'task', title: task.title };
   const spec = actions.ontoNode(target);
   // A task dragged onto another task means nothing; the bucket around it takes that drop.
   const drop = useDropTarget({ ...spec, node: (n) => (n.bucket ? null : spec.node!(n)) });
   return (
-    <div className={`task-row drop-target ${drop.over ? 'drop-over' : ''}`} {...nodeDragProps({ ...target, bucket: task.bucket })} {...drop.props}>
+    <div className={`task-row drop-target ${drop.over ? 'drop-over' : ''} ${leaving ? 'leaving' : ''}`} {...nodeDragProps({ ...target, bucket: task.bucket })} {...drop.props}>
       {children}
     </div>
   );
@@ -806,6 +777,8 @@ function ActiveCasesCard() {
   const { domain } = useDomain();
   const q = useQuery({ queryKey: ['cases', 'open', domain], queryFn: () => api.cases('open', domain), refetchInterval: 30_000 });
   const top = (q.data ?? []).filter((c) => c.openTasks > 0).sort((a, b) => (a.nextDue ?? '9999').localeCompare(b.nextDue ?? '9999')).slice(0, 3);
+  // Hold the card's place while cases load, so the cards below do not jump.
+  if (q.isPending) return <div className="glass card card-skeleton" aria-hidden="true" />;
   if (top.length === 0) return null;
   return (
     <div className="glass card">

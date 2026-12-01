@@ -3,8 +3,8 @@ import { ArrowRight, AtSign, Building2, Check, Hash, Plus, Sparkles, User } from
 import { useEffect, useMemo, useState } from 'react';
 import { api, type LearningSuggestion } from '../api';
 import { useI18n, useT } from '../i18n';
-import { domainColor } from './domain';
-import { LanguageSwitch, useToast } from './ui';
+import { domainColor, domainStyle } from './domain';
+import { LanguageSwitch, Portal, useToast } from './ui';
 
 // The server derives a domain's key from its (German) title and shows built-in domains in the
 // user's language, so suggestions are sent in German and only displayed translated.
@@ -70,97 +70,99 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   });
 
   return (
-    <div className="onboarding-backdrop">
-      <div className="onboarding glass" role="dialog" aria-modal="true" aria-labelledby="ob-title">
-        <div className="ob-top">
-          <span className="ob-step">{t('onboarding.step', { step, total: 3 })}</span>
-          <LanguageSwitch />
-        </div>
-        <div className="steps">
-          {[1, 2, 3].map((s) => (
-            <span key={s} className={s <= step ? 'on' : ''} />
-          ))}
-        </div>
-        {step === 1 && (
-          <>
-            <h2 id="ob-title">{t('onboarding.domains.title')}</h2>
-            <p className="ob-sub">{t('onboarding.domains.sub')}</p>
-            <div className="chips ob-chips">
-              {[...SUGGESTED, ...extra.map((t) => ({ key: t.toLowerCase(), title: t }))].map((s) => {
-                const on = selected.has(s.key);
-                return (
-                  <button
-                    key={s.key}
-                    className={`chip ${on ? 'chip-on' : ''}`}
-                    style={on ? { borderColor: domainColor(s.key), boxShadow: `0 0 0 1px ${domainColor(s.key)}` } : undefined}
-                    onClick={() => setSelected((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(s.key)) next.delete(s.key);
-                      else next.add(s.key);
-                      return next;
-                    })}
-                  >
-                    <span className="dot" style={{ background: domainColor(s.key) }} /> {(locale === 'en' && SUGGESTED_EN[s.key]) || s.title} {on && <Check size={14} />}
-                  </button>
-                );
-              })}
-            </div>
-            <form
-              className="ob-add"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const t = custom.trim();
-                if (!t) return;
-                setExtra((x) => [...x, t]);
-                setSelected((prev) => new Set(prev).add(t.toLowerCase()));
-                setCustom('');
-              }}
-            >
-              <input
-                className="note-input"
-                value={custom}
-                onChange={(e) => setCustom(e.target.value)}
-                placeholder={t('onboarding.domains.customPlaceholder')}
-                aria-label={t('onboarding.domains.customPlaceholder')}
-              />
-              <button className="btn" type="submit">
-                <Plus /> {t('onboarding.domains.add')}
-              </button>
-            </form>
-            <div className="ob-actions">
-              <button className="btn" onClick={onDone}>
-                {t('onboarding.domains.later')}
-              </button>
-              <button className="btn brand" disabled={selected.size === 0 || choose.isPending} onClick={() => choose.mutate()}>
-                {t('common.next')} <ArrowRight />
-              </button>
-            </div>
-          </>
-        )}
-        {step === 2 && <LearnStep onBack={() => setStep(1)} onNext={(n) => {
-          toast(n > 0 ? t('onboarding.learn.reclassified', { count: n }) : t('onboarding.learn.rulesSaved'));
-          setStep(3);
-        }} />}
-        {step === 3 && (
-          <>
-            <h2 id="ob-title">{t('onboarding.done.title')}</h2>
-            <p className="ob-sub">{t('onboarding.done.sub')}</p>
-            <div className="ob-actions" style={{ justifyContent: 'flex-end' }}>
-              <button
-                className="btn brand"
-                onClick={async () => {
-                  await api.completeOnboarding();
-                  void qc.invalidateQueries();
-                  onDone();
+    <Portal>
+      <div className="onboarding-backdrop">
+        <div className="onboarding glass" role="dialog" aria-modal="true" aria-labelledby="ob-title">
+          <div className="ob-top">
+            <span className="ob-step">{t('onboarding.step', { step, total: 3 })}</span>
+            <LanguageSwitch />
+          </div>
+          <div className="steps">
+            {[1, 2, 3].map((s) => (
+              <span key={s} className={s <= step ? 'on' : ''} />
+            ))}
+          </div>
+          {step === 1 && (
+            <>
+              <h2 id="ob-title">{t('onboarding.domains.title')}</h2>
+              <p className="ob-sub">{t('onboarding.domains.sub')}</p>
+              <div className="chips ob-chips">
+                {[...SUGGESTED, ...extra.map((t) => ({ key: t.toLowerCase(), title: t }))].map((s) => {
+                  const on = selected.has(s.key);
+                  return (
+                    <button
+                      key={s.key}
+                      className={`chip ${on ? 'chip-on' : ''}`}
+                      style={on ? { borderColor: domainColor(s.key), boxShadow: `0 0 0 1px ${domainColor(s.key)}` } : undefined}
+                      onClick={() => setSelected((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(s.key)) next.delete(s.key);
+                        else next.add(s.key);
+                        return next;
+                      })}
+                    >
+                      <span className="dot" style={{ background: domainColor(s.key) }} /> {(locale === 'en' && SUGGESTED_EN[s.key]) || s.title} {on && <Check size={14} />}
+                    </button>
+                  );
+                })}
+              </div>
+              <form
+                className="ob-add"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const t = custom.trim();
+                  if (!t) return;
+                  setExtra((x) => [...x, t]);
+                  setSelected((prev) => new Set(prev).add(t.toLowerCase()));
+                  setCustom('');
                 }}
               >
-                {t('onboarding.done.start')} <Sparkles />
-              </button>
-            </div>
-          </>
-        )}
+                <input
+                  className="note-input"
+                  value={custom}
+                  onChange={(e) => setCustom(e.target.value)}
+                  placeholder={t('onboarding.domains.customPlaceholder')}
+                  aria-label={t('onboarding.domains.customPlaceholder')}
+                />
+                <button className="btn" type="submit">
+                  <Plus /> {t('onboarding.domains.add')}
+                </button>
+              </form>
+              <div className="ob-actions">
+                <button className="btn" onClick={onDone}>
+                  {t('onboarding.domains.later')}
+                </button>
+                <button className="btn brand" disabled={selected.size === 0 || choose.isPending} onClick={() => choose.mutate()}>
+                  {t('common.next')} <ArrowRight />
+                </button>
+              </div>
+            </>
+          )}
+          {step === 2 && <LearnStep onBack={() => setStep(1)} onNext={(n) => {
+            toast(n > 0 ? t('onboarding.learn.reclassified', { count: n }) : t('onboarding.learn.rulesSaved'));
+            setStep(3);
+          }} />}
+          {step === 3 && (
+            <>
+              <h2 id="ob-title">{t('onboarding.done.title')}</h2>
+              <p className="ob-sub">{t('onboarding.done.sub')}</p>
+              <div className="ob-actions" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  className="btn brand"
+                  onClick={async () => {
+                    await api.completeOnboarding();
+                    void qc.invalidateQueries();
+                    onDone();
+                  }}
+                >
+                  {t('onboarding.done.start')} <Sparkles />
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
-    </div>
+    </Portal>
   );
 }
 
@@ -236,8 +238,9 @@ function LearnStep({ onBack, onNext }: { onBack: () => void; onNext: (reclassifi
                       {list.map((d) => (
                         <button
                           key={d.key}
-                          className={choice[k] === d.key ? 'on' : ''}
-                          style={choice[k] === d.key ? { background: domainColor(d.key), color: '#fff' } : undefined}
+                          className={`domain-btn ${choice[k] === d.key ? 'on' : ''}`}
+                          aria-pressed={choice[k] === d.key}
+                          style={domainStyle(d.key)}
                           onClick={() => setChoice((c) => ({ ...c, [k]: c[k] === d.key ? 'skip' : d.key }))}
                         >
                           {d.title}

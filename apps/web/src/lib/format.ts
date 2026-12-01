@@ -83,6 +83,32 @@ export function fieldLabel(key: string): string {
   return lookup(`fields.${key}`) ?? key;
 }
 
+/** Where an entry or a decision came from ("heuristic" → "Regel"), falling back to the raw value. */
+export function originLabel(origin: string): string {
+  return lookup(`enums.origin.${origin}`) ?? origin;
+}
+
+export function sourceLabel(source: string): string {
+  return lookup(`enums.source.${source}`) ?? source;
+}
+
+export function statusLabel(status: string): string {
+  return lookup(`enums.status.${status}`) ?? status;
+}
+
+/** The server writes some evidence reasons in English; known ones are shown in the UI language. */
+const REASONS: Array<[RegExp, string]> = [
+  [/^linked by thread, attachment, reference/i, 'enums.reason.threadLink'],
+  [/^linked by agent/i, 'enums.reason.agentLink'],
+  [/^your decision/i, 'enums.reason.yourDecision'],
+  [/^newer version/i, 'enums.reason.newerVersion'],
+  [/^task created by agent/i, 'enums.reason.agentTask'],
+];
+export function reasonLabel(reason: string): string {
+  const hit = REASONS.find(([re]) => re.test(reason));
+  return (hit && lookup(hit[1])) ?? reason;
+}
+
 export function edgeLabel(kind: string, direction: 'out' | 'in'): string {
   return lookup(`edges.${kind}.${direction}`) ?? kind;
 }

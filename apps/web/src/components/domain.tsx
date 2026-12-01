@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type CSSProperties, type ReactNode } from 'react';
 import { api, type Domain } from '../api';
 
 interface DomainState {
@@ -58,4 +58,20 @@ export function domainColor(key: string): string {
   let h = 0;
   for (const c of key) h = (h * 31 + c.charCodeAt(0)) % 360;
   return `oklch(0.52 0.12 ${h})`;
+}
+
+/**
+ * The one look for a domain everywhere: a dot and the label on a tint of the domain colour; a
+ * selectable one (`domain-btn`) turns solid only when selected.
+ */
+export function domainStyle(key: string): CSSProperties {
+  return { ['--dc' as string]: domainColor(key) };
+}
+
+export function DomainTag({ domainKey, title }: { domainKey: string; title: string }) {
+  return (
+    <span className="domain-tag" style={domainStyle(domainKey)}>
+      {title}
+    </span>
+  );
 }

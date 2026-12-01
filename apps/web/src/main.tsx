@@ -1,14 +1,15 @@
 import { MutationCache, QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { StrictMode, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
-import '@fontsource-variable/fraunces/full.css';
+import { Compass, Search } from 'lucide-react';
+import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import '@fontsource-variable/geist/wght.css';
 import '@fontsource-variable/geist-mono/wght.css';
 import { AuthGate } from './components/AuthGate';
 import { DomainProvider } from './components/domain';
 import { Shell } from './components/Shell';
-import { ToastProvider } from './components/ui';
+import { TooltipLayer } from './components/Tooltip';
+import { PageHeader, ToastProvider } from './components/ui';
 import { I18nProvider, useI18n, useT } from './i18n';
 import { Dashboard } from './pages/Dashboard';
 import { DebugPage } from './pages/DebugPage';
@@ -20,6 +21,7 @@ import { CasesPage } from './pages/CasesPage';
 import { CasePage } from './pages/CasePage';
 import { Connections } from './pages/Connections';
 import { AdminPage } from './pages/AdminPage';
+import { MemoryPage } from './pages/MemoryPage';
 import { NodePage } from './pages/NodePage';
 import { MeetingPage, NewMeetingPage } from './pages/MeetingPage';
 import { Review } from './pages/Review';
@@ -29,7 +31,20 @@ import './styles.css';
 
 function NotFound() {
   const t = useT();
-  return <div className="page muted">{t('common.notFound')}</div>;
+  return (
+    <div className="page">
+      <PageHeader icon={Compass} title={t('notFound.title')} lead={t('notFound.lead')} />
+      <div className="inline-form">
+        <Link to="/" className="btn primary">
+          {t('notFound.home')}
+        </Link>
+        {/* The shell opens the quick search on "/". */}
+        <button type="button" className="btn" onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '/' }))}>
+          <Search /> {t('notFound.search')}
+        </button>
+      </div>
+    </div>
+  );
 }
 
 /** Reloads server data when the language changes, so generated text follows the switch. */
@@ -59,6 +74,7 @@ createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <LocaleSync />
       <ToastProvider>
+        <TooltipLayer />
         <BrowserRouter>
           <AuthGate>
           <DomainProvider>
@@ -81,6 +97,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/admin" element={<AdminPage />} />
               <Route path="/meeting/new" element={<NewMeetingPage />} />
               <Route path="/meeting/:id" element={<MeetingPage />} />
+              <Route path="/memory" element={<MemoryPage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Shell>

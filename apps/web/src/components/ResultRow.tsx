@@ -3,7 +3,7 @@ import type { SearchMeta } from '../api';
 import { useT } from '../i18n';
 import { nodeDragProps } from '../lib/dnd';
 import { formatDate, formatMoney, typeLabel } from '../lib/format';
-import { domainColor } from './domain';
+import { DomainTag } from './domain';
 import { MailClassChip, SecurityChip } from './MailSecurity';
 import { Thumb } from './Thumb';
 import { Highlighted } from './ui';
@@ -68,9 +68,7 @@ export function ResultRow({
           <div className="result-chips">
             {meta?.case && <CaseChip id={meta.case.id} title={meta.case.title} />}
             {meta?.domain && (
-              <span className="domain-chip" style={{ background: domainColor(meta.domain.key) }}>
-                {meta.domain.title}
-              </span>
+              <DomainTag domainKey={meta.domain.key} title={meta.domain.title} />
             )}
             <MailClassChip cls={meta?.mailClass ?? null} />
             <SecurityChip security={meta?.security ?? null} />

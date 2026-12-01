@@ -6,6 +6,7 @@ import { api } from '../api';
 import { CalendarItem } from '../components/CalendarItem';
 import { useDomain } from '../components/domain';
 import { useDropActions } from '../components/drop';
+import { Track } from '../components/ui';
 import { intlLocale, useT, type MessageKey } from '../i18n';
 import { addDays, addMonths, CAL_KINDS, groupByDay, parseYmd, startOfMonth, startOfWeek, today, type CalItem, type CalKind } from '../lib/calendar';
 import { useDropTarget } from '../lib/dnd';
@@ -115,16 +116,18 @@ export function CalendarPage() {
       ? new Intl.DateTimeFormat(tag, { month: 'long', year: 'numeric' }).format(parseYmd(anchor))
       : view === 'week'
         ? `${new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short' }).format(parseYmd(from))} – ${new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short', year: 'numeric' }).format(parseYmd(to))}`
-        : `${new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short' }).format(parseYmd(from))} – ${new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short' }).format(parseYmd(to))}`;
+        : `${new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short' }).format(parseYmd(from))} – ${new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short', year: 'numeric' }).format(parseYmd(to))}`;
   const weekdays = Array.from({ length: 7 }, (_, i) => new Intl.DateTimeFormat(tag, { weekday: 'short' }).format(parseYmd(addDays(startOfWeek(today()), i))));
 
-  const days = Array.from({ length: view === 'month' ? 42 : view === 'week' ? 7 : 31 }, (_, i) => addDays(from, i));
+  // A month shows only the weeks it touches (4–6), not always six.
+  const monthEnd = addDays(startOfMonth(addMonths(anchor, 1)), -1);
+  const monthSpan = Math.round((parseYmd(monthEnd).getTime() - parseYmd(from).getTime()) / 86_400_000) + 1;
+  const days = Array.from({ length: view === 'month' ? Math.ceil(monthSpan / 7) * 7 : view === 'week' ? 7 : 31 }, (_, i) => addDays(from, i));
   const now = today();
 
   return (
     <div className="page wide cal-page">
       <header className="page-head">
-        <div className="kicker">{t('nav.workspace')}</div>
         <div className="page-head-row">
           <span className="page-icon">
             <CalendarDays />
@@ -146,13 +149,13 @@ export function CalendarPage() {
           </button>
           <h2 className="cal-period">{period}</h2>
         </div>
-        <div className="segmented" role="group" aria-label={t('calendar.view')}>
+        <Track className="segmented" role="group" aria-label={t('calendar.view')}>
           {(['month', 'week', 'agenda'] as const).map((v) => (
             <button key={v} type="button" className={view === v ? 'on' : ''} aria-pressed={view === v} onClick={() => setView(v)}>
               {t(`calendar.views.${v}`)}
             </button>
           ))}
-        </div>
+        </Track>
       </div>
       <div className="cal-legend" role="group" aria-label={t('calendar.filter')}>
         {CAL_KINDS.map((k) => (
@@ -160,9 +163,10 @@ export function CalendarPage() {
             <i /> {t(KIND_LABEL[k])}
           </button>
         ))}
-        <span className="cal-keys faint">{t('calendar.keys')}</span>
       </div>
 
+      {/* Each view fades in inside a box of stable height, so switching never collapses the page. */}
+      <div className="cal-body" key={view}>
       {view === 'agenda' ? (
         <div className="agenda panel">
           {days.filter((d) => byDay.get(d)?.length).map((d) => (
@@ -198,6 +202,7 @@ export function CalendarPage() {
           )}
         </>
       )}
+      </div>
     </div>
   );
 }
