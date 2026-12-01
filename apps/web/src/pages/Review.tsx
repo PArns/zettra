@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { NodeIcon, PageHeader } from '../components/ui';
 import { useT } from '../i18n';
+import { nodeDragProps } from '../lib/dnd';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue } from '../lib/format';
 
 type Item =
@@ -74,7 +75,7 @@ export function Review() {
 
   return (
     <div className="page wide">
-      <PageHeader
+      <PageHeader kicker={t('nav.workspace')}
         icon={ListChecks}
         title={t('review.title')}
         lead={
@@ -90,7 +91,7 @@ export function Review() {
         {items.map((item, i) => (
           <div key={`${item.kind}-${item.id}`} className={`row ${i === sel ? 'selected' : ''}`} onMouseEnter={() => setSel(i)}>
             <NodeIcon type={item.nodeType} />
-            <Link to={`/n/${item.nodeId}`} className="row-title review-node">
+            <Link to={`/n/${item.nodeId}`} className="row-title review-node" {...nodeDragProps({ id: item.nodeId, type: item.nodeType, title: item.nodeTitle })}>
               {item.nodeTitle}
             </Link>
             <ArrowRight size={14} className="faint review-arrow" />

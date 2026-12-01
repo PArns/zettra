@@ -5,6 +5,7 @@ import {
   Bell,
   CalendarClock,
   Check,
+  CheckCircle2,
   Copy,
   Cpu,
   FileSignature,
@@ -21,9 +22,12 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, type AskResult, type Attention, type Dashboard as DashboardData, type TaskItem } from '../api';
 import { useDomain } from '../components/domain';
+import { useDropActions } from '../components/drop';
+import { MiniCalendar } from '../components/MiniCalendar';
+import { dueForBucket, nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
 import { useT, type MessageKey } from '../i18n';
 import { NodeIcon, useToast } from '../components/ui';
 import { useUpload } from '../components/useUpload';
@@ -105,6 +109,7 @@ export function Dashboard() {
           <div className="bento">
             <FeedCard a={att.data} />
             <div className="span-5 col">
+              <MiniCalendar />
               <EventsCard a={att.data} />
               <LedgerCard a={att.data} />
               <ContractsCard a={att.data} />
@@ -143,10 +148,27 @@ function AskBox() {
     setQ(question);
     askM.mutate(question.trim());
   };
+  // `/?ask=…` (from "Jarvis fragen" on a node page) asks straight away.
+  const [params, setParams] = useSearchParams();
+  const preset = params.get('ask');
+  useEffect(() => {
+    if (!preset) return;
+    submit(preset);
+    setParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preset]);
+  // Dropping a node on the ask box asks about it.
+  const drop = useDropTarget({
+    node: (n) => {
+      const title = n.title ?? t('common.untitled');
+      return { label: t('dnd.ask', { title }), run: () => submit(t('dnd.askQuestion', { title })) };
+    },
+  });
   return (
     <>
       <form
-        className="ask glass"
+        {...drop.props}
+        className={`ask glass drop-target ${drop.over ? 'drop-over' : ''}`}
         onSubmit={(e) => {
           e.preventDefault();
           submit(q);
@@ -242,6 +264,7 @@ function dueLabel(task: TaskItem, t: ReturnType<typeof useT>): { text: string; c
 
 function FeedCard({ a }: { a: Attention }) {
   const t = useT();
+  const drag = useDragState();
   const qc = useQueryClient();
   const toast = useToast();
   const [giro, setGiro] = useState<TaskItem | null>(null);
@@ -271,9 +294,10 @@ function FeedCard({ a }: { a: Attention }) {
       {total === 0 && <div className="feed-empty">{t('jarvis.feed.empty')}</div>}
       {BUCKETS.map(({ key, label }) => {
         const items = a.tasks.filter((t) => t.bucket === key);
-        if (!items.length) return null;
+        const movable = key === 'today' || key === 'week' || key === 'later';
+        if (!items.length && !(movable && drag.mode === 'task')) return null;
         return (
-          <div key={key} className={`feed-group b-${key}`}>
+          <FeedGroup key={key} bucket={key}>
             <div className="feed-label">
               {t(label)} <b>{items.length}</b>
             </div>
@@ -281,7 +305,7 @@ function FeedCard({ a }: { a: Attention }) {
               const Icon = KIND_ICON[task.kind as keyof typeof KIND_ICON] ?? Bell;
               const due = dueLabel(task, t);
               return (
-                <div key={task.id} className="task-row">
+                <TaskRowShell key={task.id} task={task}>
                   <div className="ico-tile">
                     <Icon size={16} />
                   </div>
@@ -295,6 +319,7 @@ function FeedCard({ a }: { a: Attention }) {
                   </div>
                   <span className={`due ${due.cls}`}>{due.text}</span>
                   <div className="task-actions">
+                    <RescheduleButton task={task} />
                     {task.canPay && (
                       <button className="icon-btn" title={t('jarvis.feed.giro')} aria-label={t('jarvis.feed.giro')} onClick={() => setGiro(task)}>
                         <QrCode />
@@ -315,12 +340,13 @@ function FeedCard({ a }: { a: Attention }) {
                       <Check />
                     </button>
                   </div>
-                </div>
+                </TaskRowShell>
               );
             })}
-          </div>
+          </FeedGroup>
         );
       })}
+      {drag.mode === 'task' && <DoneZone />}
       {giro && (
         <Modal onClose={() => setGiro(null)} title={giro.title}>
           <img src={`/api/nodes/${giro.docId}/girocode.svg`} alt="GiroCode" className="girocode" />
@@ -392,7 +418,7 @@ function EventsCard({ a }: { a: Attention }) {
       </div>
       <div className="glass-list">
         {a.events.slice(0, 6).map((e) => (
-          <div key={e.id} className="glass-row" onClick={() => navigate(`/n/${e.id}`)}>
+          <EventRow key={e.id} e={e} onOpen={() => navigate(`/n/${e.id}`)}>
             <span className="t">
               {e.title}
               <div className="m">
@@ -402,7 +428,7 @@ function EventsCard({ a }: { a: Attention }) {
               </div>
             </span>
             {e.notes > 0 && <span className="due">{t('jarvis.events.notes', { count: e.notes })}</span>}
-          </div>
+          </EventRow>
         ))}
       </div>
     </div>
@@ -431,7 +457,7 @@ function LedgerCard({ a }: { a: Attention }) {
           </div>
           <div className="glass-list">
             {l.items.slice(0, 5).map((i) => (
-              <div key={i.nodeId} className="glass-row" onClick={() => navigate(`/n/${i.nodeId}`)}>
+              <div key={i.nodeId} className="glass-row" onClick={() => navigate(`/n/${i.nodeId}`)} {...nodeDragProps({ id: i.nodeId, type: 'document', title: i.issuer ?? i.title })}>
                 <span className="t">{i.issuer ?? i.title}</span>
                 <span className="m">{eur(i.monthly)}</span>
               </div>
@@ -457,7 +483,7 @@ function ContractsCard({ a }: { a: Attention }) {
       </div>
       <div className="glass-list">
         {a.contracts.slice(0, 4).map((c) => (
-          <div key={c.nodeId} className="glass-row" onClick={() => navigate(`/n/${c.nodeId}`)}>
+          <div key={c.nodeId} className="glass-row" onClick={() => navigate(`/n/${c.nodeId}`)} {...nodeDragProps({ id: c.nodeId, type: 'document', title: c.issuer ?? c.title })}>
             <span className="t">
               {c.issuer ?? c.title}
               <div className="m">
@@ -507,11 +533,11 @@ function LinksCard({ a }: { a: Attention }) {
       <div className="glass-list">
         {a.links.map((l) => (
           <div key={l.id} className="link-row">
-            <Link to={`/n/${l.src_id}`} className="link-node">
+            <Link to={`/n/${l.src_id}`} className="link-node" {...nodeDragProps({ id: l.src_id, type: l.src_type, title: l.src_title })}>
               <NodeIcon type={l.src_type} size={14} /> {l.src_title}
             </Link>
             <span className="link-kind">{kindLabel(l.kind)}</span>
-            <Link to={`/n/${l.dst_id}`} className="link-node">
+            <Link to={`/n/${l.dst_id}`} className="link-node" {...nodeDragProps({ id: l.dst_id, type: l.dst_type, title: l.dst_title })}>
               <NodeIcon type={l.dst_type} size={14} /> {l.dst_title}
             </Link>
             <span className="m link-reason">
@@ -645,6 +671,119 @@ function SystemCard({ d }: { d: DashboardData }) {
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+const BUCKET_LABEL: Record<'today' | 'week' | 'later', MessageKey> = {
+  today: 'dnd.moveToday',
+  week: 'dnd.moveWeek',
+  later: 'dnd.moveLater',
+};
+
+/** A feed bucket; a task dropped on "today", "this week" or "later" gets that due date. */
+function FeedGroup({ bucket, children }: { bucket: TaskItem['bucket']; children: React.ReactNode }) {
+  const t = useT();
+  const actions = useDropActions();
+  const movable = bucket === 'today' || bucket === 'week' || bucket === 'later';
+  const drop = useDropTarget(
+    movable
+      ? {
+          node: (n) =>
+            n.bucket && n.bucket !== bucket
+              ? { label: t(BUCKET_LABEL[bucket]), run: () => actions.reschedule(n, dueForBucket(bucket), t(`jarvis.feed.buckets.${bucket}`)) }
+              : null,
+        }
+      : null,
+  );
+  return (
+    <div className={`feed-group b-${bucket} ${movable ? 'drop-target bucket-drop' : ''} ${drop.over ? 'drop-over' : ''}`} {...drop.props}>
+      {children}
+    </div>
+  );
+}
+
+/** A task row: draggable (between buckets, onto domains, …) and a drop target for files and nodes. */
+function TaskRowShell({ task, children }: { task: TaskItem; children: React.ReactNode }) {
+  const actions = useDropActions();
+  const target = { id: task.id, type: 'task', title: task.title };
+  const spec = actions.ontoNode(target);
+  // A task dragged onto another task means nothing; the bucket around it takes that drop.
+  const drop = useDropTarget({ ...spec, node: (n) => (n.bucket ? null : spec.node!(n)) });
+  return (
+    <div className={`task-row drop-target ${drop.over ? 'drop-over' : ''}`} {...nodeDragProps({ ...target, bucket: task.bucket })} {...drop.props}>
+      {children}
+    </div>
+  );
+}
+
+/** Appears while a task is dragged: drop it here to mark it done. */
+function DoneZone() {
+  const t = useT();
+  const actions = useDropActions();
+  const drop = useDropTarget({ node: (n) => (n.bucket ? { label: t('dnd.markDone'), run: () => actions.complete(n) } : null) });
+  return (
+    <div className={`done-zone drop-target ${drop.over ? 'drop-over' : ''}`} {...drop.props}>
+      <CheckCircle2 /> {t('dnd.doneZone')}
+    </div>
+  );
+}
+
+/** The click alternative to dragging a task between buckets. */
+function RescheduleButton({ task }: { task: TaskItem }) {
+  const t = useT();
+  const actions = useDropActions();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [open]);
+  const node = { id: task.id, type: 'task', title: task.title };
+  return (
+    <div className="menu-wrap" ref={ref}>
+      <button className="icon-btn" title={t('dnd.reschedule')} aria-label={t('dnd.reschedule')} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <CalendarClock />
+      </button>
+      {open && (
+        <div className="menu" role="menu">
+          {(['today', 'week', 'later'] as const).map((b) => (
+            <button
+              key={b}
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                void actions.reschedule(node, dueForBucket(b), t(`jarvis.feed.buckets.${b}`));
+              }}
+            >
+              {t(BUCKET_LABEL[b])}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** An upcoming appointment: opens on click, and takes files or nodes as notes for it. */
+function EventRow({ e, onOpen, children }: { e: Attention['events'][number]; onOpen: () => void; children: React.ReactNode }) {
+  const actions = useDropActions();
+  const target = { id: e.id, type: 'event', title: e.title };
+  const drop = useDropTarget(actions.ontoNode(target));
+  return (
+    <div
+      className={`glass-row drop-target ${drop.over ? 'drop-over' : ''}`}
+      role="link"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(k) => k.key === 'Enter' && onOpen()}
+      {...nodeDragProps(target)}
+      {...drop.props}
+    >
+      {children}
     </div>
   );
 }

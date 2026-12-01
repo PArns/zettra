@@ -16,7 +16,7 @@ export function DebugPage() {
 
   return (
     <div className="page wide">
-      <PageHeader
+      <PageHeader kicker={t('nav.sectionDebug')}
         icon={Activity}
         title={t('debug.title')}
         lead={

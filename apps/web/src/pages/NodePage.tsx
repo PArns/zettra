@@ -6,6 +6,10 @@ import {
   Clock,
   Hash,
   Layers,
+  Link2,
+  List,
+  Network,
+  Paperclip,
   Link as LinkIcon,
   QrCode,
   Pencil,
@@ -19,7 +23,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { domainColor, useDomain } from '../components/domain';
 import { api, type EdgeView, type Field, type NodeDetail } from '../api';
+import { useDropActions } from '../components/drop';
+import { GraphMap } from '../components/GraphMap';
+import { LinkPicker } from '../components/LinkPicker';
+import { canPreview, DownloadLink, MailClassPanel, SecurityBanner } from '../components/MailSecurity';
 import { iconFor, NodeIcon, StatusPill, useToast } from '../components/ui';
+import { nodeDragProps, useDropTarget } from '../lib/dnd';
 import { useT } from '../i18n';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, relativeTime, typeLabel } from '../lib/format';
 
@@ -37,12 +46,23 @@ export function NodePage() {
 
   if (q.error) return <div className="page"><div className="error-box">{(q.error as Error).message}</div></div>;
   if (!q.data) return <div className="page muted">{t('common.loading')}</div>;
-  const d = q.data;
+  return <NodeView d={q.data} tab={tab} setTab={setTab} />;
+}
+
+function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab) => void }) {
+  const t = useT();
+  const navigate = useNavigate();
+  const actions = useDropActions();
+  const target = { id: d.node.id, type: d.node.type, title: d.node.title };
+  // The whole page is a drop target: files and nodes dropped anywhere on it attach to this node.
+  const drop = useDropTarget(actions.ontoNode(target));
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [linking, setLinking] = useState(false);
   const isEntity = ['topic', 'tag', 'person', 'org', 'domain', 'task'].includes(d.node.type);
   const TypeIcon = iconFor(d.node.type, d.node.content_kind ?? null);
 
   return (
-    <div className="page wide">
+    <div className={`page wide node-page drop-target ${drop.over ? 'drop-over page-drop' : ''}`} {...drop.props}>
       <div className="breadcrumb">
         <Link to="/inbox">{t('nav.inbox')}</Link>
         <ChevronRight size={14} />
@@ -56,7 +76,36 @@ export function NodePage() {
           <TitleEditor key={d.node.id} id={d.node.id} title={d.node.title ?? ''} />
         </div>
       </header>
+      <div className="node-actions">
+        <button type="button" className="btn ghost" onClick={() => fileInput.current?.click()}>
+          <Paperclip /> {t('node.attach')}
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            const files = [...(e.target.files ?? [])];
+            if (files.length) void actions.ontoNode(target).files?.run(files);
+            e.target.value = '';
+          }}
+        />
+        <button type="button" className="btn ghost" onClick={() => setLinking(true)}>
+          <Link2 /> {t('node.linkTo')}
+        </button>
+        <button type="button" className="btn ghost" onClick={() => navigate(`/map?n=${d.node.id}`)}>
+          <Network /> {t('node.openMap')}
+        </button>
+        <button type="button" className="btn ghost" onClick={() => navigate(`/?ask=${encodeURIComponent(t('dnd.askQuestion', { title: d.node.title ?? '' }))}`)}>
+          <Sparkles /> {t('node.askJarvis')}
+        </button>
+        <span className="node-drop-hint">{t('node.dropHint')}</span>
+      </div>
+      {linking && <LinkPicker source={target} onClose={() => setLinking(false)} />}
+      <SecurityBanner d={d} />
       {d.node.type === 'event' && <EventPanel d={d} />}
+      {d.node.type === 'email' && d.node.mail_class !== undefined && <MailClassPanel d={d} />}
       <Properties d={d} />
       {d.node.summary && !isEntity && (
         <div className="summary-box">
@@ -80,7 +129,7 @@ export function NodePage() {
           </button>
         )}
       </div>
-      {isEntity || tab === 'links' ? <Connections edges={d.edges} /> : tab === 'content' ? <Content d={d} /> : <Debug d={d} />}
+      {isEntity || tab === 'links' ? <Connections edges={d.edges} rootId={d.node.id} /> : tab === 'content' ? <Content d={d} /> : <Debug d={d} />}
     </div>
   );
 }
@@ -208,12 +257,19 @@ function Properties({ d }: { d: NodeDetail }) {
           <div className="prop-value">{topics.map((e) => pill(e, 'topic'))}</div>
         </div>
       )}
-      {tags.length > 0 && (
+      {!['tag', 'domain'].includes(d.node.type) && (
         <div className="prop">
           <div className="prop-key">
             <Hash /> {t('node.props.tags')}
           </div>
-          <div className="prop-value">{tags.map((e) => pill(e, 'tag'))}</div>
+          <div className="prop-value">
+            {tags.map((e) => (
+              <TagDrop key={e.id} name={e.other_title ?? ''}>
+                {pill(e, 'tag')}
+              </TagDrop>
+            ))}
+            <AddTag nodeId={d.node.id} />
+          </div>
         </div>
       )}
       {people.length > 0 && (
@@ -261,7 +317,13 @@ function Content({ d }: { d: NodeDetail }) {
   const hl = params.get('hl');
   const url = `/api/nodes/${d.node.id}/file`;
   const mime = d.node.mime ?? '';
-  const preview = d.node.blob_sha256 ? (
+  // Unscanned, suspicious, released and quarantined files are offered as downloads only.
+  const preview = d.node.blob_sha256 && !canPreview(d.node) ? (
+    <div className="download-only">
+      <DownloadLink id={d.node.id} quarantined={d.node.security === 'quarantined'} />
+      <span className="faint">{t('security.noPreview')}</span>
+    </div>
+  ) : d.node.blob_sha256 ? (
     mime === 'application/pdf' ? (
       <iframe src={url} title={t('node.original')} />
     ) : mime.startsWith('image/') ? (
@@ -294,8 +356,33 @@ function Content({ d }: { d: NodeDetail }) {
   );
 }
 
-function Connections({ edges }: { edges: EdgeView[] }) {
+function Connections({ edges, rootId }: { edges: EdgeView[]; rootId: string }) {
   const t = useT();
+  const [view, setView] = useState<'map' | 'list'>(() => {
+    try {
+      return localStorage.getItem('zettra.linksView') === 'list' ? 'list' : 'map';
+    } catch {
+      return 'map';
+    }
+  });
+  const pickView = (v: 'map' | 'list') => {
+    setView(v);
+    try {
+      localStorage.setItem('zettra.linksView', v);
+    } catch {
+      /* storage blocked */
+    }
+  };
+  const toggle = (
+    <div className="segmented view-toggle" role="group" aria-label={t('node.tabs.links')}>
+      <button type="button" className={view === 'map' ? 'on' : ''} aria-pressed={view === 'map'} onClick={() => pickView('map')}>
+        <Network size={13} /> {t('node.viewMap')}
+      </button>
+      <button type="button" className={view === 'list' ? 'on' : ''} aria-pressed={view === 'list'} onClick={() => pickView('list')}>
+        <List size={13} /> {t('node.viewList')}
+      </button>
+    </div>
+  );
   const qc = useQueryClient();
   const review = useMutation({
     mutationFn: ({ id, verdict }: { id: string; verdict: 'confirmed' | 'rejected' }) => api.reviewEdge(id, verdict),
@@ -309,9 +396,23 @@ function Connections({ edges }: { edges: EdgeView[] }) {
     }
     return [...m.entries()];
   }, [edges, t]);
-  if (edges.length === 0) return <div className="empty">{t('node.noLinks')}</div>;
+  if (view === 'map')
+    return (
+      <div>
+        {toggle}
+        <GraphMap rootId={rootId} mapKey={`node-${rootId}`} className="map-embed" />
+      </div>
+    );
+  if (edges.length === 0)
+    return (
+      <div>
+        {toggle}
+        <div className="empty">{t('node.noLinks')}</div>
+      </div>
+    );
   return (
     <div>
+      {toggle}
       {groups.map(([label, list]) => (
         <div key={label}>
           <h3>
@@ -319,7 +420,7 @@ function Connections({ edges }: { edges: EdgeView[] }) {
           </h3>
           <div className="rows panel">
             {list.map((e) => (
-              <div key={e.id} className="row prop" style={e.review === 'rejected' ? { opacity: 0.45 } : undefined}>
+              <div key={e.id} className="row prop" style={e.review === 'rejected' ? { opacity: 0.45 } : undefined} {...nodeDragProps({ id: e.other_id, type: e.other_type, title: e.other_title })}>
                 <NodeIcon type={e.other_type} />
                 <Link to={`/n/${e.other_id}`} className="row-title" style={e.review === 'rejected' ? { textDecoration: 'line-through' } : undefined}>
                   {e.other_title ?? t('common.untitled')}
@@ -596,5 +697,60 @@ function ReviewButtonsInline({ id }: { id: string }) {
         <X />
       </button>
     </>
+  );
+}
+
+/** A tag pill that takes drops: nodes get the tag, files are uploaded with it. */
+function TagDrop({ name, children }: { name: string; children: React.ReactNode }) {
+  const actions = useDropActions();
+  const drop = useDropTarget(name ? actions.ontoTagName(name) : null);
+  return (
+    <span className={`drop-target tag-drop ${drop.over ? 'drop-over' : ''}`} {...drop.props}>
+      {children}
+    </span>
+  );
+}
+
+/** Inline "+ Tag" field: tags this node by name (the tag is created if new). */
+function AddTag({ nodeId }: { nodeId: string }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const add = useMutation({
+    mutationFn: () => api.tagNode(nodeId, name.trim()),
+    onSuccess: () => {
+      setName('');
+      setOpen(false);
+      void qc.invalidateQueries();
+    },
+    onError: (e) => toast(t('common.error', { message: (e as Error).message })),
+  });
+  if (!open)
+    return (
+      <button type="button" className="add-chip" onClick={() => setOpen(true)}>
+        + {t('node.addTag')}
+      </button>
+    );
+  return (
+    <form
+      className="add-tag"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (name.trim()) add.mutate();
+      }}
+    >
+      <input
+        className="field"
+        autoFocus
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onBlur={() => !name.trim() && setOpen(false)}
+        onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
+        placeholder={t('node.addTagPlaceholder')}
+        aria-label={t('node.addTag')}
+      />
+    </form>
   );
 }

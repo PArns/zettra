@@ -1,48 +1,41 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
+  CalendarDays,
   Folder,
   Globe,
   Inbox,
-  LayoutDashboard,
   ListChecks,
   Menu,
+  Network,
   Plug,
   Search,
   Settings2,
   ShieldCheck,
+  Sparkles,
   TrendingUp,
   X,
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { api } from '../api';
-import { useT, type MessageKey } from '../i18n';
+import { api, type Domain, type Topic } from '../api';
+import { useT } from '../i18n';
+import { setDragMode, useDragState, useDropTarget } from '../lib/dnd';
 import { CommandPalette } from './CommandPalette';
 import { domainColor, useDomain } from './domain';
+import { useDropActions } from './drop';
 import { Onboarding } from './Onboarding';
 import { Brand, LanguageSwitch } from './ui';
 import { useUpload } from './useUpload';
 
-/** Where a route sits in the navigation: its group, its title and its icon, for the topbar. */
-const PLACES: Array<{ match: (path: string) => boolean; group: MessageKey; title: MessageKey; icon: LucideIcon }> = [
-  { match: (p) => p === '/', group: 'nav.workspace', title: 'nav.jarvis', icon: LayoutDashboard },
-  { match: (p) => p.startsWith('/inbox'), group: 'nav.workspace', title: 'nav.inbox', icon: Inbox },
-  { match: (p) => p.startsWith('/review'), group: 'nav.workspace', title: 'nav.review', icon: ListChecks },
-  { match: (p) => p.startsWith('/search'), group: 'nav.workspace', title: 'nav.search', icon: Search },
-  { match: (p) => p.startsWith('/insights'), group: 'nav.sectionJarvis', title: 'nav.insights', icon: TrendingUp },
-  { match: (p) => p.startsWith('/connections'), group: 'nav.sectionJarvis', title: 'nav.connections', icon: Plug },
-  { match: (p) => p.startsWith('/debug'), group: 'nav.sectionDebug', title: 'nav.debug', icon: Activity },
-  { match: (p) => p.startsWith('/admin'), group: 'nav.sectionDebug', title: 'nav.admin', icon: ShieldCheck },
-];
-
 const navClass = ({ isActive }: { isActive: boolean }) => `nav-item ${isActive ? 'active' : ''}`;
 
 /**
- * The frame every page sits in, after park.fan's admin shell: a sidebar (brand, domain switch,
- * grouped navigation with counts, language at its foot), and the page on an inset surface under a
- * slim sticky topbar that names the page's place. Below 860 px the sidebar is a drawer.
+ * The frame: a paper "index" sidebar (brand, command bar, domain tabs, navigation, language) next
+ * to a full-bleed page. Below 860 px the sidebar is a drawer, with a slim top bar and a bottom tab
+ * bar. It also owns the global file drop (into the inbox) and the hint pill that names what a drop
+ * will do.
  */
 export function Shell({ children }: { children: ReactNode }) {
   const t = useT();
@@ -54,9 +47,9 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (onboarding.data && !onboarding.data.domainsDone) setShowOnboarding(true);
   }, [onboarding.data]);
-  const [dragging, setDragging] = useState(false);
   const upload = useUpload();
   const location = useLocation();
+  const drag = useDragState();
   const dash = useQuery({ queryKey: ['dashboard'], queryFn: api.dashboard, refetchInterval: 5000 });
   const topics = useQuery({ queryKey: ['topics'], queryFn: api.topics, refetchInterval: 15000 });
 
@@ -67,45 +60,60 @@ export function Shell({ children }: { children: ReactNode }) {
         setPalette((p) => !p);
       }
       if (e.key === 'Escape') setDrawer(false);
+      // "/" opens the quick search unless the user is typing or a dialog is open.
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const el = e.target as HTMLElement | null;
+        const typing = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+        if (typing || document.querySelector('[role="dialog"]')) return;
+        e.preventDefault();
+        setPalette(true);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  useEffect(() => setDrawer(false), [location.pathname]);
 
-  // Drop files anywhere → Briefkasten.
+  // Files dropped anywhere that no target claims → Briefkasten.
   useEffect(() => {
     let depth = 0;
     const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files') ?? false;
     const enter = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       depth++;
-      setDragging(true);
+      setDragMode('files');
     };
     const leave = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       depth = Math.max(0, depth - 1);
-      if (depth === 0) setDragging(false);
+      if (depth === 0) setDragMode(null);
     };
     const over = (e: DragEvent) => {
       if (hasFiles(e)) e.preventDefault();
     };
     const drop = (e: DragEvent) => {
+      depth = 0;
+      setDragMode(null);
       if (!hasFiles(e)) return;
       e.preventDefault();
-      depth = 0;
-      setDragging(false);
       const files = [...(e.dataTransfer?.files ?? [])];
       if (files.length) upload.mutate(files);
+    };
+    const end = () => {
+      depth = 0;
+      setDragMode(null);
     };
     window.addEventListener('dragenter', enter);
     window.addEventListener('dragleave', leave);
     window.addEventListener('dragover', over);
     window.addEventListener('drop', drop);
+    window.addEventListener('dragend', end);
     return () => {
       window.removeEventListener('dragenter', enter);
       window.removeEventListener('dragleave', leave);
       window.removeEventListener('dragover', over);
       window.removeEventListener('drop', drop);
+      window.removeEventListener('dragend', end);
     };
   }, [upload]);
 
@@ -113,68 +121,48 @@ export function Shell({ children }: { children: ReactNode }) {
   const reviewPending = dash.data?.reviewPending ?? 0;
   const rootTopics = (topics.data ?? []).filter((tp) => !tp.parent_id && tp.count > 0);
   const emptyTopics = (topics.data ?? []).filter((tp) => !tp.parent_id && tp.count === 0);
+  const isJarvis = location.pathname === '/';
 
-  // The topbar's place: a known route, a topic from the sidebar, or a node opened from the inbox.
-  const path = location.pathname;
-  const place = PLACES.find((p) => p.match(path));
-  const topic = path.startsWith('/n/') ? (topics.data ?? []).find((tp) => `/n/${tp.id}` === path) : undefined;
-  const PlaceIcon = place?.icon ?? (topic ? Folder : Inbox);
-  const placeGroup = place ? t(place.group) : topic ? t('nav.topics') : t('nav.inbox');
-  const placeTitle = place ? t(place.title) : topic ? topic.title : t('common.document');
-  const isJarvis = path === '/';
-  const closeDrawer = () => setDrawer(false);
+  const bannerText =
+    drag.hint ?? (drag.mode === 'files' ? t('dnd.filesInbox') : drag.mode === 'task' ? t('dnd.taskIdle') : drag.mode === 'node' ? t('dnd.nodeIdle') : null);
 
   return (
-    <div className="shell">
-      {drawer && <button type="button" className="sb-backdrop" aria-label={t('nav.closeMenu')} onClick={closeDrawer} />}
+    <div className={`app ${isJarvis ? 'is-jarvis' : ''}`}>
+      {drawer && <button type="button" className="sb-backdrop" aria-label={t('nav.closeMenu')} onClick={() => setDrawer(false)} />}
       <aside className={`sidebar ${drawer ? 'open' : ''}`} aria-label="Zettra">
-        <div className="sb-head">
-          <Link to="/" onClick={closeDrawer} className="brand-link">
+        <div className="sb-brand">
+          <Link to="/" className="brand-link">
             <Brand />
           </Link>
-          <button type="button" className="icon-btn" title={`${t('nav.search')} (⌘K)`} aria-label={t('nav.search')} onClick={() => { closeDrawer(); setPalette(true); }}>
-            <Search />
-          </button>
-          <button type="button" className="icon-btn sb-close" aria-label={t('nav.closeMenu')} onClick={closeDrawer}>
+          <button type="button" className="icon-btn sb-close" aria-label={t('nav.closeMenu')} onClick={() => setDrawer(false)}>
             <X />
           </button>
         </div>
+        <button type="button" className="cmd" onClick={() => { setDrawer(false); setPalette(true); }}>
+          <Search />
+          <span>{t('nav.searchOrAsk')}</span>
+          <kbd className="kbd">/</kbd>
+        </button>
 
-        <nav className="sb-scroll">
-          <div className="sb-group">
-            <div className="sb-heading">{t('nav.domains')}</div>
-            <div className="domain-switch">
-              <button className={domain === 'all' ? 'on all' : ''} onClick={() => setDomain('all')}>
-                {t('nav.allDomains')}
-              </button>
-              {domains.map((d) => (
-                <button
-                  key={d.key}
-                  className={domain === d.key ? 'on' : ''}
-                  onClick={() => setDomain(d.key)}
-                  style={domain === d.key ? { background: domainColor(d.key) } : undefined}
-                  title={t('nav.domainEntries', { count: d.count })}
-                >
-                  {domain !== d.key && <span className="dot" style={{ background: domainColor(d.key) }} />}
-                  {d.title}
-                </button>
-              ))}
-            </div>
+        <div className="sb-domains">
+          <div className="sb-label">{t('nav.domains')}</div>
+          <div className="domain-switch">
+            <button className={domain === 'all' ? 'on all' : ''} onClick={() => setDomain('all')}>
+              {t('nav.allDomains')}
+            </button>
+            {domains.map((d) => (
+              <DomainChip key={d.key} d={d} on={domain === d.key} onPick={() => setDomain(d.key)} />
+            ))}
           </div>
+        </div>
 
+        <nav className="sb-nav">
           <div className="sb-group">
-            <NavLink to="/" end className={navClass} onClick={closeDrawer}>
-              <LayoutDashboard /> <span className="label">{t('nav.jarvis')}</span>
+            <NavLink to="/" end className={navClass}>
+              <Sparkles /> <span className="label">{t('nav.jarvis')}</span>
             </NavLink>
-            <NavLink to="/inbox" className={navClass} onClick={closeDrawer}>
-              <Inbox /> <span className="label">{t('nav.inbox')}</span>
-              {ingesting > 0 && (
-                <span className="count info" title={t('nav.ingesting', { count: ingesting })}>
-                  {ingesting}
-                </span>
-              )}
-            </NavLink>
-            <NavLink to="/review" className={navClass} onClick={closeDrawer}>
+            <InboxLink ingesting={ingesting} />
+            <NavLink to="/review" className={navClass}>
               <ListChecks /> <span className="label">{t('nav.review')}</span>
               {reviewPending > 0 && (
                 <span className="count warn" title={t('nav.reviewPending', { count: reviewPending })}>
@@ -182,38 +170,42 @@ export function Shell({ children }: { children: ReactNode }) {
                 </span>
               )}
             </NavLink>
+            <NavLink to="/calendar" className={navClass}>
+              <CalendarDays /> <span className="label">{t('nav.calendar')}</span>
+            </NavLink>
+            <NavLink to="/map" className={navClass}>
+              <Network /> <span className="label">{t('nav.map')}</span>
+            </NavLink>
           </div>
 
           <div className="sb-group">
-            <div className="sb-heading">{t('nav.topics')}</div>
+            <div className="sb-label">{t('nav.topics')}</div>
             {rootTopics.map((tp) => (
-              <NavLink key={tp.id} to={`/n/${tp.id}`} className={navClass} onClick={closeDrawer}>
-                <Folder /> <span className="label">{tp.title}</span> <span className="count">{tp.count}</span>
-              </NavLink>
+              <TopicLink key={tp.id} tp={tp} />
             ))}
             {rootTopics.length === 0 && <div className="nav-item static">{t('nav.topicsEmpty')}</div>}
             {emptyTopics.length > 0 && rootTopics.length > 0 && <div className="nav-item static">{t('nav.moreTopics', { count: emptyTopics.length })}</div>}
           </div>
 
           <div className="sb-group">
-            <div className="sb-heading">{t('nav.sectionJarvis')}</div>
-            <NavLink to="/insights" className={navClass} onClick={closeDrawer}>
+            <div className="sb-label">{t('nav.sectionJarvis')}</div>
+            <NavLink to="/insights" className={navClass}>
               <TrendingUp /> <span className="label">{t('nav.insights')}</span>
             </NavLink>
-            <NavLink to="/connections" className={navClass} onClick={closeDrawer}>
+            <NavLink to="/connections" className={navClass}>
               <Plug /> <span className="label">{t('nav.connections')}</span>
             </NavLink>
-            <button className="nav-item" onClick={() => { closeDrawer(); setShowOnboarding(true); }}>
+            <button className="nav-item" onClick={() => { setDrawer(false); setShowOnboarding(true); }}>
               <Settings2 /> <span className="label">{t('nav.domainsSetup')}</span>
             </button>
           </div>
 
           <div className="sb-group">
-            <div className="sb-heading">{t('nav.sectionDebug')}</div>
-            <NavLink to="/debug" className={navClass} onClick={closeDrawer}>
+            <div className="sb-label">{t('nav.sectionDebug')}</div>
+            <NavLink to="/debug" className={navClass}>
               <Activity /> <span className="label">{t('nav.debug')}</span>
             </NavLink>
-            <NavLink to="/admin" className={navClass} onClick={closeDrawer}>
+            <NavLink to="/admin" className={navClass}>
               <ShieldCheck /> <span className="label">{t('nav.admin')}</span>
             </NavLink>
           </div>
@@ -227,32 +219,27 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
-      <div className="frame">
-        <div className={`surface ${isJarvis ? 'is-jarvis' : ''}`}>
-          <header className="topbar">
-            <button type="button" className="icon-btn lg menu-btn" aria-label={t('nav.openMenu')} aria-expanded={drawer} onClick={() => setDrawer(true)}>
-              <Menu />
-            </button>
-            <Link to="/" className="mobile-brand" aria-label="Zettra">
-              <Brand />
-            </Link>
-            <div className="topbar-place">
-              <PlaceIcon aria-hidden="true" />
-              <span className="group">
-                {placeGroup}
-                <span className="sep">/</span>
-              </span>
-              <span className="here">{placeTitle}</span>
-            </div>
-            <button type="button" className="topbar-search" onClick={() => setPalette(true)} aria-label={t('nav.search')}>
-              <Search />
-              <span className="label">{t('nav.search')}</span>
-              <span className="kbd">⌘K</span>
-            </button>
-          </header>
-          <main className="main">{children}</main>
-        </div>
-      </div>
+      <header className="mobile-top">
+        <Link to="/" aria-label="Zettra">
+          <Brand />
+        </Link>
+        <button type="button" className="icon-btn lg" aria-label={t('nav.search')} title={`${t('nav.search')} (/)`} onClick={() => setPalette(true)}>
+          <Search />
+        </button>
+      </header>
+
+      <main className="main">{children}</main>
+
+      <nav className="tabbar" aria-label={t('nav.workspace')}>
+        <TabLink to="/" icon={Sparkles} label={t('nav.jarvis')} end />
+        <TabLink to="/inbox" icon={Inbox} label={t('nav.inbox')} />
+        <TabLink to="/calendar" icon={CalendarDays} label={t('nav.calendar')} />
+        <TabLink to="/map" icon={Network} label={t('nav.map')} />
+        <button type="button" className="tab-item" aria-expanded={drawer} onClick={() => setDrawer(true)}>
+          <Menu />
+          <span>{t('nav.more')}</span>
+        </button>
+      </nav>
 
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
       {showOnboarding && (
@@ -263,11 +250,71 @@ export function Shell({ children }: { children: ReactNode }) {
           }}
         />
       )}
-      {dragging && (
-        <div className="drop-overlay">
-          <div>{t('nav.dropRelease')}</div>
+      {bannerText && (
+        <div className={`drag-banner ${drag.hint ? 'armed' : ''}`} role="status">
+          {bannerText}
         </div>
       )}
     </div>
+  );
+}
+
+function TabLink({ to, icon: Icon, label, end, badge }: { to: string; icon: LucideIcon; label: string; end?: boolean; badge?: number }) {
+  return (
+    <NavLink to={to} end={end} className={({ isActive }) => `tab-item ${isActive ? 'active' : ''}`}>
+      <Icon />
+      <span>{label}</span>
+      {badge ? <b className="tab-badge">{badge > 99 ? '99+' : badge}</b> : null}
+    </NavLink>
+  );
+}
+
+/** A domain tab in the sidebar: picks the filter, and takes files or nodes into that domain. */
+function DomainChip({ d, on, onPick }: { d: Domain; on: boolean; onPick: () => void }) {
+  const t = useT();
+  const actions = useDropActions();
+  const drop = useDropTarget(actions.ontoDomain(d.key, d.title));
+  return (
+    <button
+      className={`${on ? 'on' : ''} drop-target ${drop.over ? 'drop-over' : ''}`}
+      onClick={onPick}
+      style={on ? { background: domainColor(d.key) } : undefined}
+      title={t('nav.domainEntries', { count: d.count })}
+      data-domain={d.key}
+      {...drop.props}
+    >
+      {!on && <span className="dot" style={{ background: domainColor(d.key) }} />}
+      {d.title}
+    </button>
+  );
+}
+
+/** The inbox entry: files dropped on it go to the Briefkasten, as anywhere else. */
+function InboxLink({ ingesting }: { ingesting: number }) {
+  const t = useT();
+  const actions = useDropActions();
+  const drop = useDropTarget({
+    files: { label: t('dnd.uploadInbox'), run: (files) => actions.upload(files, {}, t('dnd.uploadInbox')) },
+  });
+  return (
+    <NavLink to="/inbox" className={({ isActive }) => `nav-item drop-target ${isActive ? 'active' : ''} ${drop.over ? 'drop-over' : ''}`} {...drop.props}>
+      <Inbox /> <span className="label">{t('nav.inbox')}</span>
+      {ingesting > 0 && (
+        <span className="count info" title={t('nav.ingesting', { count: ingesting })}>
+          {ingesting}
+        </span>
+      )}
+    </NavLink>
+  );
+}
+
+/** A topic in the sidebar: opens it, and files or nodes dropped on it join the topic. */
+function TopicLink({ tp }: { tp: Topic }) {
+  const actions = useDropActions();
+  const drop = useDropTarget(actions.ontoNode({ id: tp.id, type: 'topic', title: tp.title }));
+  return (
+    <NavLink to={`/n/${tp.id}`} className={({ isActive }) => `nav-item drop-target ${isActive ? 'active' : ''} ${drop.over ? 'drop-over' : ''}`} {...drop.props}>
+      <Folder /> <span className="label">{tp.title}</span> <span className="count">{tp.count}</span>
+    </NavLink>
   );
 }

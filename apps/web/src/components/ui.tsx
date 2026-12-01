@@ -57,28 +57,29 @@ export function Highlighted({ text }: { text: string }) {
 }
 
 /**
- * Zettra's mark, drawn in park.fan's ink: the brand-blue ring of park.fan's pin around three
- * green bars (a stack of filed papers, and a nod to the pin's bar chart).
+ * Zettra's mark: an index slip in ink indigo with a folded corner, and a marigold thread running
+ * between two notes in the shape of a Z (filed paper, and the links Jarvis draws between them).
  */
 export function BrandMark({ className = 'brand-mark' }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 32 32" aria-hidden="true">
-      <circle cx="16" cy="16" r="12.6" fill="none" stroke="#2191D3" strokeWidth="3.6" />
-      <rect x="10.2" y="15.4" width="3.2" height="6.2" rx="1.6" fill="#51CC64" />
-      <rect x="14.4" y="12.2" width="3.2" height="9.4" rx="1.6" fill="#51CC64" />
-      <rect x="18.6" y="9.4" width="3.2" height="12.2" rx="1.6" fill="#51CC64" />
+      <path d="M7 2.5h13.5l9 9V25a4.5 4.5 0 0 1-4.5 4.5H7A4.5 4.5 0 0 1 2.5 25V7A4.5 4.5 0 0 1 7 2.5z" fill="#4B3FD6" />
+      <path d="M20.5 2.5V8a3.5 3.5 0 0 0 3.5 3.5h5.5z" fill="#fff" fillOpacity=".38" />
+      <path d="M9 12.5h10.5L9 21.5h12" fill="none" stroke="#F2B035" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="9" cy="12.5" r="2.4" fill="#fff" />
+      <circle cx="21" cy="21.5" r="2.4" fill="#fff" />
     </svg>
   );
 }
 
-/** The lockup: mark and the two-tone wordmark, as park.fan's pin and „park.fan“ wordmark. */
+/** The lockup: the slip mark and the serif wordmark. */
 export function Brand({ markOnly = false }: { markOnly?: boolean }) {
   return (
     <span className="brand">
       <BrandMark />
       {!markOnly && (
         <span className="brand-word" aria-hidden="true">
-          zett<b>ra</b>
+          Zettra
         </span>
       )}
       <span className="sr-only">Zettra</span>
@@ -86,18 +87,31 @@ export function Brand({ markOnly = false }: { markOnly?: boolean }) {
   );
 }
 
-/** A page's opening: the icon plate, the title and an optional lead line under it. */
-export function PageHeader({ icon: Icon, title, lead, children }: { icon: LucideIcon; title: ReactNode; lead?: ReactNode; children?: ReactNode }) {
+/** A page's opening: a small-caps kicker, the icon, the serif title and an optional lead line. */
+export function PageHeader({
+  icon: Icon,
+  title,
+  lead,
+  kicker,
+  children,
+}: {
+  icon: LucideIcon;
+  title: ReactNode;
+  lead?: ReactNode;
+  kicker?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
     <header className="page-head">
-      <span className="page-icon">
-        <Icon />
-      </span>
-      <div className="page-head-text">
+      {kicker && <div className="kicker">{kicker}</div>}
+      <div className="page-head-row">
+        <span className="page-icon">
+          <Icon />
+        </span>
         <h1 className="page-title">{title}</h1>
-        {lead && <p className="page-lead">{lead}</p>}
-        {children}
       </div>
+      {lead && <p className="page-lead">{lead}</p>}
+      {children}
     </header>
   );
 }

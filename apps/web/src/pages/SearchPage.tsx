@@ -4,9 +4,8 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useDomain } from '../components/domain';
-import { Highlighted, NodeIcon } from '../components/ui';
+import { ResultRow } from '../components/ResultRow';
 import { useT } from '../i18n';
-import { formatDate, typeLabel } from '../lib/format';
 
 export function SearchPage() {
   const t = useT();
@@ -42,29 +41,25 @@ export function SearchPage() {
           {!r.data.signals.includes('vector') && ` (${t('search.noVector')})`}
         </p>
       )}
-      <div className={`rows search-results ${r.data ? 'panel' : ''}`}>
+      <div className="results search-results" role="listbox">
         {r.data?.hits.map((h) => (
-          <div key={h.node.id} className="row" style={{ alignItems: 'flex-start', padding: '10px 8px' }} onClick={() => navigate(`/n/${h.node.id}`)}>
-            <NodeIcon type={h.node.type} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontWeight: 500 }}>{h.node.title ?? t('common.untitled')}</div>
-              {h.snippet && (
-                <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
-                  <Highlighted text={h.snippet} />
-                  {h.anchor?.page !== undefined && <span className="faint"> · {t('search.page', { page: h.anchor.page })}</span>}
-                </div>
-              )}
-            </div>
-            <div className="row-meta" style={{ textAlign: 'right' }}>
-              {typeLabel(h.node.type)}
-              {h.node.occurredAt && <div>{formatDate(h.node.occurredAt)}</div>}
-              <div className="mono" title={t('search.rankTitle')}>
+          <ResultRow
+            key={h.node.id}
+            id={h.node.id}
+            type={h.node.type}
+            title={h.node.title ?? t('common.untitled')}
+            snippet={h.snippet}
+            date={h.node.occurredAt ?? null}
+            facts={h.anchor?.page !== undefined ? <span>{t('search.page', { page: h.anchor.page })}</span> : null}
+            onOpen={() => navigate(`/n/${h.node.id}`)}
+            aside={
+              <span className="mono" title={t('search.rankTitle')}>
                 {Object.entries(h.ranks)
                   .map(([k, v]) => `${k}#${v}`)
                   .join(' ')}
-              </div>
-            </div>
-          </div>
+              </span>
+            }
+          />
         ))}
         {r.data && r.data.hits.length === 0 && <div className="empty">{t('search.none')}</div>}
       </div>

@@ -12,6 +12,19 @@ export interface NodeSummary {
   content_kind?: string | null;
   source?: string;
   original_name?: string | null;
+  /** null when the node has no file. */
+  security?: 'unscanned' | 'clean' | 'suspicious' | 'quarantined' | 'released' | null;
+  /** null when the node is not an e-mail. */
+  mail_class?: 'spam' | 'bulk' | 'normal' | null;
+}
+
+export type MailClass = 'spam' | 'bulk' | 'normal';
+export interface SecurityInfo {
+  verdict?: string;
+  flags?: string[];
+  reasons?: string[];
+  av?: { status?: string; signature?: string };
+  scannedAt?: string;
 }
 
 export interface Field {
@@ -23,7 +36,7 @@ export interface Field {
   origin: string;
   confidence: number;
   review: string;
-  evidence: Array<{ quote?: string }>;
+  evidence: Array<{ quote?: string; reason?: string }>;
 }
 
 export interface EdgeView {
@@ -94,6 +107,30 @@ export interface SearchHit {
   ranks: Record<string, number>;
   snippet: string | null;
   anchor: { page?: number } | null;
+  meta?: SearchMeta | null;
+}
+
+/** Card facts per hit, from /api/search and /api/suggest. */
+export interface SearchMeta {
+  from: { id: string; type: string; title: string | null } | null;
+  amount: number | null;
+  due: string | null;
+  domain: { key: string; title: string } | null;
+  mailClass: MailClass | null;
+  security: NodeSummary['security'];
+  contentKind: string | null;
+  source: string | null;
+  connections: number;
+  thumb: boolean;
+}
+
+export interface Suggestion {
+  id: string;
+  type: string;
+  title: string;
+  occurredAt?: string | null;
+  summary?: string | null;
+  meta?: SearchMeta | null;
 }
 
 export interface ReviewQueue {
@@ -254,6 +291,7 @@ export interface AdminOverview {
     accounts: number;
     storageBytes: number;
     failed: number;
+    quarantined?: number;
     counts: Record<string, number>;
     usage: { calls: number; inputTokens: number; outputTokens: number; costUsd: number; errors: number };
     budgetUsd: number | null;
@@ -272,7 +310,7 @@ export interface AdminOverview {
     defaultPolicy: string;
   };
   google: { configured: boolean; clientId: string | null; redirectUri: string };
-  system: { dbSizeBytes: number; jobs: Array<{ name: string; state: string; n: number }>; models: Record<string, ModelInfo> };
+  system: { av?: { configured: boolean; ok: boolean; version?: string; error?: string; required?: boolean }; dbSizeBytes: number; jobs: Array<{ name: string; state: string; n: number }>; models: Record<string, ModelInfo> };
 }
 
 export class ApiError extends Error {
@@ -307,6 +345,57 @@ function adminInit(token: string, init: RequestInit = {}): RequestInit {
   return { ...init, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...(init.headers ?? {}) } };
 }
 
+export interface CalEvent {
+  kind: 'event';
+  id: string;
+  title: string | null;
+  start: string;
+  end: string | null;
+  allDay: boolean;
+  location: string | null;
+  accountId: string | null;
+  accountName: string | null;
+  notes: number;
+}
+export interface CalTask {
+  kind: 'task';
+  id: string;
+  title: string | null;
+  date: string;
+  taskKind: string;
+  done: boolean;
+  nodeId: string | null;
+  nodeTitle: string | null;
+}
+export interface CalDeadline {
+  kind: 'deadline';
+  id: string;
+  key: 'due_date' | 'response_deadline' | 'cancel_by' | 'contract_end' | string;
+  date: string;
+  nodeId: string;
+  nodeTitle: string | null;
+  review: string;
+}
+export interface CalDocument {
+  kind: 'document';
+  id: string;
+  type: string;
+  title: string | null;
+  date: string;
+  source: string | null;
+}
+export interface CalendarRange {
+  from: string;
+  to: string;
+  events: CalEvent[];
+  tasks: CalTask[];
+  deadlines: CalDeadline[];
+  documents: CalDocument[];
+}
+
+/** Edge kinds `POST /api/inbox` accepts for `linkKind`. */
+export type DropLinkKind = 'related' | 'notes_of' | 'attachment_of' | 'about_topic' | 'tagged_with' | 'part_of' | 'in_case' | 'follows_up' | 'invoice_for';
+
 const dq = (domain?: string) => (domain && domain !== 'all' ? `domain=${encodeURIComponent(domain)}` : '');
 
 export const api = {
@@ -332,12 +421,13 @@ export const api = {
       request<{ ok: true }>(`/api/admin/tenants/${id}`, adminInit(token, { method: 'PATCH', body: JSON.stringify(patch) })),
     createTenant: (token: string, name: string) => request<{ id: string }>('/api/admin/tenants', adminInit(token, { method: 'POST', body: JSON.stringify({ name }) })),
   },
+  calendar: (from: string, to: string, domain?: string) => request<CalendarRange>(`/api/calendar?from=${from}&to=${to}${dq(domain) ? `&${dq(domain)}` : ''}`),
   dashboard: () => request<Dashboard>('/api/dashboard'),
   attention: (domain?: string) => request<Attention>(`/api/attention?${dq(domain)}`),
   brief: (domain?: string) => request<{ text: string; lines: string[] }>(`/api/brief?${dq(domain)}`),
   ask: (question: string, domain?: string) =>
     request<AskResult>('/api/ask', { method: 'POST', ...jsonBody({ question, ...(domain && domain !== 'all' ? { domain } : {}) }) }),
-  updateTask: (id: string, patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number }) =>
+  updateTask: (id: string, patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number; due?: string | null }) =>
     request<{ ok: true }>(`/api/tasks/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
   cancellation: (id: string) => request<{ letter: string }>(`/api/nodes/${id}/cancellation`),
   quality: () => request<{ links: QualityRow[]; fields: QualityRow[]; agents: QualityRow[]; weekly: Array<{ week: string; correct: number; wrong: number }> }>('/api/insights/quality'),
@@ -351,10 +441,13 @@ export const api = {
   setDomain: (nodeId: string, domain: string) => request<{ reclassified: number }>(`/api/nodes/${nodeId}/domain`, { method: 'POST', ...jsonBody({ domain }) }),
   onboarding: () => request<{ domainsDone: boolean }>('/api/onboarding'),
   completeOnboarding: () => request<{ ok: true }>('/api/onboarding/complete', { method: 'POST' }),
-  nodes: (params: { type?: string; limit?: number } = {}) => {
+  nodes: (params: { type?: string; limit?: number; mailClass?: MailClass; security?: string; includeSpam?: boolean } = {}) => {
     const q = new URLSearchParams();
     if (params.type) q.set('type', params.type);
     if (params.limit) q.set('limit', String(params.limit));
+    if (params.mailClass) q.set('mailClass', params.mailClass);
+    if (params.security) q.set('security', params.security);
+    if (params.includeSpam) q.set('includeSpam', '1');
     return request<NodeSummary[]>(`/api/nodes?${q}`);
   },
   node: (id: string) => request<NodeDetail>(`/api/nodes/${id}`),
@@ -371,13 +464,26 @@ export const api = {
     for (const f of files) form.append('file', f);
     return request<{ results: Array<{ filename: string; nodeId: string; duplicate: boolean }> }>('/api/inbox', { method: 'POST', body: form });
   },
+  /** Upload that lands somewhere specific: linked to a node, in a domain and/or tagged (drag & drop targets). */
+  uploadTo: async (files: File[], target: { linkTo?: string; linkKind?: DropLinkKind; domain?: string; tag?: string }) => {
+    const form = new FormData();
+    for (const f of files) form.append('file', f);
+    for (const [k, v] of Object.entries(target)) if (v) form.append(k, v);
+    return request<{ results: Array<{ filename: string; nodeId: string; duplicate: boolean }> }>('/api/inbox', { method: 'POST', body: form });
+  },
+  setMailClass: (id: string, mailClass: MailClass, rememberSender = false) =>
+    request<{ mailClass: MailClass; senderId: string | null; reclassified: number }>(`/api/nodes/${id}/mail-class`, { method: 'POST', ...jsonBody({ mailClass, rememberSender }) }),
+  removeMailRule: (personId: string) => request<{ ok: true }>(`/api/senders/${personId}/mail-rule`, { method: 'DELETE' }),
+  setSecurity: (id: string, action: 'release' | 'quarantine') => request<{ ok: true }>(`/api/nodes/${id}/security`, { method: 'POST', ...jsonBody({ action }) }),
+  tagNode: (id: string, name: string) => request<{ tagId: string }>(`/api/nodes/${id}/tags`, { method: 'POST', ...jsonBody({ name }) }),
+  addEdge: (src: string, dst: string, kind: string) => request<{ id: string }>('/api/edges', { method: 'POST', ...jsonBody({ src, dst, kind }) }),
   note: (text: string, title?: string) =>
     request<{ nodeId: string; duplicate: boolean }>('/api/inbox/note', { method: 'POST', ...jsonBody({ text, ...(title ? { title } : {}) }) }),
   search: (q: string, type?: string, domain?: string) =>
     request<{ hits: SearchHit[]; signals: string[]; tookMs: number; timings: Record<string, number> }>(
       `/api/search?q=${encodeURIComponent(q)}${type ? `&type=${type}` : ''}${dq(domain) ? `&${dq(domain)}` : ''}`,
     ),
-  suggest: (q: string) => request<Array<{ id: string; type: string; title: string }>>(`/api/suggest?q=${encodeURIComponent(q)}`),
+  suggest: (q: string) => request<Suggestion[]>(`/api/suggest?q=${encodeURIComponent(q)}`),
   topics: () => request<Topic[]>('/api/topics'),
   review: () => request<ReviewQueue>('/api/review'),
   reviewEdge: (id: string, verdict: 'confirmed' | 'rejected') =>

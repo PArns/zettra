@@ -42,20 +42,20 @@ export function DomainProvider({ children }: { children: ReactNode }) {
 export const useDomain = () => useContext(Ctx);
 
 /**
- * Colour per domain for chips and dots, in park.fan's badge tones: dark enough that white text on
- * it clears 4.5 : 1, the brand blue and green for the two main domains.
+ * Colour per domain, from Zettra's ink palette: deep enough that white text on it stays readable.
+ * Privat is jade, Arbeit indigo, Verein terracotta.
  */
 export function domainColor(key: string): string {
   const palette: Record<string, string> = {
-    privat: 'oklch(0.52 0.15 150)',
-    arbeit: 'oklch(0.5 0.13 241)',
-    verein: 'oklch(0.53 0.15 62)',
-    familie: 'oklch(0.52 0.19 350)',
-    nebenjob: 'oklch(0.5 0.1 200)',
-    ehrenamt: 'oklch(0.54 0.18 40)',
+    privat: 'oklch(0.52 0.11 165)',
+    arbeit: 'oklch(0.48 0.18 274)',
+    verein: 'oklch(0.55 0.15 42)',
+    familie: 'oklch(0.53 0.16 355)',
+    nebenjob: 'oklch(0.5 0.09 215)',
+    ehrenamt: 'oklch(0.56 0.12 78)',
   };
   if (palette[key]) return palette[key]!;
   let h = 0;
   for (const c of key) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return `oklch(0.52 0.14 ${h})`;
+  return `oklch(0.52 0.12 ${h})`;
 }

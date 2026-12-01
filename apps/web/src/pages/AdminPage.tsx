@@ -30,7 +30,7 @@ export function AdminPage() {
   if (!token || (q.error instanceof ApiError && q.error.status === 401)) {
     return (
       <div className="page">
-        <PageHeader
+        <PageHeader kicker={t('nav.sectionDebug')}
           icon={ShieldCheck}
           title={t('admin.title')}
           lead={t('admin.lead', { env: 'ZETTRA_ADMIN_TOKEN' })}
@@ -103,7 +103,7 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
 
   return (
     <div className="page wide">
-      <PageHeader icon={ShieldCheck} title={t('admin.title')} />
+      <PageHeader kicker={t('nav.sectionDebug')} icon={ShieldCheck} title={t('admin.title')} />
       <div className="admin-stats">
         <div className="panel"><span>{formatNumber(o.totals.tenants)}</span>{t('admin.stats.tenants')}</div>
         <div className="panel"><span>{usd(o.totals.costUsd)}</span>{t('admin.stats.aiCost')}</div>

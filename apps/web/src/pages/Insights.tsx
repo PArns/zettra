@@ -60,7 +60,7 @@ export function Insights() {
   const max = Math.max(1, ...(q.data?.weekly ?? []).map((w) => w.correct + w.wrong));
   return (
     <div className="page wide">
-      <PageHeader icon={TrendingUp} title={t('insights.title')} lead={t('insights.lead')} />
+      <PageHeader kicker={t('nav.sectionJarvis')} icon={TrendingUp} title={t('insights.title')} lead={t('insights.lead')} />
       {q.data && (
         <>
           <h2>{t('insights.weekly')}</h2>

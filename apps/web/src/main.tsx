@@ -2,8 +2,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
-import '@fontsource-variable/geist/wght.css';
-import '@fontsource-variable/geist-mono/wght.css';
+import '@fontsource-variable/fraunces/wght.css';
+import '@fontsource-variable/fraunces/wght-italic.css';
+import '@fontsource-variable/instrument-sans/wght.css';
+import '@fontsource-variable/jetbrains-mono/wght.css';
 import { DomainProvider } from './components/domain';
 import { Shell } from './components/Shell';
 import { ToastProvider } from './components/ui';
@@ -12,6 +14,8 @@ import { Dashboard } from './pages/Dashboard';
 import { DebugPage } from './pages/DebugPage';
 import { Inbox } from './pages/Inbox';
 import { Insights } from './pages/Insights';
+import { CalendarPage } from './pages/CalendarPage';
+import { MapPage } from './pages/MapPage';
 import { Connections } from './pages/Connections';
 import { AdminPage } from './pages/AdminPage';
 import { NodePage } from './pages/NodePage';
@@ -42,6 +46,8 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/n/:id" element={<NodePage />} />
               <Route path="/debug" element={<DebugPage />} />
               <Route path="/insights" element={<Insights />} />
+              <Route path="/calendar" element={<CalendarPage />} />
+              <Route path="/map" element={<MapPage />} />
               <Route path="/connections" element={<Connections />} />
               <Route path="/admin" element={<AdminPage />} />
               <Route path="*" element={<NotFound />} />
