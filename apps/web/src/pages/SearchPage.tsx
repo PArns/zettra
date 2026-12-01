@@ -5,9 +5,11 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useDomain } from '../components/domain';
 import { Highlighted, NodeIcon } from '../components/ui';
-import { formatDate, TYPE_LABELS } from '../lib/format';
+import { useT } from '../i18n';
+import { formatDate, typeLabel } from '../lib/format';
 
 export function SearchPage() {
+  const t = useT();
   const [params, setParams] = useSearchParams();
   const q = params.get('q') ?? '';
   const [input, setInput] = useState(q);
@@ -18,44 +20,45 @@ export function SearchPage() {
 
   return (
     <div className="page">
-      <div className="page-icon">
-        <Search />
-      </div>
       <form
+        className="search-head"
         onSubmit={(e) => {
           e.preventDefault();
           setParams({ q: input });
         }}
       >
-        <input className="title-input" value={input} onChange={(e) => setInput(e.target.value)} placeholder="Suchen …" autoFocus />
+        <span className="page-icon">
+          <Search />
+        </span>
+        <input className="title-input" value={input} onChange={(e) => setInput(e.target.value)} placeholder={t('search.placeholder')} aria-label={t('search.placeholder')} autoFocus />
       </form>
       {r.data && (
-        <p className="faint" style={{ fontSize: 12 }}>
-          {r.data.hits.length} Treffer · {r.data.tookMs} ms (
+        <p className="meta-line">
+          {t('search.summary', { count: r.data.hits.length, ms: r.data.tookMs })} (
           {Object.entries(r.data.timings)
             .map(([k, v]) => `${k} ${v}`)
             .join(' · ')}
-          ) · Signale: {r.data.signals.join(', ')}
-          {!r.data.signals.includes('vector') && ' (semantische Suche aktiv, sobald ein Embedding-Modell verbunden ist)'}
+          ) · {t('search.signals', { list: r.data.signals.join(', ') })}
+          {!r.data.signals.includes('vector') && ` (${t('search.noVector')})`}
         </p>
       )}
-      <div className="rows" style={{ marginTop: 12 }}>
+      <div className={`rows search-results ${r.data ? 'panel' : ''}`}>
         {r.data?.hits.map((h) => (
           <div key={h.node.id} className="row" style={{ alignItems: 'flex-start', padding: '10px 8px' }} onClick={() => navigate(`/n/${h.node.id}`)}>
             <NodeIcon type={h.node.type} />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontWeight: 500 }}>{h.node.title ?? 'Ohne Titel'}</div>
+              <div style={{ fontWeight: 500 }}>{h.node.title ?? t('common.untitled')}</div>
               {h.snippet && (
                 <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
                   <Highlighted text={h.snippet} />
-                  {h.anchor?.page !== undefined && <span className="faint"> · S. {h.anchor.page}</span>}
+                  {h.anchor?.page !== undefined && <span className="faint"> · {t('search.page', { page: h.anchor.page })}</span>}
                 </div>
               )}
             </div>
             <div className="row-meta" style={{ textAlign: 'right' }}>
-              {TYPE_LABELS[h.node.type] ?? h.node.type}
+              {typeLabel(h.node.type)}
               {h.node.occurredAt && <div>{formatDate(h.node.occurredAt)}</div>}
-              <div className="mono" title="Rang je Signal (RRF)">
+              <div className="mono" title={t('search.rankTitle')}>
                 {Object.entries(h.ranks)
                   .map(([k, v]) => `${k}#${v}`)
                   .join(' ')}
@@ -63,7 +66,7 @@ export function SearchPage() {
             </div>
           </div>
         ))}
-        {r.data && r.data.hits.length === 0 && <div className="empty">Nichts gefunden.</div>}
+        {r.data && r.data.hits.length === 0 && <div className="empty">{t('search.none')}</div>}
       </div>
     </div>
   );

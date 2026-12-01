@@ -2,9 +2,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import '@fontsource-variable/geist/wght.css';
+import '@fontsource-variable/geist-mono/wght.css';
 import { DomainProvider } from './components/domain';
 import { Shell } from './components/Shell';
 import { ToastProvider } from './components/ui';
+import { I18nProvider, useT } from './i18n';
 import { Dashboard } from './pages/Dashboard';
 import { DebugPage } from './pages/DebugPage';
 import { Inbox } from './pages/Inbox';
@@ -16,10 +19,16 @@ import { Review } from './pages/Review';
 import { SearchPage } from './pages/SearchPage';
 import './styles.css';
 
+function NotFound() {
+  const t = useT();
+  return <div className="page muted">{t('common.notFound')}</div>;
+}
+
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 2000, retry: 1 } } });
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
+    <I18nProvider>
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
         <BrowserRouter>
@@ -35,12 +44,13 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/insights" element={<Insights />} />
               <Route path="/connections" element={<Connections />} />
               <Route path="/admin" element={<AdminPage />} />
-              <Route path="*" element={<div className="page muted">Seite nicht gefunden.</div>} />
+              <Route path="*" element={<NotFound />} />
             </Routes>
           </Shell>
           </DomainProvider>
         </BrowserRouter>
       </ToastProvider>
     </QueryClientProvider>
+    </I18nProvider>
   </StrictMode>,
 );

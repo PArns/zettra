@@ -41,11 +41,21 @@ export function DomainProvider({ children }: { children: ReactNode }) {
 
 export const useDomain = () => useContext(Ctx);
 
-/** Soft colour per domain for chips and dots. */
+/**
+ * Colour per domain for chips and dots, in park.fan's badge tones: dark enough that white text on
+ * it clears 4.5 : 1, the brand blue and green for the two main domains.
+ */
 export function domainColor(key: string): string {
-  const palette: Record<string, string> = { privat: '#22c55e', arbeit: '#6366f1', verein: '#f59e0b', familie: '#ec4899', nebenjob: '#06b6d4', ehrenamt: '#f97316' };
+  const palette: Record<string, string> = {
+    privat: 'oklch(0.52 0.15 150)',
+    arbeit: 'oklch(0.5 0.13 241)',
+    verein: 'oklch(0.53 0.15 62)',
+    familie: 'oklch(0.52 0.19 350)',
+    nebenjob: 'oklch(0.5 0.1 200)',
+    ehrenamt: 'oklch(0.54 0.18 40)',
+  };
   if (palette[key]) return palette[key]!;
   let h = 0;
   for (const c of key) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return `hsl(${h} 70% 55%)`;
+  return `oklch(0.52 0.14 ${h})`;
 }

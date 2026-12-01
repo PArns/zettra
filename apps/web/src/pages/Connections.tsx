@@ -3,25 +3,32 @@ import { CalendarDays, Check, Mail, Plug, Plus, RefreshCw, Trash, X } from 'luci
 import { useState } from 'react';
 import { api, type Account, type ConnectionTest, type DomainMode } from '../api';
 import { domainColor, useDomain } from '../components/domain';
-import { useToast } from '../components/ui';
+import { PageHeader, useToast } from '../components/ui';
+import { useT, type MessageKey } from '../i18n';
 import { relativeTime } from '../lib/format';
 
-const MODES: Array<{ key: DomainMode; label: string; hint: string }> = [
-  { key: 'always', label: 'Immer', hint: 'Alles aus diesem Konto gehört zu diesem Bereich – andere Signale werden ignoriert.' },
-  { key: 'mostly', label: 'Meistens', hint: 'Starker Hinweis. Eindeutige Gegensignale (z. B. Vereinsabsender) dürfen überstimmen.' },
-  { key: 'sometimes', label: 'Eher', hint: 'Schwacher Hinweis, nur ein Signal unter vielen.' },
-  { key: 'none', label: 'Keine Angabe', hint: 'Das Konto spielt für die Bereichs-Zuordnung keine Rolle.' },
+const MODES: Array<{ key: DomainMode; label: MessageKey; hint: MessageKey }> = [
+  { key: 'always', label: 'connections.modes.always', hint: 'connections.modes.alwaysHint' },
+  { key: 'mostly', label: 'connections.modes.mostly', hint: 'connections.modes.mostlyHint' },
+  { key: 'sometimes', label: 'connections.modes.sometimes', hint: 'connections.modes.sometimesHint' },
+  { key: 'none', label: 'connections.modes.none', hint: 'connections.modes.noneHint' },
 ];
 
-const KIND_LABEL = { imap: 'E-Mail (IMAP)', ics: 'Kalender-Abo (ICS / webcal)', caldav: 'Kalender (CalDAV)', google: 'Google (Gmail + Kalender)' } as const;
+const KIND_LABEL = {
+  imap: 'connections.kinds.imap',
+  ics: 'connections.kinds.ics',
+  caldav: 'connections.kinds.caldav',
+  google: 'connections.kinds.google',
+} as const satisfies Record<string, MessageKey>;
 
 function DomainPicker({ domain, mode, onChange }: { domain: string | null; mode: DomainMode; onChange: (domain: string | null, mode: DomainMode) => void }) {
   const { domains } = useDomain();
+  const t = useT();
   return (
     <div className="conn-domain">
       <div className="seg">
-        <button className={!domain ? 'on' : ''} onClick={() => onChange(null, mode)}>
-          Kein Bereich
+        <button className={!domain ? 'on strong' : ''} onClick={() => onChange(null, mode)}>
+          {t('connections.noDomain')}
         </button>
         {domains.map((d) => (
           <button key={d.key} className={domain === d.key ? 'on' : ''} style={domain === d.key ? { background: domainColor(d.key), color: '#fff' } : undefined} onClick={() => onChange(d.key, mode)}>
@@ -34,11 +41,11 @@ function DomainPicker({ domain, mode, onChange }: { domain: string | null; mode:
           <div className="seg">
             {MODES.map((m) => (
               <button key={m.key} className={mode === m.key ? 'on strong' : ''} onClick={() => onChange(domain, m.key)}>
-                {m.label}
+                {t(m.label)}
               </button>
             ))}
           </div>
-          <div className="faint" style={{ fontSize: 12 }}>{MODES.find((m) => m.key === mode)?.hint}</div>
+          <div className="faint" style={{ fontSize: 12 }}>{t(MODES.find((m) => m.key === mode)?.hint ?? 'connections.modes.noneHint')}</div>
         </>
       )}
     </div>
@@ -46,12 +53,13 @@ function DomainPicker({ domain, mode, onChange }: { domain: string | null; mode:
 }
 
 function AccountCard({ a }: { a: Account }) {
+  const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
   const update = useMutation({
     mutationFn: (patch: Record<string, unknown>) => api.updateAccount(a.id, patch),
     onSuccess: (r) => {
-      toast(r.reclassified ? `Gespeichert – ${r.reclassified} Einträge neu einsortiert` : 'Gespeichert');
+      toast(r.reclassified ? t('connections.toast.savedN', { count: r.reclassified }) : t('connections.toast.saved'));
       void qc.invalidateQueries();
     },
   });
@@ -60,43 +68,55 @@ function AccountCard({ a }: { a: Account }) {
     onSuccess: (r) => {
       const n = Number(r.imported ?? r.created ?? 0);
       const g = r as { mail?: { imported: number }; calendar?: { created: number; updated: number } };
-      if (a.kind === 'google') return toast(`${g.mail?.imported ?? 0} neue Mails · ${g.calendar?.created ?? 0} neue Termine`);
-      toast(a.kind === 'imap' ? `${n} neue Mails` : `${r.created ?? 0} neu, ${r.updated ?? 0} geändert, ${r.removed ?? 0} entfernt`);
+      if (a.kind === 'google') return toast(t('connections.toast.googleSync', { mails: g.mail?.imported ?? 0, events: g.calendar?.created ?? 0 }));
+      toast(
+        a.kind === 'imap'
+          ? t('connections.toast.imapSync', { count: n })
+          : t('connections.toast.calendarSync', { created: Number(r.created ?? 0), updated: Number(r.updated ?? 0), removed: Number(r.removed ?? 0) }),
+      );
       void qc.invalidateQueries();
     },
-    onError: (e) => toast(`Sync fehlgeschlagen: ${(e as Error).message}`),
+    onError: (e) => toast(t('connections.toast.syncFailed', { message: (e as Error).message })),
   });
   const del = useMutation({
     mutationFn: () => api.deleteAccount(a.id),
     onSuccess: () => void qc.invalidateQueries(),
   });
   const Icon = a.kind === 'imap' || a.kind === 'google' ? Mail : CalendarDays;
-  const subtitle = a.kind === 'google' ? `${a.config.email} · ${[a.config.mail ? 'Gmail' : '', a.config.calendar ? 'Kalender' : ''].filter(Boolean).join(' + ')}` : a.kind === 'imap' ? `${a.config.user} @ ${a.config.host} · ${(a.config.folders as string[] | undefined)?.join(', ')}` : a.kind === 'ics' ? String(a.config.url) : `${a.config.user} @ ${a.config.serverUrl}`;
+  const subtitle = a.kind === 'google' ? `${a.config.email} · ${[a.config.mail ? t('connections.account.gmail') : '', a.config.calendar ? t('connections.account.calendar') : ''].filter(Boolean).join(' + ')}` : a.kind === 'imap' ? `${a.config.user} @ ${a.config.host} · ${(a.config.folders as string[] | undefined)?.join(', ')}` : a.kind === 'ics' ? String(a.config.url) : `${a.config.user} @ ${a.config.serverUrl}`;
   return (
-    <div className="conn-card">
+    <div className="conn-card panel">
       <div className="conn-head">
-        <Icon size={18} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <b>{a.name}</b> <span className="faint">· {KIND_LABEL[a.kind]}</span>
+        <span className="conn-ico">
+          <Icon />
+        </span>
+        <div className="who" style={{ minWidth: 0 }}>
+          <b>{a.name}</b> <span className="faint">· {t(KIND_LABEL[a.kind])}</span>
           <div className="faint conn-sub">{subtitle}</div>
         </div>
-        <label className="toggle" title={a.enabled ? 'Aktiv' : 'Pausiert'}>
-          <input type="checkbox" checked={a.enabled} onChange={(e) => update.mutate({ enabled: e.target.checked })} /> {a.enabled ? 'aktiv' : 'pausiert'}
+        <label className="toggle" title={a.enabled ? t('connections.account.active') : t('connections.account.paused')}>
+          <input type="checkbox" checked={a.enabled} onChange={(e) => update.mutate({ enabled: e.target.checked })} />{' '}
+          {a.enabled ? t('connections.account.activeShort') : t('connections.account.pausedShort')}
         </label>
         <button className="btn" disabled={sync.isPending} onClick={() => sync.mutate()}>
-          <RefreshCw className={sync.isPending ? 'spin' : ''} /> Jetzt synchronisieren
+          <RefreshCw className={sync.isPending ? 'spin' : ''} /> {t('connections.account.syncNow')}
         </button>
-        <button className="icon-btn no" title="Verbindung entfernen (Daten bleiben)" onClick={() => window.confirm(`„${a.name}“ trennen? Bereits importierte Mails/Termine bleiben erhalten.`) && del.mutate()}>
+        <button
+          className="icon-btn no"
+          title={t('connections.account.removeTitle')}
+          aria-label={t('connections.account.removeTitle')}
+          onClick={() => window.confirm(t('connections.account.removeConfirm', { name: a.name })) && del.mutate()}
+        >
           <Trash />
         </button>
       </div>
       <div className="conn-status">
         {a.lastError ? (
-          <span className="status failed">Fehler: {a.lastError}</span>
+          <span className="status failed block">{t('connections.account.error', { message: a.lastError })}</span>
         ) : a.lastSyncAt ? (
-          <span className="status ready">Zuletzt synchronisiert {relativeTime(a.lastSyncAt)}</span>
+          <span className="status ready">{t('connections.account.lastSync', { time: relativeTime(a.lastSyncAt) })}</span>
         ) : (
-          <span className="status ingesting">Wartet auf ersten Sync</span>
+          <span className="status ingesting">{t('connections.account.waiting')}</span>
         )}
         {Object.keys(a.stats).length > 0 && (
           <span className="faint" style={{ fontSize: 12 }}>
@@ -106,13 +126,14 @@ function AccountCard({ a }: { a: Account }) {
           </span>
         )}
       </div>
-      <div className="prop-key" style={{ width: 'auto', padding: '6px 0 2px' }}>Bereich dieses Kontos</div>
+      <div className="conn-label">{t('connections.domainOfAccount')}</div>
       <DomainPicker domain={a.domain} mode={a.domainMode} onChange={(domain, domainMode) => update.mutate({ domain, domainMode })} />
     </div>
   );
 }
 
 function AddAccount({ onDone }: { onDone: () => void }) {
+  const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
   const [kind, setKind] = useState<'imap' | 'ics' | 'caldav'>('imap');
@@ -145,14 +166,14 @@ function AddAccount({ onDone }: { onDone: () => void }) {
     mutationFn: () =>
       api.createAccount({
         kind,
-        name: name || (kind === 'imap' ? user : 'Kalender'),
+        name: name || (kind === 'imap' ? user : t('connections.form.defaultCalendarName')),
         ...(domain ? { domain } : {}),
         domainMode: mode,
         ...(kind !== 'ics' ? { password } : {}),
         config: config(),
       }),
     onSuccess: () => {
-      toast('Verbunden – erster Sync läuft');
+      toast(t('connections.toast.connected'));
       void qc.invalidateQueries();
       onDone();
     },
@@ -160,75 +181,75 @@ function AddAccount({ onDone }: { onDone: () => void }) {
   });
 
   return (
-    <div className="conn-card add">
-      <div className="seg" style={{ marginBottom: 12 }}>
+    <div className="conn-card add panel">
+      <div className="seg" style={{ marginBottom: 14 }}>
         {(['imap', 'ics', 'caldav'] as const).map((k) => (
           <button key={k} className={kind === k ? 'on strong' : ''} onClick={() => { setKind(k); setTest(null); }}>
-            {KIND_LABEL[k]}
+            {t(KIND_LABEL[k])}
           </button>
         ))}
       </div>
       <div className="form-grid">
         <label>
-          Name
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === 'imap' ? 'z. B. Arbeits-Postfach' : 'z. B. Firmenkalender'} />
+          {t('connections.form.name')}
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === 'imap' ? t('connections.form.namePlaceholderMail') : t('connections.form.namePlaceholderCalendar')} />
         </label>
         {kind === 'imap' && (
           <>
             <label>
-              IMAP-Server
-              <input value={host} onChange={(e) => setHost(e.target.value)} placeholder="imap.firma.de" />
+              {t('connections.form.imapServer')}
+              <input value={host} onChange={(e) => setHost(e.target.value)} placeholder={t('connections.form.hostPlaceholder')} />
             </label>
             <label>
-              Port
+              {t('connections.form.port')}
               <input type="number" value={port} onChange={(e) => setPort(Number(e.target.value))} />
             </label>
             <label>
-              Benutzer
-              <input value={user} onChange={(e) => setUser(e.target.value)} placeholder="ich@firma.de" autoComplete="off" />
+              {t('connections.form.user')}
+              <input value={user} onChange={(e) => setUser(e.target.value)} placeholder={t('connections.form.userPlaceholder')} autoComplete="off" />
             </label>
             <label>
-              Passwort / App-Passwort
+              {t('connections.form.appPassword')}
               <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
             </label>
             <label>
-              Erster Import: Tage zurück
+              {t('connections.form.sinceDays')}
               <input type="number" value={sinceDays} onChange={(e) => setSinceDays(Number(e.target.value))} />
             </label>
           </>
         )}
         {kind !== 'imap' && (
           <label style={{ gridColumn: '1 / -1' }}>
-            {kind === 'ics' ? 'Kalender-Adresse (iCal / webcal – z. B. „Geheime Adresse im iCal-Format“ bei Google)' : 'CalDAV-Server-URL'}
+            {kind === 'ics' ? t('connections.form.icsUrl') : t('connections.form.caldavUrl')}
             <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={kind === 'ics' ? 'https://calendar.google.com/calendar/ical/…/basic.ics' : 'https://cloud.example.org/remote.php/dav'} />
           </label>
         )}
         {kind === 'caldav' && (
           <>
             <label>
-              Benutzer
+              {t('connections.form.user')}
               <input value={user} onChange={(e) => setUser(e.target.value)} autoComplete="off" />
             </label>
             <label>
-              Passwort
+              {t('connections.form.password')}
               <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
             </label>
           </>
         )}
       </div>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '12px 0' }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '14px 0', flexWrap: 'wrap' }}>
         <button className="btn" disabled={runTest.isPending} onClick={() => runTest.mutate()}>
-          <Plug /> {runTest.isPending ? 'Teste …' : 'Verbindung testen'}
+          <Plug /> {runTest.isPending ? t('connections.form.testing') : t('connections.form.test')}
         </button>
         {test && (
-          <span className={`status ${test.ok ? 'ready' : 'failed'}`}>
+          <span className={`status block ${test.ok ? 'ready' : 'failed'}`}>
             {test.ok ? <Check size={12} /> : <X size={12} />} {test.message}
           </span>
         )}
       </div>
       {test?.folders && (
         <div className="folder-pick">
-          <div className="faint" style={{ fontSize: 12, marginBottom: 4 }}>Welche Ordner sollen synchronisiert werden?</div>
+          <div className="faint" style={{ fontSize: 12, marginBottom: 4, flexBasis: '100%' }}>{t('connections.form.folders')}</div>
           {test.folders.map((f) => (
             <label key={f.path}>
               <input
@@ -241,24 +262,23 @@ function AddAccount({ onDone }: { onDone: () => void }) {
           ))}
         </div>
       )}
-      <div className="prop-key" style={{ width: 'auto', padding: '6px 0 2px' }}>Bereich dieses Kontos</div>
+      <div className="conn-label">{t('connections.domainOfAccount')}</div>
       <DomainPicker domain={domain} mode={mode} onChange={(d, m) => { setDomain(d); setMode(m); }} />
-      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}>
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14, flexWrap: 'wrap' }}>
         <button className="btn" onClick={onDone}>
-          Abbrechen
+          {t('common.cancel')}
         </button>
         <button className="btn primary" disabled={create.isPending || (kind !== 'ics' && !password)} onClick={() => create.mutate()}>
-          Verbinden & synchronisieren
+          {t('connections.form.submit')}
         </button>
       </div>
-      <p className="faint" style={{ fontSize: 12 }}>
-        Zugangsdaten werden verschlüsselt gespeichert und nie angezeigt. Zettra liest nur – es sendet keine Mails und ändert keine Termine.
-      </p>
+      <p className="small-note">{t('connections.form.privacy')}</p>
     </div>
   );
 }
 
 function GoogleConnect() {
+  const t = useT();
   const status = useQuery({ queryKey: ['google-status'], queryFn: api.googleStatus });
   const [mail, setMail] = useState(true);
   const [calendar, setCalendar] = useState(true);
@@ -271,54 +291,62 @@ function GoogleConnect() {
     onError: (e) => toast((e as Error).message),
   });
   if (!status.data?.configured) {
-    return <div className="conn-card faint" style={{ fontSize: 13 }}>Google (Gmail + Kalender per API): erst im Super-Admin die Google-OAuth-App hinterlegen.</div>;
-  }
-  return (
-    <div className="conn-card">
-      <div className="conn-head">
-        <Mail size={18} />
-        <div style={{ flex: 1 }}>
-          <b>Google-Konto verbinden</b> <span className="faint">· Gmail und Google Kalender direkt per API, mehrere Konten möglich</span>
+    return (
+      <div className="conn-card panel faint" style={{ fontSize: 13 }}>
+        <div className="conn-head">
+          <span className="conn-ico">
+            <Mail />
+          </span>
+          <div className="who">{t('connections.google.notConfigured')}</div>
         </div>
       </div>
-      <div style={{ display: 'flex', gap: 16, margin: '10px 0' }}>
-        <label className="toggle"><input type="checkbox" checked={mail} onChange={(e) => setMail(e.target.checked)} /> Gmail</label>
-        <label className="toggle"><input type="checkbox" checked={calendar} onChange={(e) => setCalendar(e.target.checked)} /> Kalender</label>
+    );
+  }
+  return (
+    <div className="conn-card panel">
+      <div className="conn-head">
+        <span className="conn-ico">
+          <Mail />
+        </span>
+        <div className="who">
+          <b>{t('connections.google.title')}</b> <span className="faint">· {t('connections.google.subtitle')}</span>
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: 16, margin: '12px 0' }}>
+        <label className="toggle"><input type="checkbox" checked={mail} onChange={(e) => setMail(e.target.checked)} /> {t('connections.account.gmail')}</label>
+        <label className="toggle"><input type="checkbox" checked={calendar} onChange={(e) => setCalendar(e.target.checked)} /> {t('connections.account.calendar')}</label>
       </div>
       <DomainPicker domain={domain} mode={mode} onChange={(d, m) => { setDomain(d); setMode(m); }} />
-      <button className="btn primary" style={{ marginTop: 10 }} disabled={(!mail && !calendar) || start.isPending} onClick={() => start.mutate()}>
-        Mit Google anmelden
+      <button className="btn primary" style={{ marginTop: 12 }} disabled={(!mail && !calendar) || start.isPending} onClick={() => start.mutate()}>
+        {t('connections.google.signIn')}
       </button>
     </div>
   );
 }
 
 export function Connections() {
+  const t = useT();
   const accounts = useQuery({ queryKey: ['accounts'], queryFn: api.accounts, refetchInterval: 10_000 });
   const [adding, setAdding] = useState(false);
   const params = new URLSearchParams(window.location.search);
   const googleResult = params.get('google');
   return (
     <div className="page wide">
-      <div className="page-icon">
-        <Plug />
-      </div>
-      <h1 className="page-title">Verbindungen</h1>
-      <p className="muted">Postfächer und Kalender, die Jarvis automatisch einliest. Jedes Konto kann einem Bereich zugeordnet werden.</p>
-      {googleResult === 'connected' && <div className="status ready" style={{ margin: '8px 0' }}>Google-Konto verbunden – erster Sync läuft.</div>}
-      {googleResult === 'error' && <div className="error-box" style={{ margin: '8px 0' }}>Google-Verbindung fehlgeschlagen: {params.get('message')}</div>}
+      <PageHeader icon={Plug} title={t('connections.title')} lead={t('connections.lead')} />
+      {googleResult === 'connected' && <div className="notice" style={{ margin: '8px 0 14px' }}>{t('connections.googleConnected')}</div>}
+      {googleResult === 'error' && <div className="error-box" style={{ margin: '8px 0 14px' }}>{t('connections.googleError', { message: params.get('message') ?? '' })}</div>}
       <GoogleConnect />
       {!adding && (
-        <button className="btn primary" style={{ margin: '12px 0 20px' }} onClick={() => setAdding(true)}>
-          <Plus /> Konto verbinden
+        <button className="btn primary" style={{ margin: '16px 0 20px' }} onClick={() => setAdding(true)}>
+          <Plus /> {t('connections.connect')}
         </button>
       )}
-      {adding && <AddAccount onDone={() => setAdding(false)} />}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {adding && <div style={{ marginTop: 16 }}><AddAccount onDone={() => setAdding(false)} /></div>}
+      <div className="conn-list">
         {(accounts.data ?? []).map((a) => (
           <AccountCard key={a.id} a={a} />
         ))}
-        {accounts.data?.length === 0 && !adding && <div className="empty">Noch keine Konten verbunden.</div>}
+        {accounts.data?.length === 0 && !adding && <div className="empty">{t('connections.none')}</div>}
       </div>
     </div>
   );

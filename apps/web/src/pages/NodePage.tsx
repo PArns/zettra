@@ -19,12 +19,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { domainColor, useDomain } from '../components/domain';
 import { api, type EdgeView, type Field, type NodeDetail } from '../api';
-import { NodeIcon, StatusPill, useToast } from '../components/ui';
-import { confidenceLabel, edgeLabel, FIELD_LABELS, fieldValue, formatDate, relativeTime, TYPE_LABELS } from '../lib/format';
+import { iconFor, NodeIcon, StatusPill, useToast } from '../components/ui';
+import { useT } from '../i18n';
+import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, relativeTime, typeLabel } from '../lib/format';
 
 type Tab = 'content' | 'links' | 'debug';
 
 export function NodePage() {
+  const t = useT();
   const { id = '' } = useParams();
   const [tab, setTab] = useState<Tab>('content');
   const q = useQuery({
@@ -34,42 +36,47 @@ export function NodePage() {
   });
 
   if (q.error) return <div className="page"><div className="error-box">{(q.error as Error).message}</div></div>;
-  if (!q.data) return <div className="page muted">Lädt …</div>;
+  if (!q.data) return <div className="page muted">{t('common.loading')}</div>;
   const d = q.data;
   const isEntity = ['topic', 'tag', 'person', 'org', 'domain', 'task'].includes(d.node.type);
+  const TypeIcon = iconFor(d.node.type, d.node.content_kind ?? null);
 
   return (
     <div className="page wide">
       <div className="breadcrumb">
-        <Link to="/inbox">Briefkasten</Link>
+        <Link to="/inbox">{t('nav.inbox')}</Link>
         <ChevronRight size={14} />
-        <span>{TYPE_LABELS[d.node.type] ?? d.node.type}</span>
+        <span>{typeLabel(d.node.type)}</span>
       </div>
-      <div className="page-icon">
-        <NodeIcon type={d.node.type} kind={d.node.content_kind ?? null} size={56} />
-      </div>
-      <TitleEditor key={d.node.id} id={d.node.id} title={d.node.title ?? ''} />
+      <header className="page-head">
+        <span className="page-icon">
+          <TypeIcon />
+        </span>
+        <div className="page-head-text">
+          <TitleEditor key={d.node.id} id={d.node.id} title={d.node.title ?? ''} />
+        </div>
+      </header>
       {d.node.type === 'event' && <EventPanel d={d} />}
       <Properties d={d} />
       {d.node.summary && !isEntity && (
-        <div style={{ display: 'flex', gap: 10, padding: '12px 14px', background: 'var(--bg-sidebar)', borderRadius: 8, margin: '8px 0' }}>
-          <Sparkles size={16} style={{ flexShrink: 0, marginTop: 3, color: 'var(--accent)' }} />
+        <div className="summary-box">
+          <Sparkles size={16} />
           <div>{d.node.summary}</div>
         </div>
       )}
 
-      <div className="tabs">
+      <div className="tabs" role="tablist">
         {!isEntity && (
-          <button className={`tab ${tab === 'content' ? 'active' : ''}`} onClick={() => setTab('content')}>
-            Inhalt
+          <button role="tab" aria-selected={tab === 'content'} className={`tab ${tab === 'content' ? 'active' : ''}`} onClick={() => setTab('content')}>
+            {t('node.tabs.content')}
           </button>
         )}
-        <button className={`tab ${tab === 'links' || isEntity ? 'active' : ''}`} onClick={() => setTab('links')}>
-          Verbindungen ({d.edges.length})
+        <button role="tab" aria-selected={tab === 'links' || isEntity} className={`tab ${tab === 'links' || isEntity ? 'active' : ''}`} onClick={() => setTab('links')}>
+          {t('node.tabs.links')} <span className="faint tabular">{d.edges.length}</span>
         </button>
         {!isEntity && (
-          <button className={`tab ${tab === 'debug' ? 'active' : ''}`} onClick={() => setTab('debug')}>
-            Debug
+          <button role="tab" aria-selected={tab === 'debug'} className={`tab ${tab === 'debug' ? 'active' : ''}`} onClick={() => setTab('debug')}>
+            {t('node.tabs.debug')}
           </button>
         )}
       </div>
@@ -79,6 +86,7 @@ export function NodePage() {
 }
 
 function TitleEditor({ id, title }: { id: string; title: string }) {
+  const t = useT();
   const [value, setValue] = useState(title);
   const qc = useQueryClient();
   useEffect(() => setValue(title), [title]);
@@ -90,7 +98,8 @@ function TitleEditor({ id, title }: { id: string; title: string }) {
     <input
       className="title-input"
       value={value}
-      placeholder="Ohne Titel"
+      placeholder={t('common.untitled')}
+      aria-label={t('inbox.columns.title')}
       onChange={(e) => setValue(e.target.value)}
       onBlur={() => value !== title && save.mutate()}
       onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
@@ -99,13 +108,14 @@ function TitleEditor({ id, title }: { id: string; title: string }) {
 }
 
 function ReviewButtons({ onConfirm, onReject, review }: { onConfirm: () => void; onReject: () => void; review: string }) {
+  const t = useT();
   if (review !== 'unreviewed') return null;
   return (
     <span className="actions">
-      <button className="icon-btn ok" title="Stimmt" onClick={onConfirm}>
+      <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={onConfirm}>
         <Check />
       </button>
-      <button className="icon-btn no" title="Falsch" onClick={onReject}>
+      <button className="icon-btn no" title={t('common.wrong')} aria-label={t('common.wrong')} onClick={onReject}>
         <X />
       </button>
     </span>
@@ -113,13 +123,14 @@ function ReviewButtons({ onConfirm, onReject, review }: { onConfirm: () => void;
 }
 
 function Properties({ d }: { d: NodeDetail }) {
+  const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
   const refresh = () => qc.invalidateQueries();
   const edgeReview = useMutation({
     mutationFn: ({ id, verdict }: { id: string; verdict: 'confirmed' | 'rejected' }) => api.reviewEdge(id, verdict),
     onSuccess: (_r, v) => {
-      toast(v.verdict === 'confirmed' ? 'Bestätigt ✓' : 'Entfernt – wird nicht wieder vorgeschlagen');
+      toast(v.verdict === 'confirmed' ? t('node.confirmedToast') : t('node.removedToast'));
       void refresh();
     },
   });
@@ -136,7 +147,7 @@ function Properties({ d }: { d: NodeDetail }) {
 
   const correct = (f: Field) => {
     const current = f.value_date ? f.value_date.slice(0, 10) : (f.value_text ?? f.value_num ?? '');
-    const input = window.prompt(`${FIELD_LABELS[f.key] ?? f.key} korrigieren:`, String(current));
+    const input = window.prompt(t('node.correctPrompt', { field: fieldLabel(f.key) }), String(current));
     if (input === null || input.trim() === '') return;
     const value = f.value_date ? { date: input.trim() } : f.value_num !== null ? { num: Number(input.replace(',', '.')) } : { text: input.trim() };
     fieldReview.mutate({ id: f.id, verdict: 'corrected', value });
@@ -164,11 +175,11 @@ function Properties({ d }: { d: NodeDetail }) {
       {d.fields.some((f) => f.key === 'iban' && f.review !== 'rejected') && (
         <div className="prop">
           <div className="prop-key">
-            <QrCode /> Bezahlen
+            <QrCode /> {t('node.props.pay')}
           </div>
           <div className="prop-value">
             <details>
-              <summary style={{ cursor: 'pointer' }}>GiroCode anzeigen</summary>
+              <summary>{t('node.props.showGiro')}</summary>
               <img src={`/api/nodes/${d.node.id}/girocode.svg`} alt="GiroCode" className="girocode" />
             </details>
           </div>
@@ -176,7 +187,7 @@ function Properties({ d }: { d: NodeDetail }) {
       )}
       <div className="prop">
         <div className="prop-key">
-          <Clock /> Status
+          <Clock /> {t('node.props.status')}
         </div>
         <div className="prop-value">
           <StatusPill status={d.node.status} />
@@ -185,14 +196,14 @@ function Properties({ d }: { d: NodeDetail }) {
       </div>
       <div className="prop">
         <div className="prop-key">
-          <Calendar /> Datum
+          <Calendar /> {t('node.props.date')}
         </div>
         <div className="prop-value">{formatDate(d.node.occurred_at)}</div>
       </div>
       {topics.length > 0 && (
         <div className="prop">
           <div className="prop-key">
-            <Tag /> Themen
+            <Tag /> {t('node.props.topics')}
           </div>
           <div className="prop-value">{topics.map((e) => pill(e, 'topic'))}</div>
         </div>
@@ -200,7 +211,7 @@ function Properties({ d }: { d: NodeDetail }) {
       {tags.length > 0 && (
         <div className="prop">
           <div className="prop-key">
-            <Hash /> Tags
+            <Hash /> {t('node.props.tags')}
           </div>
           <div className="prop-value">{tags.map((e) => pill(e, 'tag'))}</div>
         </div>
@@ -208,7 +219,7 @@ function Properties({ d }: { d: NodeDetail }) {
       {people.length > 0 && (
         <div className="prop">
           <div className="prop-key">
-            <LinkIcon /> Von / Beteiligte
+            <LinkIcon /> {t('node.props.people')}
           </div>
           <div className="prop-value">{people.map((e) => pill(e, 'person'))}</div>
         </div>
@@ -216,24 +227,24 @@ function Properties({ d }: { d: NodeDetail }) {
       {d.fields.map((f) => (
         <div className="prop" key={f.id}>
           <div className="prop-key" title={f.key}>
-            <span className={`dot ${f.review}`} /> {FIELD_LABELS[f.key] ?? f.key}
+            <span className={`dot ${f.review}`} /> {fieldLabel(f.key)}
           </div>
-          <div className="prop-value" title={`${f.origin} · ${confidenceLabel(f.confidence)}${f.evidence?.[0]?.quote ? ` · „${f.evidence[0].quote}“` : ''}`}>
+          <div className="prop-value" title={`${f.origin} · ${confidenceLabel(f.confidence)}${f.evidence?.[0]?.quote ? ` · ${t('common.quote', { text: f.evidence[0].quote })}` : ''}`}>
             <span style={f.review === 'rejected' ? { textDecoration: 'line-through', opacity: 0.5 } : undefined}>{fieldValue(f)}</span>
             {f.review === 'unreviewed' && <span className="faint" style={{ fontSize: 12 }}>{confidenceLabel(f.confidence)}</span>}
-            {f.review === 'corrected' && <span className="faint" style={{ fontSize: 12 }}>korrigiert</span>}
+            {f.review === 'corrected' && <span className="faint" style={{ fontSize: 12 }}>{t('node.corrected')}</span>}
             <span className="actions">
               {f.review === 'unreviewed' && (
                 <>
-                  <button className="icon-btn ok" title="Stimmt" onClick={() => fieldReview.mutate({ id: f.id, verdict: 'confirmed' })}>
+                  <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => fieldReview.mutate({ id: f.id, verdict: 'confirmed' })}>
                     <Check />
                   </button>
-                  <button className="icon-btn no" title="Falsch" onClick={() => fieldReview.mutate({ id: f.id, verdict: 'rejected' })}>
+                  <button className="icon-btn no" title={t('common.wrong')} aria-label={t('common.wrong')} onClick={() => fieldReview.mutate({ id: f.id, verdict: 'rejected' })}>
                     <X />
                   </button>
                 </>
               )}
-              <button className="icon-btn" title="Korrigieren" onClick={() => correct(f)}>
+              <button className="icon-btn" title={t('node.correct')} aria-label={t('node.correct')} onClick={() => correct(f)}>
                 <Pencil />
               </button>
             </span>
@@ -245,15 +256,16 @@ function Properties({ d }: { d: NodeDetail }) {
 }
 
 function Content({ d }: { d: NodeDetail }) {
+  const t = useT();
   const [params] = useSearchParams();
   const hl = params.get('hl');
   const url = `/api/nodes/${d.node.id}/file`;
   const mime = d.node.mime ?? '';
   const preview = d.node.blob_sha256 ? (
     mime === 'application/pdf' ? (
-      <iframe src={url} title="Original" />
+      <iframe src={url} title={t('node.original')} />
     ) : mime.startsWith('image/') ? (
-      <img src={url} alt="Original" />
+      <img src={url} alt={t('node.original')} />
     ) : mime.startsWith('audio/') ? (
       <audio controls src={url} style={{ width: '100%' }} />
     ) : mime.startsWith('video/') ? (
@@ -262,10 +274,10 @@ function Content({ d }: { d: NodeDetail }) {
   ) : null;
   const text = (
     <div>
-      {d.pages.length === 0 && <div className="empty">Kein Text extrahiert.</div>}
+      {d.pages.length === 0 && <div className="empty">{t('node.noText')}</div>}
       {d.pages.map((p, i) => (
         <div key={i}>
-          {p.page !== undefined && d.pages.length > 1 && <div className="page-label">Seite {p.page}</div>}
+          {p.page !== undefined && d.pages.length > 1 && <div className="page-label">{t('node.pageN', { page: p.page })}</div>}
           <div className="doc-text">
             <HighlightedText text={p.text} needle={hl} />
           </div>
@@ -283,6 +295,7 @@ function Content({ d }: { d: NodeDetail }) {
 }
 
 function Connections({ edges }: { edges: EdgeView[] }) {
+  const t = useT();
   const qc = useQueryClient();
   const review = useMutation({
     mutationFn: ({ id, verdict }: { id: string; verdict: 'confirmed' | 'rejected' }) => api.reviewEdge(id, verdict),
@@ -295,8 +308,8 @@ function Connections({ edges }: { edges: EdgeView[] }) {
       m.set(label, [...(m.get(label) ?? []), e]);
     }
     return [...m.entries()];
-  }, [edges]);
-  if (edges.length === 0) return <div className="empty">Noch keine Verbindungen.</div>;
+  }, [edges, t]);
+  if (edges.length === 0) return <div className="empty">{t('node.noLinks')}</div>;
   return (
     <div>
       {groups.map(([label, list]) => (
@@ -304,17 +317,17 @@ function Connections({ edges }: { edges: EdgeView[] }) {
           <h3>
             {label} <span className="faint">{list.length}</span>
           </h3>
-          <div className="rows">
+          <div className="rows panel">
             {list.map((e) => (
               <div key={e.id} className="row prop" style={e.review === 'rejected' ? { opacity: 0.45 } : undefined}>
                 <NodeIcon type={e.other_type} />
                 <Link to={`/n/${e.other_id}`} className="row-title" style={e.review === 'rejected' ? { textDecoration: 'line-through' } : undefined}>
-                  {e.other_title ?? 'Ohne Titel'}
+                  {e.other_title ?? t('common.untitled')}
                 </Link>
                 <span className={`dot ${e.review}`} title={e.review} />
                 <span className="row-meta">
-                  {e.evidence?.[0]?.reason ? `${e.evidence[0].reason}${e.evidence[0].quote ? ` „${e.evidence[0].quote}“` : ''} · ` : ''}
-                  {e.origin === 'agent' ? `Agent ${e.evidence?.[0]?.agent ?? ''}` : e.origin} · {confidenceLabel(e.confidence)}
+                  {e.evidence?.[0]?.reason ? `${e.evidence[0].reason}${e.evidence[0].quote ? ` ${t('common.quote', { text: e.evidence[0].quote })}` : ''} · ` : ''}
+                  {e.origin === 'agent' ? t('node.agent', { name: e.evidence?.[0]?.agent ?? '' }) : e.origin} · {confidenceLabel(e.confidence)}
                 </span>
                 <ReviewButtons
                   review={e.review}
@@ -331,13 +344,14 @@ function Connections({ edges }: { edges: EdgeView[] }) {
 }
 
 function Debug({ d }: { d: NodeDetail }) {
+  const t = useT();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
   const reprocess = useMutation({
     mutationFn: () => api.reprocess(d.node.id),
     onSuccess: () => {
-      toast('Wird neu verarbeitet …');
+      toast(t('node.reprocessing'));
       void qc.invalidateQueries();
     },
   });
@@ -350,37 +364,41 @@ function Debug({ d }: { d: NodeDetail }) {
   });
   return (
     <div>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
         <button className="btn" onClick={() => reprocess.mutate()}>
-          <RefreshCw /> Neu verarbeiten
+          <RefreshCw /> {t('node.reprocess')}
         </button>
-        <button className="btn danger" onClick={() => window.confirm('Wirklich löschen?') && del.mutate()}>
-          <Trash /> Löschen
+        <button className="btn danger" onClick={() => window.confirm(t('node.confirmDelete')) && del.mutate()}>
+          <Trash /> {t('node.delete')}
         </button>
       </div>
-      <table className="grid">
+      <div className="table-wrap panel">
+        <div className="table-scroll">
+      <table className="grid kv">
         <tbody>
           <tr><td className="muted">ID</td><td className="mono">{d.node.id}</td></tr>
           <tr><td className="muted">MIME</td><td className="mono">{d.node.mime ?? '—'} ({d.node.content_kind ?? '—'})</td></tr>
           <tr><td className="muted">Blob</td><td className="mono">{d.node.blob_sha256 ?? '—'}</td></tr>
-          <tr><td className="muted">Quelle</td><td className="mono">{d.node.source}{d.node.source_ref ? ` · ${d.node.source_ref}` : ''}</td></tr>
-          <tr><td className="muted">Sprache</td><td>{d.node.lang ?? '—'}</td></tr>
-          <tr><td className="muted">Chunks</td><td>{d.chunks.count} ({d.chunks.embedded} mit Embedding)</td></tr>
-          <tr><td className="muted">Aktualisiert</td><td>{relativeTime(d.node.updated_at)}</td></tr>
+          <tr><td className="muted">{t('node.meta.source')}</td><td className="mono">{d.node.source}{d.node.source_ref ? ` · ${d.node.source_ref}` : ''}</td></tr>
+          <tr><td className="muted">{t('node.meta.language')}</td><td>{d.node.lang ?? '—'}</td></tr>
+          <tr><td className="muted">{t('node.meta.chunks')}</td><td>{t('node.meta.chunksValue', { count: d.chunks.count, embedded: d.chunks.embedded })}</td></tr>
+          <tr><td className="muted">{t('node.meta.updated')}</td><td>{relativeTime(d.node.updated_at)}</td></tr>
         </tbody>
       </table>
-      <h3>Extraktionen</h3>
+        </div>
+      </div>
+      <h3>{t('node.extractions')}</h3>
       {d.extractions.map((x) => (
         <details key={x.id} style={{ marginBottom: 8 }}>
-          <summary style={{ cursor: 'pointer' }}>
+          <summary>
             <b>{x.step}</b> <span className="faint">{x.step_version}</span> · <span className={`status ${x.status === 'succeeded' ? 'ready' : x.status === 'skipped' ? 'ingesting' : 'failed'}`}>{x.status}</span>{' '}
             <span className="faint">{x.model ?? ''} · {relativeTime(x.started_at)}</span>
-            {x.error && <span style={{ color: 'var(--danger)', marginLeft: 8 }}>{x.error}</span>}
+            {x.error && <span style={{ color: 'var(--danger-ink)', marginLeft: 8 }}>{x.error}</span>}
           </summary>
           <pre className="json">{JSON.stringify(x.output, null, 2)}</pre>
         </details>
       ))}
-      <h3>Properties (raw)</h3>
+      <h3>{t('node.rawProps')}</h3>
       <pre className="json">{JSON.stringify(d.node.props, null, 2)}</pre>
     </div>
   );
@@ -389,6 +407,7 @@ function Debug({ d }: { d: NodeDetail }) {
 const DOMAIN_TYPES = ['document', 'email', 'note', 'task', 'event', 'transcript', 'case', 'canvas'];
 
 function DomainRow({ d }: { d: NodeDetail }) {
+  const t = useT();
   const { domains } = useDomain();
   const qc = useQueryClient();
   const toast = useToast();
@@ -396,7 +415,7 @@ function DomainRow({ d }: { d: NodeDetail }) {
   const set = useMutation({
     mutationFn: (key: string) => api.setDomain(d.node.id, key),
     onSuccess: (r) => {
-      toast(r.reclassified > 0 ? `Gemerkt – ${r.reclassified} verwandte Einträge mit umsortiert` : 'Gemerkt');
+      toast(r.reclassified > 0 ? t('node.domain.rememberedN', { count: r.reclassified }) : t('node.domain.remembered'));
       void qc.invalidateQueries();
     },
   });
@@ -405,7 +424,7 @@ function DomainRow({ d }: { d: NodeDetail }) {
   return (
     <div className="prop">
       <div className="prop-key">
-        <Layers /> Bereich
+        <Layers /> {t('node.props.domain')}
       </div>
       <div className="prop-value">
         <div className="seg">
@@ -420,7 +439,9 @@ function DomainRow({ d }: { d: NodeDetail }) {
         </div>
         {current && (
           <span className="faint" style={{ fontSize: 12 }}>
-            {current.origin === 'user' ? 'von dir festgelegt' : `${current.review === 'unreviewed' ? 'automatisch' : 'bestätigt'} · ${confidenceLabel(current.confidence)}${reason ? ` · ${reason}` : ''}`}
+            {current.origin === 'user'
+              ? t('node.domain.setByYou')
+              : `${current.review === 'unreviewed' ? t('node.domain.auto') : t('node.domain.confirmed')} · ${confidenceLabel(current.confidence)}${reason ? ` · ${reason}` : ''}`}
           </span>
         )}
       </div>
@@ -469,6 +490,7 @@ function HighlightedText({ text, needle }: { text: string; needle: string | null
 }
 
 function EventPanel({ d }: { d: NodeDetail }) {
+  const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
   const [text, setText] = useState('');
@@ -477,7 +499,7 @@ function EventPanel({ d }: { d: NodeDetail }) {
     mutationFn: () => api.eventNote(d.node.id, text),
     onSuccess: () => {
       setText('');
-      toast('Notiz gespeichert und mit dem Termin verknüpft');
+      toast(t('node.event.noteSaved'));
       void qc.invalidateQueries();
     },
   });
@@ -486,15 +508,13 @@ function EventPanel({ d }: { d: NodeDetail }) {
     if (p.allDay) return formatDate(p.start);
     const s = new Date(p.start);
     const e = p.end ? new Date(p.end) : undefined;
-    const day = s.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    const t = (x: Date) => x.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-    return `${day}, ${t(s)}${e ? `–${t(e)}` : ''} Uhr`;
+    return t('node.event.when', { day: formatLongDate(s), time: `${formatTime(s)}${e ? `–${formatTime(e)}` : ''}` });
   })();
   const people = d.edges.filter((e) => e.kind === 'participant' && e.direction === 'out');
   const notes = d.edges.filter((e) => e.kind === 'notes_of' && e.direction === 'in' && e.review !== 'rejected');
   const mails = d.edges.filter((e) => e.kind === 'invitation_for' && e.direction === 'in');
   return (
-    <div className="event-panel">
+    <div className="event-panel panel">
       <div className="event-when">
         <Calendar size={16} /> {when}
         {p.location && <span className="faint"> · {p.location}</span>}
@@ -509,7 +529,9 @@ function EventPanel({ d }: { d: NodeDetail }) {
         </div>
       )}
       {p.description && <div className="event-desc">{p.description}</div>}
-      <h3>Notizen zum Termin {notes.length > 0 && <span className="faint">{notes.length}</span>}</h3>
+      <h3>
+        {t('node.event.notes')} {notes.length > 0 && <span className="faint">{notes.length}</span>}
+      </h3>
       <div className="rows">
         {notes.map((n) => (
           <div key={n.id} className="row">
@@ -518,28 +540,35 @@ function EventPanel({ d }: { d: NodeDetail }) {
               {n.other_title}
             </Link>
             <span className="row-meta">
-              {n.origin === 'user' ? 'von dir verknüpft' : `automatisch · ${n.evidence?.map((x) => x.reason).join(' · ') ?? ''}`}
+              {n.origin === 'user' ? t('node.event.linkedByYou') : t('node.event.auto', { reasons: n.evidence?.map((x) => x.reason).join(' · ') ?? '' })}
             </span>
             {n.review === 'unreviewed' && <ReviewButtonsInline id={n.id} />}
           </div>
         ))}
-        {notes.length === 0 && <div className="empty" style={{ padding: '4px 0' }}>Noch keine Notizen. Notizen, Fotos oder Aufnahmen während oder nach dem Termin verknüpft Jarvis automatisch.</div>}
+        {notes.length === 0 && <div className="empty" style={{ padding: '4px 0' }}>{t('node.event.noNotes')}</div>}
       </div>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           if (text.trim()) add.mutate();
         }}
-        style={{ display: 'flex', gap: 8, marginTop: 8 }}
+        className="event-form"
       >
-        <textarea className="field" style={{ flex: 1, minHeight: 60 }} value={text} onChange={(e) => setText(e.target.value)} placeholder="Notiz zu diesem Termin …" />
+        <textarea
+          className="field"
+          style={{ flex: 1, minHeight: 60 }}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={t('node.event.notePlaceholder')}
+          aria-label={t('node.event.notePlaceholder')}
+        />
         <button className="btn primary" disabled={!text.trim() || add.isPending}>
-          Speichern
+          {t('common.save')}
         </button>
       </form>
       {mails.length > 0 && (
         <>
-          <h3>Einladung</h3>
+          <h3>{t('node.event.invitation')}</h3>
           {mails.map((m) => (
             <Link key={m.id} to={`/n/${m.other_id}`} className="row">
               <NodeIcon type="email" /> <span className="row-title">{m.other_title}</span>
@@ -552,6 +581,7 @@ function EventPanel({ d }: { d: NodeDetail }) {
 }
 
 function ReviewButtonsInline({ id }: { id: string }) {
+  const t = useT();
   const qc = useQueryClient();
   const review = useMutation({
     mutationFn: (verdict: 'confirmed' | 'rejected') => api.reviewEdge(id, verdict),
@@ -559,10 +589,10 @@ function ReviewButtonsInline({ id }: { id: string }) {
   });
   return (
     <>
-      <button className="icon-btn ok" title="Stimmt" onClick={() => review.mutate('confirmed')}>
+      <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => review.mutate('confirmed')}>
         <Check />
       </button>
-      <button className="icon-btn no" title="Gehört nicht dazu" onClick={() => review.mutate('rejected')}>
+      <button className="icon-btn no" title={t('node.event.notBelong')} aria-label={t('node.event.notBelong')} onClick={() => review.mutate('rejected')}>
         <X />
       </button>
     </>

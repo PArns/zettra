@@ -3,8 +3,9 @@ import { ArrowRight, Check, ListChecks, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
-import { NodeIcon } from '../components/ui';
-import { confidenceLabel, edgeLabel, FIELD_LABELS, fieldValue } from '../lib/format';
+import { NodeIcon, PageHeader } from '../components/ui';
+import { useT } from '../i18n';
+import { confidenceLabel, edgeLabel, fieldLabel, fieldValue } from '../lib/format';
 
 type Item =
   | { kind: 'edge'; id: string; confidence: number; nodeId: string; nodeTitle: string; nodeType: string; label: string; value: string; targetId: string; origin: string }
@@ -12,6 +13,7 @@ type Item =
 
 /** "Automatic first, correct later": unreviewed decisions, most uncertain first. Keys: j/k, y/n. */
 export function Review() {
+  const t = useT();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['review'], queryFn: api.review });
   const [sel, setSel] = useState(0);
@@ -24,7 +26,7 @@ export function Review() {
       id: e.id,
       confidence: e.confidence,
       nodeId: e.src_id,
-      nodeTitle: e.src_title ?? 'Ohne Titel',
+      nodeTitle: e.src_title ?? t('common.untitled'),
       nodeType: e.src_type,
       label: edgeLabel(e.kind, 'out'),
       value: e.dst_title ?? '—',
@@ -36,15 +38,15 @@ export function Review() {
       id: f.id,
       confidence: f.confidence,
       nodeId: f.node_id,
-      nodeTitle: f.node_title ?? 'Ohne Titel',
+      nodeTitle: f.node_title ?? t('common.untitled'),
       nodeType: f.node_type,
-      label: FIELD_LABELS[f.key] ?? f.key,
+      label: fieldLabel(f.key),
       value: fieldValue(f),
       ...(f.evidence?.[0]?.quote ? { quote: f.evidence[0].quote } : {}),
       origin: f.origin,
     }));
     return [...edges, ...fields].sort((a, b) => a.confidence - b.confidence);
-  }, [q.data]);
+  }, [q.data, t]);
 
   const decide = useMutation({
     mutationFn: ({ item, ok }: { item: Item; ok: boolean }) =>
@@ -72,46 +74,43 @@ export function Review() {
 
   return (
     <div className="page wide">
-      <div className="page-icon">
-        <ListChecks />
-      </div>
-      <h1 className="page-title">Prüfen</h1>
-      <p className="muted">
-        Jarvis entscheidet automatisch – hier korrigierst du. Unsicherstes zuerst. Tastatur: <span className="kbd">j</span>/
-        <span className="kbd">k</span> bewegen, <span className="kbd">y</span> stimmt, <span className="kbd">n</span> falsch.
-      </p>
-      {q.data && (
-        <p className="faint">
-          {q.data.counts.edges} Verbindungen · {q.data.counts.fields} Felder offen
-        </p>
-      )}
-      <div className="rows" style={{ marginTop: 16 }}>
+      <PageHeader
+        icon={ListChecks}
+        title={t('review.title')}
+        lead={
+          <>
+            {t('review.lead')} {t('review.keys')} <span className="kbd">j</span> <span className="kbd">k</span> {t('review.keyMove')} ·{' '}
+            <span className="kbd">y</span> {t('review.keyYes')} · <span className="kbd">n</span> {t('review.keyNo')}
+          </>
+        }
+      >
+        {q.data && <p className="meta-line">{t('review.counts', { edges: q.data.counts.edges, fields: q.data.counts.fields })}</p>}
+      </PageHeader>
+      <div className="rows panel review-list">
         {items.map((item, i) => (
           <div key={`${item.kind}-${item.id}`} className={`row ${i === sel ? 'selected' : ''}`} onMouseEnter={() => setSel(i)}>
             <NodeIcon type={item.nodeType} />
-            <Link to={`/n/${item.nodeId}`} className="row-title" style={{ maxWidth: 320, flex: 'none' }}>
+            <Link to={`/n/${item.nodeId}`} className="row-title review-node">
               {item.nodeTitle}
             </Link>
-            <ArrowRight size={14} className="faint" />
-            <span className="muted" style={{ width: 130, flexShrink: 0 }}>
-              {item.label}
-            </span>
-            <span className="row-title" title={item.kind === 'field' ? item.quote : undefined}>
+            <ArrowRight size={14} className="faint review-arrow" />
+            <span className="muted review-label">{item.label}</span>
+            <span className="row-title review-value" title={item.kind === 'field' ? item.quote : undefined}>
               {item.kind === 'edge' ? <Link to={`/n/${item.targetId}`}><b>{item.value}</b></Link> : <b>{item.value}</b>}
-              {item.kind === 'field' && item.quote && <span className="faint" style={{ marginLeft: 8, fontSize: 12 }}>„{item.quote}“</span>}
+              {item.kind === 'field' && item.quote && <span className="faint" style={{ marginLeft: 8, fontSize: 12 }}>{t('common.quote', { text: item.quote })}</span>}
             </span>
             <span className="row-meta">
               {item.origin} · {confidenceLabel(item.confidence)}
             </span>
-            <button className="icon-btn ok" title="Stimmt (y)" onClick={() => decide.mutate({ item, ok: true })}>
+            <button className="icon-btn ok" title={t('review.confirmKey')} aria-label={t('review.confirmKey')} onClick={() => decide.mutate({ item, ok: true })}>
               <Check />
             </button>
-            <button className="icon-btn no" title="Falsch (n)" onClick={() => decide.mutate({ item, ok: false })}>
+            <button className="icon-btn no" title={t('review.wrongKey')} aria-label={t('review.wrongKey')} onClick={() => decide.mutate({ item, ok: false })}>
               <X />
             </button>
           </div>
         ))}
-        {q.data && items.length === 0 && <div className="empty">Alles geprüft. 🎉</div>}
+        {q.data && items.length === 0 && <div className="empty">{t('review.allDone')}</div>}
       </div>
     </div>
   );

@@ -24,19 +24,20 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, type AskResult, type Attention, type Dashboard as DashboardData, type TaskItem } from '../api';
 import { useDomain } from '../components/domain';
+import { useT, type MessageKey } from '../i18n';
 import { NodeIcon, useToast } from '../components/ui';
 import { useUpload } from '../components/useUpload';
-import { daysUntil, formatDate, greeting } from '../lib/format';
+import { daysUntil, formatDate, formatMoney, formatTime, formatWeekdayDate, greeting } from '../lib/format';
 
-const eur = (n: number) => `${n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
-const HINTS = ['Was muss ich erledigen?', 'Was sind meine Fixkosten?', 'Welche Verträge kann ich kündigen?', 'Wie viel habe ich dieses Jahr für Versicherungen ausgegeben?'];
+const eur = (n: number) => formatMoney(n);
+const HINTS: MessageKey[] = ['jarvis.hints.todo', 'jarvis.hints.fixedCosts', 'jarvis.hints.cancel', 'jarvis.hints.insurance'];
 
-const BUCKETS: Array<{ key: TaskItem['bucket']; label: string }> = [
-  { key: 'overdue', label: 'Überfällig' },
-  { key: 'today', label: 'Heute' },
-  { key: 'week', label: 'Diese Woche' },
-  { key: 'later', label: 'Demnächst' },
-  { key: 'undated', label: 'Ohne Datum' },
+const BUCKETS: Array<{ key: TaskItem['bucket']; label: MessageKey }> = [
+  { key: 'overdue', label: 'jarvis.feed.buckets.overdue' },
+  { key: 'today', label: 'jarvis.feed.buckets.today' },
+  { key: 'week', label: 'jarvis.feed.buckets.week' },
+  { key: 'later', label: 'jarvis.feed.buckets.later' },
+  { key: 'undated', label: 'jarvis.feed.buckets.undated' },
 ];
 
 const KIND_ICON = { pay: Wallet, respond: MessageSquareReply, cancel_review: FileSignature, sign: FileSignature, appointment: CalendarClock } as const;
@@ -48,6 +49,7 @@ function useSpeech() {
     if (!supported) return;
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
+    // SPEC-GAP: the briefing is written by the server in German, so it is read with a German voice.
     u.lang = 'de-DE';
     u.rate = 1.02;
     const voice = window.speechSynthesis.getVoices().find((v) => v.lang.startsWith('de'));
@@ -72,8 +74,9 @@ export function Dashboard() {
   const brief = useQuery({ queryKey: ['brief', domain], queryFn: () => api.brief(domain), refetchInterval: 30_000 });
   const speech = useSpeech();
   const domainTitle = domains.find((d) => d.key === domain)?.title;
+  const t = useT();
 
-  const sub = brief.data ? brief.data.lines.slice(1, 3).join(' ') : 'Einen Moment …';
+  const sub = brief.data ? brief.data.lines.slice(1, 3).join(' ') : t('jarvis.moment');
   return (
     <div className="jarvis">
       <div className="mesh" aria-hidden>
@@ -86,15 +89,12 @@ export function Dashboard() {
       <div className="jarvis-inner">
         <section className="hero">
           <div className={`orb ${dash.data?.status.ingesting || speech.speaking ? 'busy' : ''}`} />
-          <h1>
-            {greeting()}
-            {dash.data?.userName ? `, ${dash.data.userName}` : ''}.
-          </h1>
+          <h1>{dash.data?.userName ? t('jarvis.greetingName', { greeting: greeting(), name: dash.data.userName }) : t('jarvis.greetingPlain', { greeting: greeting() })}</h1>
           <p>
             {domainTitle && <span className="domain-badge">{domainTitle}</span>} {sub}{' '}
             {speech.supported && brief.data && (
-              <button className="speak" onClick={() => (speech.speaking ? speech.stop() : speech.speak(brief.data!.text))} title="Briefing vorlesen">
-                {speech.speaking ? <Square size={14} /> : <Volume2 size={14} />} {speech.speaking ? 'Stopp' : 'Vorlesen'}
+              <button className="speak" onClick={() => (speech.speaking ? speech.stop() : speech.speak(brief.data!.text))} title={t('jarvis.readAloudTitle')}>
+                {speech.speaking ? <Square size={13} /> : <Volume2 size={13} />} {speech.speaking ? t('jarvis.stop') : t('jarvis.readAloud')}
               </button>
             )}
           </p>
@@ -119,8 +119,23 @@ export function Dashboard() {
   );
 }
 
+/** True below `px` viewport width, for copy that has a shorter phone version. */
+function useNarrow(px = 600): boolean {
+  const query = `(max-width: ${px}px)`;
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const on = () => setNarrow(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, [query]);
+  return narrow;
+}
+
 function AskBox() {
   const { domain } = useDomain();
+  const t = useT();
+  const narrow = useNarrow();
   const [q, setQ] = useState('');
   const askM = useMutation({ mutationFn: (question: string) => api.ask(question, domain) });
   const submit = (question: string) => {
@@ -138,9 +153,9 @@ function AskBox() {
         }}
       >
         <Search />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Frag Jarvis – z. B. „Wann läuft mein Handyvertrag aus?“" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={narrow ? t('jarvis.askPlaceholderShort') : t('jarvis.askPlaceholder')} aria-label={t('jarvis.askPlaceholderShort')} />
         <button type="submit" disabled={askM.isPending}>
-          <Sparkles size={16} /> {askM.isPending ? 'Denke …' : 'Fragen'}
+          <Sparkles size={16} /> {askM.isPending ? t('jarvis.thinking') : t('jarvis.ask')}
         </button>
       </form>
       {askM.data ? (
@@ -148,8 +163,8 @@ function AskBox() {
       ) : (
         <div className="ask-hints">
           {HINTS.map((h) => (
-            <button key={h} onClick={() => submit(h)}>
-              {h}
+            <button key={h} onClick={() => submit(t(h))}>
+              {t(h)}
             </button>
           ))}
         </div>
@@ -160,6 +175,7 @@ function AskBox() {
 
 /** Renders "[2]" markers as links to the cited document passage. */
 function AnswerCard({ r, onClose }: { r: AskResult; onClose: () => void }) {
+  const t = useT();
   const byN = new Map(r.citations.map((c) => [c.n, c]));
   const linkFor = (n: number) => {
     const c = byN.get(n);
@@ -184,12 +200,19 @@ function AnswerCard({ r, onClose }: { r: AskResult; onClose: () => void }) {
       })}
     </div>
   );
-  const modeLabel = r.mode === 'facts' ? 'aus erkannten Fakten berechnet' : r.mode === 'llm' ? `formuliert von ${r.model ?? 'Sprachmodell'}` : r.mode === 'extractive' ? 'wörtlich aus deinen Dokumenten' : '';
+  const modeLabel =
+    r.mode === 'facts'
+      ? t('jarvis.mode.facts')
+      : r.mode === 'llm'
+        ? t('jarvis.mode.llm', { model: r.model ?? t('jarvis.mode.llmFallback') })
+        : r.mode === 'extractive'
+          ? t('jarvis.mode.extractive')
+          : '';
   return (
     <div className="answer glass">
       <div className="answer-head">
         <Sparkles size={15} /> <b>{r.question}</b>
-        <button className="icon-btn" onClick={onClose} style={{ marginLeft: 'auto' }}>
+        <button className="icon-btn" onClick={onClose} style={{ marginLeft: 'auto' }} aria-label={t('common.close')}>
           <X />
         </button>
       </div>
@@ -208,16 +231,17 @@ function AnswerCard({ r, onClose }: { r: AskResult; onClose: () => void }) {
   );
 }
 
-function dueLabel(t: TaskItem): { text: string; cls: string } {
-  if (!t.due) return { text: 'offen', cls: '' };
-  const d = daysUntil(t.due);
-  if (d < 0) return { text: `seit ${-d} T.`, cls: 'today' };
-  if (d === 0) return { text: 'heute', cls: 'today' };
-  if (d === 1) return { text: 'morgen', cls: 'soon' };
-  return { text: d <= 7 ? `in ${d} T.` : formatDate(t.due), cls: d <= 7 ? 'soon' : '' };
+function dueLabel(task: TaskItem, t: ReturnType<typeof useT>): { text: string; cls: string } {
+  if (!task.due) return { text: t('jarvis.feed.due.open'), cls: '' };
+  const d = daysUntil(task.due);
+  if (d < 0) return { text: t('jarvis.feed.due.overdue', { count: -d }), cls: 'today' };
+  if (d === 0) return { text: t('jarvis.feed.due.today'), cls: 'today' };
+  if (d === 1) return { text: t('jarvis.feed.due.tomorrow'), cls: 'soon' };
+  return { text: d <= 7 ? t('jarvis.feed.due.inDays', { count: d }) : formatDate(task.due), cls: d <= 7 ? 'soon' : '' };
 }
 
 function FeedCard({ a }: { a: Attention }) {
+  const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
   const [giro, setGiro] = useState<TaskItem | null>(null);
@@ -225,7 +249,7 @@ function FeedCard({ a }: { a: Attention }) {
   const update = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number } }) => api.updateTask(id, patch),
     onSuccess: (_r, v) => {
-      toast(v.patch.done ? 'Erledigt ✓' : v.patch.snoozeDays ? 'Ich erinnere dich morgen' : 'Ausgeblendet – Jarvis lernt daraus');
+      toast(v.patch.done ? t('jarvis.feed.doneToast') : v.patch.snoozeDays ? t('jarvis.feed.snoozedToast') : t('jarvis.feed.dismissedToast'));
       void qc.invalidateQueries();
     },
   });
@@ -238,53 +262,56 @@ function FeedCard({ a }: { a: Attention }) {
   return (
     <div className="glass card span-7 feed">
       <div className="card-head">
-        <Bell /> Jarvis erinnert dich
-        <span className="more">{total === 0 ? 'nichts offen' : `${total} offen`}</span>
+        <span className="ico">
+          <Bell />
+        </span>
+        {t('jarvis.feed.title')}
+        <span className="more">{total === 0 ? t('jarvis.feed.nothingOpen') : t('jarvis.feed.open', { count: total })}</span>
       </div>
-      {total === 0 && <div className="feed-empty">Alles erledigt. Neue Fristen und Aufgaben erkenne ich automatisch aus deinen Eingängen.</div>}
+      {total === 0 && <div className="feed-empty">{t('jarvis.feed.empty')}</div>}
       {BUCKETS.map(({ key, label }) => {
         const items = a.tasks.filter((t) => t.bucket === key);
         if (!items.length) return null;
         return (
           <div key={key} className={`feed-group b-${key}`}>
             <div className="feed-label">
-              {label} <b>{items.length}</b>
+              {t(label)} <b>{items.length}</b>
             </div>
-            {items.slice(0, key === 'later' || key === 'undated' ? 4 : 8).map((t) => {
-              const Icon = KIND_ICON[t.kind as keyof typeof KIND_ICON] ?? Bell;
-              const due = dueLabel(t);
+            {items.slice(0, key === 'later' || key === 'undated' ? 4 : 8).map((task) => {
+              const Icon = KIND_ICON[task.kind as keyof typeof KIND_ICON] ?? Bell;
+              const due = dueLabel(task, t);
               return (
-                <div key={t.id} className="task-row">
+                <div key={task.id} className="task-row">
                   <div className="ico-tile">
                     <Icon size={16} />
                   </div>
                   <div className="t">
-                    {t.title}
-                    {t.docId && (
-                      <Link to={`/n/${t.docId}`} className="m task-doc">
-                        {t.docTitle ?? 'Dokument'} →
+                    {task.title}
+                    {task.docId && (
+                      <Link to={`/n/${task.docId}`} className="m task-doc">
+                        {task.docTitle ?? t('common.document')} →
                       </Link>
                     )}
                   </div>
                   <span className={`due ${due.cls}`}>{due.text}</span>
                   <div className="task-actions">
-                    {t.canPay && (
-                      <button className="icon-btn" title="GiroCode zum Bezahlen" onClick={() => setGiro(t)}>
+                    {task.canPay && (
+                      <button className="icon-btn" title={t('jarvis.feed.giro')} aria-label={t('jarvis.feed.giro')} onClick={() => setGiro(task)}>
                         <QrCode />
                       </button>
                     )}
-                    {t.kind === 'cancel_review' && (
-                      <button className="icon-btn" title="Kündigung entwerfen" onClick={() => void openLetter(t)}>
+                    {task.kind === 'cancel_review' && (
+                      <button className="icon-btn" title={t('jarvis.feed.draftCancel')} aria-label={t('jarvis.feed.draftCancel')} onClick={() => void openLetter(task)}>
                         <FileSignature />
                       </button>
                     )}
-                    <button className="icon-btn" title="Morgen erinnern" onClick={() => update.mutate({ id: t.id, patch: { snoozeDays: 1 } })}>
+                    <button className="icon-btn" title={t('jarvis.feed.snooze')} aria-label={t('jarvis.feed.snooze')} onClick={() => update.mutate({ id: task.id, patch: { snoozeDays: 1 } })}>
                       <AlarmClock />
                     </button>
-                    <button className="icon-btn no" title="Nicht nötig" onClick={() => update.mutate({ id: t.id, patch: { dismissed: true } })}>
+                    <button className="icon-btn no" title={t('jarvis.feed.dismiss')} aria-label={t('jarvis.feed.dismiss')} onClick={() => update.mutate({ id: task.id, patch: { dismissed: true } })}>
                       <X />
                     </button>
-                    <button className="icon-btn ok" title="Erledigt" onClick={() => update.mutate({ id: t.id, patch: { done: true } })}>
+                    <button className="icon-btn ok" title={t('jarvis.feed.done')} aria-label={t('jarvis.feed.done')} onClick={() => update.mutate({ id: task.id, patch: { done: true } })}>
                       <Check />
                     </button>
                   </div>
@@ -297,26 +324,26 @@ function FeedCard({ a }: { a: Attention }) {
       {giro && (
         <Modal onClose={() => setGiro(null)} title={giro.title}>
           <img src={`/api/nodes/${giro.docId}/girocode.svg`} alt="GiroCode" className="girocode" />
-          <p className="faint" style={{ textAlign: 'center' }}>
-            Mit der Banking-App scannen – Empfänger, IBAN, Betrag und Verwendungszweck sind vorausgefüllt.
+          <p className="answer-mode" style={{ textAlign: 'center', fontSize: 13 }}>
+            {t('jarvis.feed.giroHint')}
           </p>
         </Modal>
       )}
       {letter && (
-        <Modal onClose={() => setLetter(null)} title="Kündigung – Entwurf">
+        <Modal onClose={() => setLetter(null)} title={t('jarvis.feed.letterTitle')}>
           <pre className="letter">{letter.text}</pre>
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
             <button
               className="btn"
               onClick={() => {
                 void navigator.clipboard?.writeText(letter.text);
-                toast('Kopiert');
+                toast(t('common.copied'));
               }}
             >
-              <Copy /> Kopieren
+              <Copy /> {t('common.copy')}
             </button>
           </div>
-          <p className="faint" style={{ fontSize: 12 }}>Jarvis verschickt nichts selbst – prüfe den Entwurf und sende ihn selbst ab.</p>
+          <p className="answer-mode" style={{ fontSize: 12 }}>{t('jarvis.feed.letterHint')}</p>
         </Modal>
       )}
     </div>
@@ -324,6 +351,7 @@ function FeedCard({ a }: { a: Attention }) {
 }
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  const t = useT();
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', k);
@@ -331,10 +359,10 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   }, [onClose]);
   return (
     <div className="palette-backdrop" onMouseDown={onClose}>
-      <div className="modal glass" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="modal glass" role="dialog" aria-label={title} onMouseDown={(e) => e.stopPropagation()}>
         <div className="answer-head">
           <b>{title}</b>
-          <button className="icon-btn" onClick={onClose} style={{ marginLeft: 'auto' }}>
+          <button className="icon-btn" onClick={onClose} style={{ marginLeft: 'auto' }} aria-label={t('common.close')}>
             <X />
           </button>
         </div>
@@ -346,17 +374,21 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
 
 function EventsCard({ a }: { a: Attention }) {
   const navigate = useNavigate();
+  const t = useT();
   if (a.events.length === 0) return null;
   const fmt = (e: Attention['events'][number]) => {
     if (e.all_day) return formatDate(e.start);
     const d = new Date(e.start);
     const today = new Date().toDateString() === d.toDateString();
-    return `${today ? 'heute' : d.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' })} ${d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`;
+    return `${today ? t('jarvis.events.today') : formatWeekdayDate(d)} ${formatTime(d)}`;
   };
   return (
     <div className="glass card">
       <div className="card-head">
-        <CalendarClock /> Termine
+        <span className="ico">
+          <CalendarClock />
+        </span>
+        {t('jarvis.events.title')}
       </div>
       <div className="glass-list">
         {a.events.slice(0, 6).map((e) => (
@@ -366,10 +398,10 @@ function EventsCard({ a }: { a: Attention }) {
               <div className="m">
                 {fmt(e)}
                 {e.location ? ` · ${e.location}` : ''}
-                {e.attendees ? ` · ${e.attendees} Teilnehmer` : ''}
+                {e.attendees ? ` · ${t('jarvis.events.attendees', { count: e.attendees })}` : ''}
               </div>
             </span>
-            {e.notes > 0 && <span className="due">{e.notes} Notiz{e.notes > 1 ? 'en' : ''}</span>}
+            {e.notes > 0 && <span className="due">{t('jarvis.events.notes', { count: e.notes })}</span>}
           </div>
         ))}
       </div>
@@ -379,19 +411,23 @@ function EventsCard({ a }: { a: Attention }) {
 
 function LedgerCard({ a }: { a: Attention }) {
   const navigate = useNavigate();
+  const t = useT();
   const l = a.ledger;
   return (
     <div className="glass card">
       <div className="card-head">
-        <Wallet /> Fixkosten
+        <span className="ico">
+          <Wallet />
+        </span>
+        {t('jarvis.ledger.title')}
       </div>
       {l.items.length === 0 ? (
-        <div className="feed-empty">Noch keine wiederkehrenden Kosten erkannt.</div>
+        <div className="feed-empty">{t('jarvis.ledger.empty')}</div>
       ) : (
         <>
           <div className="stat">
             <span className="value gradient-text">{eur(l.monthlyTotal)}</span>
-            <span className="label">pro Monat · {eur(l.yearlyTotal)} im Jahr</span>
+            <span className="label">{t('jarvis.ledger.perMonth', { yearly: eur(l.yearlyTotal) })}</span>
           </div>
           <div className="glass-list">
             {l.items.slice(0, 5).map((i) => (
@@ -409,11 +445,15 @@ function LedgerCard({ a }: { a: Attention }) {
 
 function ContractsCard({ a }: { a: Attention }) {
   const navigate = useNavigate();
+  const t = useT();
   if (a.contracts.length === 0) return null;
   return (
     <div className="glass card">
       <div className="card-head">
-        <FileSignature /> Kündigungsfenster
+        <span className="ico">
+          <FileSignature />
+        </span>
+        {t('jarvis.contracts.title')}
       </div>
       <div className="glass-list">
         {a.contracts.slice(0, 4).map((c) => (
@@ -421,11 +461,13 @@ function ContractsCard({ a }: { a: Attention }) {
             <span className="t">
               {c.issuer ?? c.title}
               <div className="m">
-                kündbar bis {formatDate(c.cancelBy)}
-                {c.monthly ? ` · ${eur(c.monthly)}/Monat` : ''}
+                {t('jarvis.contracts.cancelBy', { date: formatDate(c.cancelBy) })}
+                {c.monthly ? ` · ${t('jarvis.contracts.perMonth', { amount: eur(c.monthly) })}` : ''}
               </div>
             </span>
-            <span className={`due ${c.daysLeft !== null && c.daysLeft <= 14 ? 'today' : c.daysLeft !== null && c.daysLeft <= 30 ? 'soon' : ''}`}>{c.daysLeft} T.</span>
+            <span className={`due ${c.daysLeft !== null && c.daysLeft <= 14 ? 'today' : c.daysLeft !== null && c.daysLeft <= 30 ? 'soon' : ''}`}>
+              {t('jarvis.contracts.daysLeft', { count: c.daysLeft ?? '–' })}
+            </span>
           </div>
         ))}
       </div>
@@ -433,37 +475,53 @@ function ContractsCard({ a }: { a: Attention }) {
   );
 }
 
+const LINK_KINDS: Record<string, MessageKey> = {
+  related: 'jarvis.links.kinds.related',
+  mentions: 'jarvis.links.kinds.mentions',
+  sender: 'jarvis.links.kinds.sender',
+  in_case: 'jarvis.links.kinds.in_case',
+  follows_up: 'jarvis.links.kinds.follows_up',
+  same_entity: 'jarvis.links.kinds.same_entity',
+};
+
 function LinksCard({ a }: { a: Attention }) {
+  const t = useT();
   const qc = useQueryClient();
   const review = useMutation({
     mutationFn: ({ id, ok }: { id: string; ok: boolean }) => api.reviewEdge(id, ok ? 'confirmed' : 'rejected'),
     onSuccess: () => void qc.invalidateQueries(),
   });
-  const label: Record<string, string> = { related: 'gehört zu', mentions: 'erwähnt', sender: 'von', in_case: 'Vorgang', follows_up: 'folgt auf', same_entity: 'identisch mit' };
+  const kindLabel = (kind: string) => (LINK_KINDS[kind] ? t(LINK_KINDS[kind]!) : kind);
   return (
     <div className="glass card span-7">
       <div className="card-head">
-        <LinkIcon /> Neue Verknüpfungen
+        <span className="ico">
+          <LinkIcon />
+        </span>
+        {t('jarvis.links.title')}
         <Link to="/review" className="more">
-          Alle prüfen →
+          {t('jarvis.links.reviewAll')} <ArrowRight size={12} />
         </Link>
       </div>
-      {a.links.length === 0 && <div className="feed-empty">Keine neuen Verknüpfungen – sobald Dokumente zusammenhängen, zeige ich es hier.</div>}
+      {a.links.length === 0 && <div className="feed-empty">{t('jarvis.links.empty')}</div>}
       <div className="glass-list">
         {a.links.map((l) => (
           <div key={l.id} className="link-row">
             <Link to={`/n/${l.src_id}`} className="link-node">
               <NodeIcon type={l.src_type} size={14} /> {l.src_title}
             </Link>
-            <span className="link-kind">{label[l.kind] ?? l.kind}</span>
+            <span className="link-kind">{kindLabel(l.kind)}</span>
             <Link to={`/n/${l.dst_id}`} className="link-node">
               <NodeIcon type={l.dst_type} size={14} /> {l.dst_title}
             </Link>
-            <span className="m link-reason">{l.evidence?.[0]?.reason ?? ''}{l.origin === 'agent' ? ` · Agent ${l.evidence?.[0]?.agent ?? ''}` : ''}</span>
-            <button className="icon-btn ok" title="Stimmt" onClick={() => review.mutate({ id: l.id, ok: true })}>
+            <span className="m link-reason">
+              {l.evidence?.[0]?.reason ?? ''}
+              {l.origin === 'agent' ? ` · ${t('jarvis.links.agent', { name: l.evidence?.[0]?.agent ?? '' })}` : ''}
+            </span>
+            <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => review.mutate({ id: l.id, ok: true })}>
               <Check />
             </button>
-            <button className="icon-btn no" title="Falsch" onClick={() => review.mutate({ id: l.id, ok: false })}>
+            <button className="icon-btn no" title={t('common.wrong')} aria-label={t('common.wrong')} onClick={() => review.mutate({ id: l.id, ok: false })}>
               <X />
             </button>
           </div>
@@ -474,6 +532,7 @@ function LinksCard({ a }: { a: Attention }) {
 }
 
 function DropCard() {
+  const t = useT();
   const upload = useUpload();
   const fileInput = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
@@ -484,14 +543,17 @@ function DropCard() {
     mutationFn: () => api.note(note),
     onSuccess: () => {
       setNote('');
-      toast('Notiz gespeichert – Jarvis verknüpft sie.');
+      toast(t('jarvis.drop.noteSaved'));
       void qc.invalidateQueries();
     },
   });
   return (
     <div className="glass card span-5">
       <div className="card-head">
-        <Inbox /> Briefkasten
+        <span className="ico">
+          <Inbox />
+        </span>
+        {t('jarvis.drop.title')}
       </div>
       <div
         className={`drop-glass ${over ? 'over' : ''}`}
@@ -505,7 +567,7 @@ function DropCard() {
       >
         <Upload />
         <div>
-          <b>Einwerfen</b> – Briefe, Fotos, Mails, Audio
+          <b>{t('jarvis.drop.cta')}</b> – {t('jarvis.drop.ctaHint')}
         </div>
         <input
           ref={fileInput}
@@ -521,7 +583,8 @@ function DropCard() {
       </div>
       <textarea
         className="note-input"
-        placeholder="Schnelle Notiz … (⌘↵ speichern)"
+        placeholder={t('jarvis.drop.notePlaceholder')}
+        aria-label={t('jarvis.drop.notePlaceholder')}
         value={note}
         onChange={(e) => setNote(e.target.value)}
         onKeyDown={(e) => {
@@ -534,29 +597,33 @@ function DropCard() {
 
 function SystemCard({ d }: { d: DashboardData }) {
   const navigate = useNavigate();
-  const roles: Array<[keyof DashboardData['models'], string]> = [
-    ['llm', 'Sprachmodell'],
-    ['embed', 'Embeddings'],
-    ['ocr', 'OCR / Handschrift'],
-    ['asr', 'Transkription'],
+  const t = useT();
+  const roles: Array<[keyof DashboardData['models'], MessageKey]> = [
+    ['llm', 'jarvis.system.roles.llm'],
+    ['embed', 'jarvis.system.roles.embed'],
+    ['ocr', 'jarvis.system.roles.ocr'],
+    ['asr', 'jarvis.system.roles.asr'],
   ];
   return (
     <div className="glass card span-12">
       <div className="card-head">
-        <Cpu /> System
-        <span className="more" onClick={() => navigate('/insights')}>
-          Lernkurve →
+        <span className="ico">
+          <Cpu />
         </span>
+        {t('jarvis.system.title')}
+        <button type="button" className="more" onClick={() => navigate('/insights')}>
+          {t('jarvis.system.insightsLink')} <ArrowRight size={12} />
+        </button>
       </div>
       <div className="model-grid four">
         {roles.map(([role, label]) => {
           const m = d.models[role];
           return (
-            <div key={role} className="model" title={m.url ?? 'nicht konfiguriert'}>
+            <div key={role} className="model" title={m.url ?? t('jarvis.system.notConfigured')}>
               <span className={`led ${m.configured ? 'on' : ''}`} />
               <div style={{ minWidth: 0 }}>
-                {label}
-                <div className="name">{m.configured ? `${m.model}${m.cloud ? ' (Cloud)' : ''}` : 'nicht verbunden – Regeln aktiv'}</div>
+                {t(label)}
+                <div className="name">{m.configured ? (m.cloud ? t('jarvis.system.cloud', { model: m.model ?? '' }) : m.model) : t('jarvis.system.notConnected')}</div>
               </div>
             </div>
           );
@@ -564,13 +631,18 @@ function SystemCard({ d }: { d: DashboardData }) {
       </div>
       <div className="sys-line">
         <span>
-          {(d.counts.document ?? 0) + (d.counts.note ?? 0)} Dokumente · {d.counts.email ?? 0} Mails · {d.counts.org ?? 0} Organisationen · {d.counts.person ?? 0} Personen ·{' '}
-          {d.counts.tag ?? 0} Tags
+          {t('jarvis.system.counts', {
+            docs: (d.counts.document ?? 0) + (d.counts.note ?? 0),
+            mails: d.counts.email ?? 0,
+            orgs: d.counts.org ?? 0,
+            people: d.counts.person ?? 0,
+            tags: d.counts.tag ?? 0,
+          })}
         </span>
         {d.reviewPending > 0 && (
-          <span className="more" onClick={() => navigate('/review')}>
-            {d.reviewPending} Entscheidungen prüfen <ArrowRight size={12} />
-          </span>
+          <button type="button" className="more" onClick={() => navigate('/review')}>
+            {t('jarvis.system.reviewDecisions', { count: d.reviewPending })} <ArrowRight size={12} />
+          </button>
         )}
       </div>
     </div>

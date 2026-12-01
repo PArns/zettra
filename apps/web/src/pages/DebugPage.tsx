@@ -3,9 +3,12 @@ import { Activity } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
+import { PageHeader } from '../components/ui';
+import { useT } from '../i18n';
 import { relativeTime } from '../lib/format';
 
 export function DebugPage() {
+  const t = useT();
   const [tab, setTab] = useState<'jobs' | 'models'>('jobs');
   const jobs = useQuery({ queryKey: ['jobs'], queryFn: api.jobs, refetchInterval: 2000, enabled: tab === 'jobs' });
   const runs = useQuery({ queryKey: ['runs'], queryFn: api.modelRuns, refetchInterval: 5000, enabled: tab === 'models' });
@@ -13,35 +16,37 @@ export function DebugPage() {
 
   return (
     <div className="page wide">
-      <div className="page-icon">
-        <Activity />
-      </div>
-      <h1 className="page-title">Pipeline & Modelle</h1>
-      {dash.data && (
-        <p className="muted">
-          {Object.entries(dash.data.models)
-            .map(([role, m]) => `${role}: ${m.configured ? m.model : '—'}`)
-            .join(' · ')}
-        </p>
-      )}
-      <div className="tabs">
-        <button className={`tab ${tab === 'jobs' ? 'active' : ''}`} onClick={() => setTab('jobs')}>
-          Jobs
+      <PageHeader
+        icon={Activity}
+        title={t('debug.title')}
+        lead={
+          dash.data
+            ? Object.entries(dash.data.models)
+                .map(([role, m]) => `${role}: ${m.configured ? m.model : '—'}`)
+                .join(' · ')
+            : undefined
+        }
+      />
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'jobs'} className={`tab ${tab === 'jobs' ? 'active' : ''}`} onClick={() => setTab('jobs')}>
+          {t('debug.tabs.jobs')}
         </button>
-        <button className={`tab ${tab === 'models' ? 'active' : ''}`} onClick={() => setTab('models')}>
-          Modellaufrufe
+        <button role="tab" aria-selected={tab === 'models'} className={`tab ${tab === 'models' ? 'active' : ''}`} onClick={() => setTab('models')}>
+          {t('debug.tabs.models')}
         </button>
       </div>
+      <div className="table-wrap panel">
+        <div className="table-scroll">
       {tab === 'jobs' ? (
         <table className="grid">
           <thead>
             <tr>
-              <th>Status</th>
-              <th>Node</th>
-              <th>Erstellt</th>
-              <th>Dauer</th>
-              <th>Versuche</th>
-              <th>Ergebnis</th>
+              <th>{t('debug.jobs.status')}</th>
+              <th>{t('debug.jobs.node')}</th>
+              <th>{t('debug.jobs.created')}</th>
+              <th>{t('debug.jobs.duration')}</th>
+              <th>{t('debug.jobs.attempts')}</th>
+              <th>{t('debug.jobs.result')}</th>
             </tr>
           </thead>
           <tbody>
@@ -57,10 +62,10 @@ export function DebugPage() {
                     <Link to={`/n/${j.data.nodeId}`}>{j.data.nodeId.slice(-12)}</Link>
                     {j.data.force ? ' (force)' : ''}
                   </td>
-                  <td className="faint">{relativeTime(j.created_on)}</td>
-                  <td>{dur !== null ? `${dur} ms` : '—'}</td>
+                  <td className="faint" style={{ whiteSpace: 'nowrap' }}>{relativeTime(j.created_on)}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>{dur !== null ? t('debug.ms', { ms: dur }) : '—'}</td>
                   <td>{j.retry_count}</td>
-                  <td style={{ fontSize: 12 }}>
+                  <td style={{ fontSize: 12, minWidth: 280 }} className="muted">
                     {out?.steps
                       ? out.steps.map((s) => `${s.step}:${s.status}${s.reused ? '♻' : ''}${s.note ? ` (${s.note})` : ''}`).join(' → ')
                       : out?.message ?? ''}
@@ -74,12 +79,12 @@ export function DebugPage() {
         <table className="grid">
           <thead>
             <tr>
-              <th>Zeit</th>
-              <th>Zweck</th>
-              <th>Modell</th>
-              <th>Latenz</th>
-              <th>Tokens</th>
-              <th>OK</th>
+              <th>{t('debug.runs.time')}</th>
+              <th>{t('debug.runs.purpose')}</th>
+              <th>{t('debug.runs.model')}</th>
+              <th>{t('debug.runs.latency')}</th>
+              <th>{t('debug.runs.tokens')}</th>
+              <th>{t('debug.runs.ok')}</th>
             </tr>
           </thead>
           <tbody>
@@ -88,7 +93,7 @@ export function DebugPage() {
                 <td className="faint">{relativeTime(r.created_at)}</td>
                 <td>{r.purpose}</td>
                 <td className="mono">{r.model}</td>
-                <td>{r.latency_ms} ms</td>
+                <td>{r.latency_ms === null ? '—' : t('debug.ms', { ms: r.latency_ms })}</td>
                 <td>{r.input_tokens ?? '—'} / {r.output_tokens ?? '—'}</td>
                 <td title={r.error ?? undefined}>{r.ok ? '✓' : `✗ ${r.error ?? ''}`}</td>
               </tr>
@@ -96,13 +101,15 @@ export function DebugPage() {
             {runs.data?.length === 0 && (
               <tr>
                 <td colSpan={6} className="empty">
-                  Noch keine Modellaufrufe – verbinde LLM_URL / EMBED_URL / OCR_URL / ASR_URL.
+                  {t('debug.runs.none')}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       )}
+        </div>
+      </div>
     </div>
   );
 }
