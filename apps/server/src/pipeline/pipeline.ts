@@ -187,7 +187,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
         .where('src', '=', nodeId)
         .where('origin', 'in', ['heuristic', 'model'])
         .where('review', '=', 'unreviewed')
-        .where('kind', 'in', ['about_topic', 'tagged_with', 'mentions', 'related', 'in_domain', 'same_entity', 'invoice_for', 'follows_up', 'notes_of'])
+        .where('kind', 'in', ['about_topic', 'tagged_with', 'mentions', 'related', 'in_domain', 'same_entity', 'invoice_for', 'follows_up', 'notes_of', 'has_supertag'])
         .execute();
       await sql`delete from node t where t.type = 'task' and t.source = 'action' and t.source_ref like ${`${nodeId}:%`}
                 and coalesce((t.props->>'done')::boolean, false) = false and coalesce((t.props->>'userEdited')::boolean, false) = false`.execute(tx);
