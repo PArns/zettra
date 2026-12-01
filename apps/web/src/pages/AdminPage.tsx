@@ -236,6 +236,7 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
                 </td>
                 <td>
                   <BudgetInput value={tn.budgetUsd} onSave={(v) => tenant.mutate({ id: tn.id, patch: { budgetUsd: v } })} />
+                  <OwnerReset token={token} tenantId={tn.id} />
                 </td>
                 <td>
                   <select
@@ -380,6 +381,35 @@ function GoogleSettings({ token, o, onSaved }: { token: string; o: AdminOverview
         </div>
       </div>
       <p className="admin-help">{t('admin.google.help')}</p>
+    </div>
+  );
+}
+
+/** Operator help for a locked-out owner: a one-time reset link to hand over. */
+function OwnerReset({ token, tenantId }: { token: string; tenantId: string }) {
+  const t = useT();
+  const [link, setLink] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="owner-reset">
+      <button
+        type="button"
+        className="btn sm"
+        onClick={() =>
+          api.admin.ownerReset(token, tenantId).then(
+            (r) => setLink(r.link),
+            (e: Error) => setError(e.message),
+          )
+        }
+      >
+        {t('admin.tenants.ownerReset')}
+      </button>
+      {link && (
+        <div className="faint" style={{ fontSize: 11.5, marginTop: 4 }}>
+          {t('admin.tenants.ownerResetDone')} <input className="field" readOnly value={link} onFocus={(e) => e.target.select()} style={{ width: '100%', fontSize: 11 }} />
+        </div>
+      )}
+      {error && <div className="auth-error">{error}</div>}
     </div>
   );
 }

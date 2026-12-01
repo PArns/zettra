@@ -472,6 +472,7 @@ export const api = {
     testAi: (token: string) => request<{ ok: boolean; model?: string; reply?: string; latencyMs?: number; costUsd?: number; message?: string }>('/api/admin/ai/test', adminInit(token, { method: 'POST' })),
     updateTenant: (token: string, id: string, patch: Record<string, unknown>) =>
       request<{ ok: true }>(`/api/admin/tenants/${id}`, adminInit(token, { method: 'PATCH', body: JSON.stringify(patch) })),
+    ownerReset: (token: string, id: string) => request<{ link: string; expiresAt: string }>(`/api/admin/tenants/${id}/owner-reset`, adminInit(token, { method: 'POST' })),
     createTenant: (token: string, name: string) => request<{ id: string }>('/api/admin/tenants', adminInit(token, { method: 'POST', body: JSON.stringify({ name }) })),
   },
   cases: (status?: CaseStatus, domain?: string) => {
@@ -510,6 +511,17 @@ export const api = {
   login: (email: string, password: string) => request<{ ok: true }>('/api/auth/login', { method: 'POST', ...jsonBody({ email, password }) }),
   logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST', ...jsonBody({}) }),
   changePassword: (current: string, next: string) => request<{ ok: true }>('/api/account/password', { method: 'POST', ...jsonBody({ current, next }) }),
+  people: () =>
+    request<{
+      users: Array<{ id: string; email: string | null; displayName: string; role: string; lastLoginAt: string | null; isYou: boolean }>;
+      invites: Array<{ email: string; role: string; expiresAt: string }>;
+    }>('/api/account/people'),
+  invite: (input: { email: string; role: 'owner' | 'member'; displayName?: string }) =>
+    request<{ link: string; expiresAt: string }>('/api/account/invites', { method: 'POST', ...jsonBody(input) }),
+  resetLink: (userId: string) => request<{ link: string; expiresAt: string }>(`/api/account/users/${userId}/reset`, { method: 'POST', ...jsonBody({}) }),
+  linkInfo: (token: string) => request<{ purpose: 'invite' | 'reset'; email: string; displayName: string | null; tenantName: string }>('/api/auth/link', { method: 'POST', ...jsonBody({ token }) }),
+  acceptLink: (token: string, password: string, displayName?: string) =>
+    request<{ ok: true; email: string }>('/api/auth/accept', { method: 'POST', ...jsonBody({ token, password, ...(displayName ? { displayName } : {}) }) }),
   addUser: (input: { email: string; password: string; displayName?: string; role: 'owner' | 'member' }) => request<{ id: string }>('/api/account/users', { method: 'POST', ...jsonBody(input) }),
   nodeCounts: (type: string) => request<{ all: number; normal: number; bulk: number; spam: number; quarantined: number }>(`/api/nodes/counts?type=${encodeURIComponent(type)}`),
   nodes: (params: { type?: string; limit?: number; mailClass?: MailClass; security?: string; includeSpam?: boolean } = {}) => {

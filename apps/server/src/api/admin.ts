@@ -7,6 +7,7 @@ import { createTenant } from '../bootstrap.js';
 import type { AppContext } from '../context.js';
 import { withTenant } from '../db/db.js';
 import { CLOUD_MODELS, costUsd } from '../services/platform.js';
+import { createReset } from '../services/auth.js';
 
 function tokenOk(header: string | undefined, expected: string): boolean {
   const given = Buffer.from(header?.match(/^Bearer\s+(.+)$/i)?.[1] ?? '');
@@ -157,6 +158,18 @@ export function createAdminApi(ctx: AppContext): Hono {
       ...(body.data.budgetUsd !== undefined ? { budgetUsd: body.data.budgetUsd } : {}),
     });
     return ok ? c.json({ ok: true }) : c.json({ error: 'tenant not found' }, 404);
+  });
+
+  /** Locked-out owner: a one-time reset link for the tenant's first owner (operator action). */
+  app.post('/tenants/:id/owner-reset', async (c) => {
+    const tenantId = c.req.param('id');
+    const ownerRow = await withTenant(ctx.db, tenantId, (tx) =>
+      tx.selectFrom('app_user').select('id').where('role', '=', 'owner').orderBy('created_at').limit(1).executeTakeFirst(),
+    ).catch(() => undefined);
+    const r = ownerRow ? await createReset(ctx, tenantId, ownerRow.id) : undefined;
+    if (!r) return c.json({ error: 'no owner with a login in this tenant' }, 404);
+    const base = (ctx.config.PUBLIC_URL ?? new URL(c.req.url).origin).replace(/\/$/, '');
+    return c.json({ link: `${base}/accept#token=${r.token}`, expiresAt: r.expiresAt }, 201);
   });
 
   app.post('/tenants', async (c) => {

@@ -845,8 +845,9 @@ sliding 30-day expiry) live outside RLS because they are resolved before a tenan
 request inside an async context whose actor (tenant, user, space) every handler uses — RLS then
 scopes all data as before. First-run setup requires a one-time code from the server log, so
 whoever reaches a fresh instance first cannot claim it. Owners add people to their tenant; a
-password change ends every other session. SPEC-GAP: invitations by e-mail, password reset,
-per-space permissions, passkeys.
+password change ends every other session. Invitations and resets are single-use links
+(`auth_token`, sha256 only, 7 days / 24 h, claimed atomically); the operator can issue an owner
+reset. SPEC-GAP: sending links by e-mail (needs SMTP), per-space permissions, passkeys.
 
 ## 16e. Cases (implemented)
 

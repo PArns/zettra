@@ -155,7 +155,11 @@ Files dropped into `./data/inbox` are ingested automatically.
 
 **Login:** the web UI and REST API need a session (scrypt-hashed passwords, httpOnly
 `SameSite=Lax` cookie, throttled wrong passwords, cross-origin writes refused). Owners add further
-people under *Account* in the sidebar. MCP and the super admin keep their own bearer tokens.
+people under *Account* in the sidebar: an invitation is a one-time link (7 days) where the person
+chooses their own password; a reset link (24 h) sets a new password and ends all sessions. A
+locked-out owner gets a reset link from the super admin. Links carry the token in the URL
+fragment (never in server logs) and are stored hashed. MCP and the super admin keep their own
+bearer tokens.
 `ZETTRA_AUTH=off` disables login — only for tests or a fully trusted network.
 
 With an NVIDIA GPU, add the local model services (LLM + embeddings via Ollama, PaddleOCR-VL via

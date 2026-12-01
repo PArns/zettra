@@ -159,4 +159,14 @@ describe('super admin', () => {
     const r = (await (await admin('/ai/test', { method: 'POST' })).json()) as { ok: boolean; reply: string };
     expect(r).toMatchObject({ ok: true, reply: 'OK' });
   });
+
+  it('creates a reset link for a locked-out owner', async () => {
+    expect((await admin(`/tenants/${actor.tenantId}/owner-reset`, { method: 'POST' })).status).toBe(404); // no login yet
+    const { completeSetup } = await import('../src/services/auth.js');
+    await completeSetup(ctx, actor, { email: 'owner@example.org', password: 'owners long password' });
+    const r = await admin(`/tenants/${actor.tenantId}/owner-reset`, { method: 'POST' });
+    expect(r.status).toBe(201);
+    expect(((await r.json()) as { link: string }).link).toMatch(/\/accept#token=[\w-]{40,}$/);
+    expect((await admin(`/tenants/${actor.tenantId}/owner-reset`, { method: 'POST' }, null)).status).toBe(401);
+  });
 });

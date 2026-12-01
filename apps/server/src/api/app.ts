@@ -7,6 +7,11 @@ import {
   addUser,
   changePassword,
   completeSetup,
+  createInvite,
+  createReset,
+  linkInfo,
+  listPeople,
+  redeemLink,
   login,
   logout,
   MIN_PASSWORD,
@@ -132,7 +137,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
 
   // ---- authentication --------------------------------------------------------------------
-  const PUBLIC = new Set(['/api/health', '/api/auth/status', '/api/auth/login', '/api/auth/setup', '/api/auth/logout']);
+  const PUBLIC = new Set(['/api/health', '/api/auth/status', '/api/auth/login', '/api/auth/setup', '/api/auth/logout', '/api/auth/link', '/api/auth/accept']);
   app.use('/api/*', async (c, next) => {
     if (!authOn) return current.run(defaultActor, next);
     const path = c.req.path;
@@ -200,6 +205,43 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const r = await login(ctx, { email: user.email, password: input.next, ip: clientIp(c) });
     if ('token' in r) openSession(c, r.token);
     return c.json({ ok: true });
+  });
+
+  // ---- invitations and password resets (one-time links; the token travels in the URL fragment) ----
+  const linkUrl = (c: { req: { url: string } }, token: string) => `${(ctx.config.PUBLIC_URL ?? new URL(c.req.url).origin).replace(/\/$/, '')}/accept#token=${token}`;
+  const owner = (c: { get: (k: 'user') => SessionUser | undefined }) => {
+    const user = c.get('user');
+    if (!user || user.role !== 'owner') throw new HttpError(403, 'only owners can manage people');
+    return user;
+  };
+
+  app.get('/api/account/people', async (c) => c.json(await listPeople(ctx, owner(c).actor)));
+  app.post('/api/account/invites', async (c) => {
+    const user = owner(c);
+    const input = parse(z.object({ email: z.email().max(200), role: z.enum(['owner', 'member']).default('member'), displayName: z.string().max(80).optional() }), await c.req.json());
+    const r = await createInvite(ctx, user.actor, { email: input.email, role: input.role, ...(input.displayName ? { displayName: input.displayName } : {}) });
+    if (!r) throw new HttpError(400, 'e-mail is already in use');
+    return c.json({ link: linkUrl(c, r.token), expiresAt: r.expiresAt }, 201);
+  });
+  app.post('/api/account/users/:id/reset', async (c) => {
+    const user = owner(c);
+    const r = await createReset(ctx, user.actor.tenantId, parse(uuid, c.req.param('id')), user.actor.userId);
+    if (!r) throw new HttpError(404, 'user not found');
+    return c.json({ link: linkUrl(c, r.token), expiresAt: r.expiresAt }, 201);
+  });
+  app.post('/api/auth/link', async (c) => {
+    const input = parse(z.object({ token: z.string().min(10).max(200) }), await c.req.json());
+    const info = await linkInfo(ctx, input.token);
+    if (!info) throw new HttpError(404, 'link is invalid or expired');
+    return c.json(info);
+  });
+  app.post('/api/auth/accept', async (c) => {
+    const input = parse(z.object({ token: z.string().min(10).max(200), password: z.string().min(MIN_PASSWORD).max(200), displayName: z.string().max(80).optional() }), await c.req.json());
+    const email = await redeemLink(ctx, input.token, input.password, input.displayName);
+    if (!email) throw new HttpError(404, 'link is invalid or expired');
+    const r = await login(ctx, { email, password: input.password, ip: clientIp(c), ...(c.req.header('user-agent') ? { userAgent: c.req.header('user-agent')! } : {}) });
+    if ('token' in r) openSession(c, r.token);
+    return c.json({ ok: true, email });
   });
 
   app.post('/api/account/users', async (c) => {

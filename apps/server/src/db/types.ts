@@ -48,6 +48,20 @@ export interface SessionTable {
   user_agent: string | null;
 }
 
+export interface AuthTokenTable {
+  token_hash: string;
+  purpose: 'invite' | 'reset';
+  tenant_id: string;
+  user_id: string | null;
+  email: string | null;
+  role: string | null;
+  display_name: string | null;
+  created_by: string | null;
+  created_at: DefaultTimestamp;
+  expires_at: Timestamp;
+  used_at: Timestamp | null;
+}
+
 export interface SpaceTable {
   id: string;
   tenant_id: string;
@@ -217,4 +231,5 @@ export interface DB {
   platform_setting: PlatformSettingTable;
   credential: CredentialTable;
   session: SessionTable;
+  auth_token: AuthTokenTable;
 }

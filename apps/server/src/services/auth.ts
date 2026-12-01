@@ -179,3 +179,125 @@ export async function purgeSessions(ctx: AppContext): Promise<number> {
   const r = await ctx.db.deleteFrom('session').where('expires_at', '<', new Date()).executeTakeFirst();
   return Number(r.numDeletedRows ?? 0);
 }
+
+// ---- one-time links: invitations and password resets ------------------------------------------
+
+export const INVITE_DAYS = 7;
+export const RESET_HOURS = 24;
+
+export interface LinkInfo {
+  purpose: 'invite' | 'reset';
+  email: string;
+  displayName: string | null;
+  tenantName: string;
+}
+
+async function issueToken(
+  ctx: AppContext,
+  row: { purpose: 'invite' | 'reset'; tenantId: string; userId?: string; email?: string; role?: string; displayName?: string; createdBy?: string; ttlMs: number },
+): Promise<{ token: string; expiresAt: Date }> {
+  const token = randomBytes(32).toString('base64url');
+  const expiresAt = new Date(Date.now() + row.ttlMs);
+  await ctx.db
+    .insertInto('auth_token')
+    .values({
+      token_hash: tokenHash(token),
+      purpose: row.purpose,
+      tenant_id: row.tenantId,
+      user_id: row.userId ?? null,
+      email: row.email ?? null,
+      role: row.role ?? null,
+      display_name: row.displayName ?? null,
+      created_by: row.createdBy ?? null,
+      expires_at: expiresAt,
+    })
+    .execute();
+  return { token, expiresAt };
+}
+
+/** An owner invites someone to the tenant; they choose their own password. */
+export async function createInvite(ctx: AppContext, actor: Actor, input: { email: string; role: 'owner' | 'member'; displayName?: string }) {
+  const email = input.email.trim().toLowerCase();
+  if (await ctx.db.selectFrom('credential').select('email').where('email', '=', email).executeTakeFirst()) return undefined;
+  // A new invitation replaces an open one for the same address.
+  await ctx.db.deleteFrom('auth_token').where('tenant_id', '=', actor.tenantId).where('purpose', '=', 'invite').where('email', '=', email).where('used_at', 'is', null).execute();
+  return issueToken(ctx, {
+    purpose: 'invite',
+    tenantId: actor.tenantId,
+    email,
+    role: input.role,
+    ...(input.displayName ? { displayName: input.displayName } : {}),
+    createdBy: actor.userId,
+    ttlMs: INVITE_DAYS * 86_400_000,
+  });
+}
+
+/** A reset link for a user of the tenant (by an owner, or by the platform operator). */
+export async function createReset(ctx: AppContext, tenantId: string, userId: string, createdBy?: string) {
+  const cred = await ctx.db.selectFrom('credential').select('email').where('user_id', '=', userId).where('tenant_id', '=', tenantId).executeTakeFirst();
+  if (!cred) return undefined;
+  await ctx.db.deleteFrom('auth_token').where('user_id', '=', userId).where('purpose', '=', 'reset').where('used_at', 'is', null).execute();
+  return issueToken(ctx, { purpose: 'reset', tenantId, userId, email: cred.email, ...(createdBy ? { createdBy } : {}), ttlMs: RESET_HOURS * 3_600_000 });
+}
+
+async function openToken(ctx: AppContext, token: string) {
+  if (!token || token.length > 200) return undefined;
+  const row = await ctx.db.selectFrom('auth_token').selectAll().where('token_hash', '=', tokenHash(token)).executeTakeFirst();
+  if (!row || row.used_at || row.expires_at.getTime() < Date.now()) return undefined;
+  return row;
+}
+
+export async function linkInfo(ctx: AppContext, token: string): Promise<LinkInfo | undefined> {
+  const row = await openToken(ctx, token);
+  if (!row) return undefined;
+  const tenant = await ctx.db.selectFrom('tenant').select('name').where('id', '=', row.tenant_id).executeTakeFirst();
+  return { purpose: row.purpose, email: row.email ?? '', displayName: row.display_name, tenantName: tenant?.name ?? '' };
+}
+
+/**
+ * Redeems a link (single use): an invitation creates the account, a reset sets a new password and
+ * ends every session of that user. Returns the e-mail to sign in with.
+ */
+export async function redeemLink(ctx: AppContext, token: string, password: string, displayName?: string): Promise<string | undefined> {
+  const row = await openToken(ctx, token);
+  if (!row) return undefined;
+  // Mark used first, so a racing second request cannot redeem it again.
+  const claimed = await ctx.db
+    .updateTable('auth_token')
+    .set({ used_at: new Date() })
+    .where('token_hash', '=', row.token_hash)
+    .where('used_at', 'is', null)
+    .executeTakeFirst();
+  if (Number(claimed.numUpdatedRows) !== 1) return undefined;
+  const email = row.email!;
+  if (row.purpose === 'invite') {
+    const actor = await withTenant(ctx.db, row.tenant_id, async (tx) => {
+      const space = await tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirstOrThrow();
+      return { tenantId: row.tenant_id, userId: '', spaceId: space.id };
+    });
+    const id = await addUser(ctx, actor, { email, password, role: row.role === 'owner' ? 'owner' : 'member', ...((displayName ?? row.display_name) ? { displayName: (displayName ?? row.display_name)! } : {}) });
+    return id ? email : undefined;
+  }
+  await ctx.db.updateTable('credential').set({ password_hash: await hashPassword(password), updated_at: new Date() }).where('user_id', '=', row.user_id!).execute();
+  await ctx.db.deleteFrom('session').where('user_id', '=', row.user_id!).execute();
+  return email;
+}
+
+/** People of a tenant and open invitations (owner view). */
+export async function listPeople(ctx: AppContext, actor: Actor) {
+  const users = await withTenant(ctx.db, actor.tenantId, (tx) =>
+    tx.selectFrom('app_user').select(['id', 'email', 'display_name', 'role', 'last_login_at', 'created_at']).orderBy('created_at').execute(),
+  );
+  const invites = await ctx.db
+    .selectFrom('auth_token')
+    .select(['email', 'role', 'expires_at', 'created_at'])
+    .where('tenant_id', '=', actor.tenantId)
+    .where('purpose', '=', 'invite')
+    .where('used_at', 'is', null)
+    .where('expires_at', '>', new Date())
+    .execute();
+  return {
+    users: users.map((u) => ({ id: u.id, email: u.email, displayName: u.display_name, role: u.role, lastLoginAt: u.last_login_at, isYou: u.id === actor.userId })),
+    invites: invites.map((i) => ({ email: i.email, role: i.role, expiresAt: i.expires_at })),
+  };
+}

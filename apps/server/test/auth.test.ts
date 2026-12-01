@@ -78,6 +78,37 @@ describe('login', () => {
     expect((await api().request('/api/tasks', { headers: { cookie: cookieOf(changed) } })).status).toBe(200);
   });
 
+  it('invitation links: the invitee chooses the password; links are single-use', async () => {
+    const res = await api().request('/api/account/invites', json({ email: 'sam@example.org', role: 'member', displayName: 'Sam' }, owner));
+    expect(res.status).toBe(201);
+    const { link } = (await res.json()) as { link: string };
+    expect(link).toMatch(/\/accept#token=/);
+    const token = link.split('#token=')[1]!;
+    const info = (await (await api().request('/api/auth/link', json({ token }))).json()) as { purpose: string; email: string };
+    expect(info).toMatchObject({ purpose: 'invite', email: 'sam@example.org' });
+    const people = (await (await api().request('/api/account/people', { headers: { cookie: owner } })).json()) as { invites: Array<{ email: string }> };
+    expect(people.invites.map((i) => i.email)).toContain('sam@example.org');
+
+    const accepted = await api().request('/api/auth/accept', json({ token, password: 'sams own password' }));
+    expect(accepted.status).toBe(200);
+    expect((await api().request('/api/tasks', { headers: { cookie: cookieOf(accepted) } })).status).toBe(200);
+    expect((await api().request('/api/auth/accept', json({ token, password: 'another password!' }))).status).toBe(404);
+    expect((await api().request('/api/auth/login', json({ email: 'sam@example.org', password: 'sams own password' }))).status).toBe(200);
+  });
+
+  it('reset links set a new password and end the old sessions; operators can reset a locked-out owner', async () => {
+    const people = (await (await api().request('/api/account/people', { headers: { cookie: owner } })).json()) as { users: Array<{ id: string; email: string }> };
+    const sam = people.users.find((u) => u.email === 'sam@example.org')!;
+    const samSession = cookieOf(await api().request('/api/auth/login', json({ email: 'sam@example.org', password: 'sams own password' })));
+    const r = (await (await api().request(`/api/account/users/${sam.id}/reset`, json({}, owner))).json()) as { link: string };
+    await api().request('/api/auth/accept', json({ token: r.link.split('#token=')[1]!, password: 'sams new password' }));
+    expect((await api().request('/api/tasks', { headers: { cookie: samSession } })).status).toBe(401);
+    expect((await api().request('/api/auth/login', json({ email: 'sam@example.org', password: 'sams new password' }))).status).toBe(200);
+    // Members cannot create links.
+    const samNow = cookieOf(await api().request('/api/auth/login', json({ email: 'sam@example.org', password: 'sams new password' })));
+    expect((await api().request('/api/account/invites', json({ email: 'x@example.org' }, samNow))).status).toBe(403);
+  });
+
   it('a user of another tenant never sees this tenant’s documents', async () => {
     const note = await ingest(ctx, actor, { bytes: new TextEncoder().encode('Geheime Notiz Alpha'), filename: 'a.md', source: 'note', type: 'note' });
     const other = await createTenant(ctx.db, 'Andere Firma');
