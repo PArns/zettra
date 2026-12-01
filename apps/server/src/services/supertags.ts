@@ -449,6 +449,7 @@ export async function setField(
 }
 
 /** Clears a field: every active value is rejected (kept, and the machine never re-creates it). */
+// SPEC-GAP: a later, different machine value for a cleared key can still appear.
 export async function clearField(ctx: AppContext, actor: Actor, nodeId: string, key: string): Promise<void> {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const rows = (await storedFields(tx, [nodeId], [key])).filter((r) => r.review !== 'rejected');
@@ -524,6 +525,7 @@ export async function supertagInstances(ctx: AppContext, actor: Actor, supertagI
       const expr = col === 'node' ? sql`coalesce(vn.title, f.value_text)` : sql.ref(`f.${COLUMN[col]}`);
       sortExpr = sql`(select ${expr} from node_field f left join node vn on vn.id = f.value_node where f.node_id = n.id and f.key = ${f.key} and f.review <> 'rejected' order by ${BEST_ORDER} limit 1)`;
     }
+    // SPEC-GAP: offset pagination; switch to keyset on (sort value, id) for very large types.
     const limit = Math.min(Math.max(query.limit ?? 50, 1), 200);
     const offset = Math.max(query.offset ?? 0, 0);
     const rows = (
@@ -567,6 +569,7 @@ export async function supertagInstances(ctx: AppContext, actor: Actor, supertagI
  * planMerge keeps user decisions, agent proposals and rejections; a changed doc_type withdraws
  * the old unreviewed suggestion.
  */
+// SPEC-GAP: only doc_type → built-in; the LLM enrichment prompt does not see user-defined supertags yet.
 export async function suggestSupertags(tx: Tx, actor: Actor, nodeId: string, origin: 'model' | 'heuristic', extractionId: string | null): Promise<void> {
   const defs = await loadDefs(tx, actor);
   const docTypeRow = pickBest(await storedFields(tx, [nodeId], ['doc_type'])).get('doc_type');
