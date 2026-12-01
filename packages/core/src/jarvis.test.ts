@@ -147,6 +147,14 @@ describe('ask', () => {
     ]);
     expect(r.answer).toBe('Kaution: drei Monatsmieten [1].');
     expect(r.used).toEqual([1]);
+    expect(r.quotes[1]).toBe('Kaution: drei Monatsmieten.');
+  });
+
+  it('prefers sentences that answer over sentences that only name the document', () => {
+    const r = extractiveAnswer('Welche Kündigungsfrist hat der Telekom Vertrag?', [
+      { n: 1, title: 'Telekom Vertrag', text: 'Telekom Deutschland GmbH\nVertragsnummer: MM-1\nKündigungsfrist 1 Monat' },
+    ]);
+    expect(r.answer).toBe('Kündigungsfrist 1 Monat [1].');
   });
 
   it('adds deterministic facts', () => {

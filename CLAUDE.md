@@ -17,6 +17,11 @@ must not violate.
 9. `tenant_id` on every table, enforced by RLS; `space_id` is a filter, never the tenancy boundary.
 10. The search hot path contains no LLM call.
 11. External writes (calendar, mail) always need explicit confirmation.
+12. Questions about amounts, dates and deadlines are answered from typed fields (SQL), never by
+    LLM arithmetic; LLM answers must carry validated citations.
+13. Agent (MCP) writes are `origin = 'agent'`, `unreviewed` — same review queue, no shortcuts.
+14. Machine guesses never become rules on their own; rules (domain e-mail domains/entities/keywords)
+    are created by explicit user action only.
 
 ## Conventions
 

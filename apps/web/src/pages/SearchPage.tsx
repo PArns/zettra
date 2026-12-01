@@ -3,6 +3,7 @@ import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
+import { useDomain } from '../components/domain';
 import { Highlighted, NodeIcon } from '../components/ui';
 import { formatDate, TYPE_LABELS } from '../lib/format';
 
@@ -12,7 +13,8 @@ export function SearchPage() {
   const [input, setInput] = useState(q);
   const navigate = useNavigate();
   useEffect(() => setInput(q), [q]);
-  const r = useQuery({ queryKey: ['search', q], queryFn: () => api.search(q), enabled: q.length > 0 });
+  const { domain } = useDomain();
+  const r = useQuery({ queryKey: ['search', q, domain], queryFn: () => api.search(q, undefined, domain), enabled: q.length > 0 });
 
   return (
     <div className="page">

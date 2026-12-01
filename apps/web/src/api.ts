@@ -36,6 +36,7 @@ export interface EdgeView {
   other_id: string;
   other_type: string;
   other_title: string | null;
+  evidence?: Array<{ reason?: string; quote?: string; agent?: string }>;
 }
 
 export interface Extraction {
@@ -83,7 +84,7 @@ export interface Dashboard {
   topics: Array<{ id: string; title: string; count: number }>;
   modelRuns: Array<{ purpose: string; ok: boolean; count: number; avg_ms: number }>;
   jobs: Record<string, number>;
-  models: Record<'llm' | 'embed' | 'ocr' | 'asr', ModelInfo>;
+  models: Record<'llm' | 'embed' | 'ocr' | 'asr', ModelInfo & { cloud?: boolean }>;
   now: string;
 }
 
@@ -116,6 +117,97 @@ export interface Topic {
   count: number;
 }
 
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  kind: 'pay' | 'respond' | 'cancel_review' | 'sign' | 'appointment' | string;
+  due: string | null;
+  bucket: 'overdue' | 'today' | 'week' | 'later' | 'undated';
+  docId: string | null;
+  docTitle: string | null;
+  confidence: number;
+  canPay: boolean;
+}
+
+export interface LinkSuggestion {
+  id: string;
+  kind: string;
+  confidence: number;
+  origin: string;
+  evidence: Array<{ reason?: string; quote?: string; agent?: string }>;
+  src_id: string;
+  src_title: string | null;
+  src_type: string;
+  dst_id: string;
+  dst_title: string | null;
+  dst_type: string;
+}
+
+export interface Ledger {
+  items: Array<{ nodeId: string; title: string | null; issuer: string | null; monthly: number; amount: number | null; interval: string | null; review: string }>;
+  monthlyTotal: number;
+  yearlyTotal: number;
+}
+
+export interface ContractItem {
+  nodeId: string;
+  title: string | null;
+  issuer: string | null;
+  cancelBy: string | null;
+  end: string | null;
+  notice: string | null;
+  monthly: number | null;
+  daysLeft: number | null;
+}
+
+export interface Attention {
+  today: string;
+  tasks: TaskItem[];
+  counts: Record<TaskItem['bucket'], number>;
+  ledger: Ledger;
+  links: LinkSuggestion[];
+  contracts: ContractItem[];
+  newToday: number;
+}
+
+export interface AskResult {
+  question: string;
+  intent: string;
+  answer: string;
+  citations: Array<{ n: number; nodeId: string; title: string; chunkId?: string; quote?: string }>;
+  mode: 'facts' | 'llm' | 'extractive' | 'none';
+  model?: string;
+}
+
+export interface Domain {
+  id: string;
+  key: string;
+  title: string;
+  isDefault: boolean;
+  count: number;
+  rules: { emailDomains: string[]; keywords: string[]; entities: string[] };
+}
+
+export interface LearningSuggestion {
+  kind: 'email_domain' | 'org' | 'person' | 'tag';
+  ref: string;
+  label: string;
+  count: number;
+  guess: string | null;
+  ruleFor: string | null;
+}
+
+export interface QualityRow {
+  task: string;
+  origin: string;
+  confirmed: number;
+  corrected: number;
+  rejected: number;
+  unreviewed: number;
+  precision: number | null;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -144,8 +236,28 @@ const jsonBody = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+const dq = (domain?: string) => (domain && domain !== 'all' ? `domain=${encodeURIComponent(domain)}` : '');
+
 export const api = {
   dashboard: () => request<Dashboard>('/api/dashboard'),
+  attention: (domain?: string) => request<Attention>(`/api/attention?${dq(domain)}`),
+  brief: (domain?: string) => request<{ text: string; lines: string[] }>(`/api/brief?${dq(domain)}`),
+  ask: (question: string, domain?: string) =>
+    request<AskResult>('/api/ask', { method: 'POST', ...jsonBody({ question, ...(domain && domain !== 'all' ? { domain } : {}) }) }),
+  updateTask: (id: string, patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number }) =>
+    request<{ ok: true }>(`/api/tasks/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
+  cancellation: (id: string) => request<{ letter: string }>(`/api/nodes/${id}/cancellation`),
+  quality: () => request<{ links: QualityRow[]; fields: QualityRow[]; agents: QualityRow[]; weekly: Array<{ week: string; correct: number; wrong: number }> }>('/api/insights/quality'),
+  domains: () => request<Domain[]>('/api/domains'),
+  chooseDomains: (keys: string[], newTitles: string[]) => request<Domain[]>('/api/domains/choose', { method: 'POST', ...jsonBody({ keys, newTitles }) }),
+  learningSuggestions: () => request<LearningSuggestion[]>('/api/domains/suggestions'),
+  learn: (assignments: Array<{ kind: LearningSuggestion['kind']; ref: string; domain: string }>) =>
+    request<{ reclassified: number }>('/api/domains/learn', { method: 'POST', ...jsonBody({ assignments }) }),
+  domainRules: (key: string, rules: { emailDomains?: string[]; keywords?: string[] }) =>
+    request<{ ok: true }>(`/api/domains/${encodeURIComponent(key)}/rules`, { method: 'PATCH', ...jsonBody(rules) }),
+  setDomain: (nodeId: string, domain: string) => request<{ reclassified: number }>(`/api/nodes/${nodeId}/domain`, { method: 'POST', ...jsonBody({ domain }) }),
+  onboarding: () => request<{ domainsDone: boolean }>('/api/onboarding'),
+  completeOnboarding: () => request<{ ok: true }>('/api/onboarding/complete', { method: 'POST' }),
   nodes: (params: { type?: string; limit?: number } = {}) => {
     const q = new URLSearchParams();
     if (params.type) q.set('type', params.type);
@@ -168,8 +280,10 @@ export const api = {
   },
   note: (text: string, title?: string) =>
     request<{ nodeId: string; duplicate: boolean }>('/api/inbox/note', { method: 'POST', ...jsonBody({ text, ...(title ? { title } : {}) }) }),
-  search: (q: string, type?: string) =>
-    request<{ hits: SearchHit[]; signals: string[]; tookMs: number; timings: Record<string, number> }>(`/api/search?q=${encodeURIComponent(q)}${type ? `&type=${type}` : ''}`),
+  search: (q: string, type?: string, domain?: string) =>
+    request<{ hits: SearchHit[]; signals: string[]; tookMs: number; timings: Record<string, number> }>(
+      `/api/search?q=${encodeURIComponent(q)}${type ? `&type=${type}` : ''}${dq(domain) ? `&${dq(domain)}` : ''}`,
+    ),
   suggest: (q: string) => request<Array<{ id: string; type: string; title: string }>>(`/api/suggest?q=${encodeURIComponent(q)}`),
   topics: () => request<Topic[]>('/api/topics'),
   review: () => request<ReviewQueue>('/api/review'),

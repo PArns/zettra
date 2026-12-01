@@ -82,8 +82,19 @@ export async function applyGraph(tx: Tx, actor: Actor, nodeId: string, origin: '
       where type in ('org', 'person') and deleted_at is null and title is not null and length(title) >= 5
         and strpos(lower(${fullText.slice(0, 50_000)}), lower(title)) > 0
       limit 25`.execute(tx);
+    // Entities already connected (sender, recipient, attachment …) are not "mentioned" on top.
+    const connected = new Set(
+      (
+        await tx
+          .selectFrom('edge')
+          .select(['src', 'dst'])
+          .where((eb) => eb.or([eb('src', '=', nodeId), eb('dst', '=', nodeId)]))
+          .where('kind', '<>', 'mentions')
+          .execute()
+      ).map((e) => (e.src === nodeId ? e.dst : e.src)),
+    );
     for (const m of mentioned.rows) {
-      if (proposals.some((p) => p.dst === m.id)) continue;
+      if (connected.has(m.id) || proposals.some((p) => p.dst === m.id)) continue;
       proposals.push({ identity: `mentions:${m.id}`, slot: 'mentions', dst: m.id, confidence: 0.6, evidence: [{ reason: 'Im Text erwähnt', quote: m.title }] });
     }
   }

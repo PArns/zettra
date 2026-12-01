@@ -47,6 +47,14 @@ export const FIELD_LABELS: Record<string, string> = {
   file_ref: 'Aktenzeichen',
   issuer: 'Aussteller',
   renewal_date: 'Verlängerung',
+  recurring_amount: 'Wiederkehrend',
+  recurring_interval: 'Intervall',
+  monthly_cost: 'Pro Monat',
+  contract_start: 'Vertragsbeginn',
+  contract_end: 'Vertragsende',
+  notice_period: 'Kündigungsfrist',
+  renewal_period: 'Verlängerung um',
+  appointment: 'Termin',
 };
 
 export const DOC_TYPE_LABELS: Record<string, string> = {
@@ -74,6 +82,8 @@ export const TYPE_LABELS: Record<string, string> = {
   task: 'Aufgabe',
   reminder: 'Erinnerung',
   canvas: 'Canvas',
+  org: 'Organisation',
+  domain: 'Bereich',
 };
 
 export const EDGE_LABELS: Record<string, [string, string]> = {
@@ -81,14 +91,17 @@ export const EDGE_LABELS: Record<string, [string, string]> = {
   about_topic: ['Thema', 'Dokumente zum Thema'],
   tagged_with: ['Tag', 'Getaggt'],
   attachment_of: ['Anhang von', 'Anhänge'],
-  sender: ['Absender', 'Gesendet'],
+  sender: ['Absender', 'Dokumente & Mails'],
   recipient: ['Empfänger', 'Empfangen'],
   reply_to: ['Antwort auf', 'Antworten'],
   child_of: ['Übergeordnet', 'Unterthemen'],
   mentions: ['Erwähnt', 'Erwähnt in'],
-  related: ['Verwandt', 'Verwandt'],
+  related: ['Gehört zusammen mit', 'Gehört zusammen mit'],
   in_case: ['Vorgang', 'Gehört dazu'],
   same_entity: ['Identisch mit', 'Identisch mit'],
+  in_domain: ['Bereich', 'Einträge im Bereich'],
+  due_for: ['Aufgabe zu', 'Aufgaben'],
+  invoice_for: ['Rechnung zu', 'Rechnungen'],
 };
 
 export function edgeLabel(kind: string, direction: 'out' | 'in'): string {
@@ -101,9 +114,10 @@ export function fieldValue(f: Pick<Field, 'key' | 'value_text' | 'value_num' | '
   if (f.value_date) return formatDate(f.value_date);
   if (f.value_num !== null && f.value_num !== undefined) {
     const n = Number(f.value_num);
-    return f.key.startsWith('amount') || f.key === 'premium' ? `${numFmt.format(n)} €` : numFmt.format(n);
+    return f.key.startsWith('amount') || f.key === 'premium' || f.key === 'monthly_cost' || f.key === 'recurring_amount' ? `${numFmt.format(n)} €` : numFmt.format(n);
   }
   if (f.key === 'iban' && f.value_text) return f.value_text.replace(/(.{4})/g, '$1 ').trim();
+  if (f.key === 'recurring_interval' && f.value_text) return ({ month: 'monatlich', quarter: 'vierteljährlich', half_year: 'halbjährlich', year: 'jährlich' } as Record<string, string>)[f.value_text] ?? f.value_text;
   return f.value_text ?? '—';
 }
 

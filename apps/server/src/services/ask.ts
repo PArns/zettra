@@ -207,7 +207,7 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
   if (!ex.answer) {
     return { ...base, answer: 'Ich habe passende Dokumente gefunden, aber keine eindeutige Stelle. Schau in die Quellen:', citations: toCitations(sources.slice(0, 3).map((s) => s.n)), mode: 'extractive' };
   }
-  return { ...base, answer: ex.answer, citations: toCitations(ex.used), mode: 'extractive' };
+  return { ...base, answer: ex.answer, citations: toCitations(ex.used, (n) => ex.quotes[n]), mode: 'extractive' };
 }
 
 async function logRun(ctx: AppContext, actor: Actor, r: ModelCallReport) {

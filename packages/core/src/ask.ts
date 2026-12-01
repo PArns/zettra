@@ -95,20 +95,38 @@ export function validateCitations(answer: string, validIds: number[]): { answer:
   return { answer: cleaned.replace(/\s+([.,;:])/g, '$1').trim(), used };
 }
 
-/** Model-free answer: the best-matching sentences from the top sources, each with its citation. */
-export function extractiveAnswer(question: string, sources: AskSource[], maxSentences = 2): { answer: string; used: number[] } {
+/**
+ * Model-free answer: the best-matching sentences from the top sources, each with its citation.
+ * Terms that already appear in a source's title only identify the document ("Telekom Vertrag"),
+ * so they weigh less than terms that answer the question ("Kündigungsfrist").
+ */
+export function extractiveAnswer(
+  question: string,
+  sources: AskSource[],
+  maxSentences = 2,
+): { answer: string; used: number[]; quotes: Record<number, string> } {
   const terms = questionTerms(question);
-  if (terms.length === 0 || sources.length === 0) return { answer: '', used: [] };
+  if (terms.length === 0 || sources.length === 0) return { answer: '', used: [], quotes: {} };
+  const stem = (t: string) => t.slice(0, Math.max(4, t.length - 2));
   const scored: Array<{ n: number; sentence: string; score: number }> = [];
   for (const s of sources) {
+    const title = s.title.toLowerCase();
     for (const sentence of s.text.split(/(?<=[.!?])\s+|\n+/)) {
       const lower = sentence.toLowerCase();
-      const hits = terms.filter((t) => lower.includes(t.slice(0, Math.max(4, t.length - 2)))).length;
-      if (hits > 0 && sentence.trim().length > 8) scored.push({ n: s.n, sentence: sentence.trim(), score: hits / terms.length + 0.01 / s.n });
+      let score = 0;
+      for (const t of terms) {
+        if (!lower.includes(stem(t))) continue;
+        score += title.includes(stem(t)) ? 0.3 : 1 + Math.min(t.length, 16) / 32;
+      }
+      if (score > 0 && sentence.trim().length > 8) scored.push({ n: s.n, sentence: sentence.trim(), score: score + 0.01 / s.n });
     }
   }
   scored.sort((a, b) => b.score - a.score);
-  const picked = scored.slice(0, maxSentences);
+  const best = scored[0]?.score ?? 0;
+  // Keep only sentences that are about as relevant as the best one.
+  const picked = scored.filter((p) => p.score >= best * 0.6).slice(0, maxSentences);
   const used = [...new Set(picked.map((p) => p.n))];
-  return { answer: picked.map((p) => `${p.sentence.replace(/[.\s]+$/, '')} [${p.n}].`).join(' '), used };
+  const quotes: Record<number, string> = {};
+  for (const p of picked) quotes[p.n] ??= p.sentence;
+  return { answer: picked.map((p) => `${p.sentence.replace(/[.\s]+$/, '')} [${p.n}].`).join(' '), used, quotes };
 }

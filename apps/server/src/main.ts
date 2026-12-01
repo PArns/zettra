@@ -16,9 +16,14 @@ if (config.ROLE === 'api' || config.ROLE === 'all') {
   if (config.WEB_DIST_DIR) {
     // Production: serve the built web UI and fall back to index.html for client routes.
     const root = resolve(config.WEB_DIST_DIR);
-    const index = await readFile(join(root, 'index.html'), 'utf8');
     app.use('/*', serveStatic({ root }));
-    app.get('*', (c) => (c.req.path.startsWith('/api/') ? c.notFound() : c.html(index)));
+    // Client-side routes get index.html (read per request, so a rebuilt UI needs no restart);
+    // missing files and API paths get a real 404 instead of HTML.
+    app.get('*', async (c) =>
+      c.req.path.startsWith('/api/') || /\.[a-z0-9]{2,5}$/i.test(c.req.path)
+        ? c.notFound()
+        : c.html(await readFile(join(root, 'index.html'), 'utf8'), 200, { 'cache-control': 'no-cache' }),
+    );
   }
   const server = serve({ fetch: app.fetch, port: config.PORT, hostname: config.HOST }, (info) =>
     console.log(`[api] listening on http://${info.address}:${info.port}`),

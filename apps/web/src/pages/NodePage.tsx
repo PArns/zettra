@@ -5,7 +5,9 @@ import {
   ChevronRight,
   Clock,
   Hash,
+  Layers,
   Link as LinkIcon,
+  QrCode,
   Pencil,
   RefreshCw,
   Sparkles,
@@ -13,8 +15,9 @@ import {
   Trash,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { domainColor, useDomain } from '../components/domain';
 import { api, type EdgeView, type Field, type NodeDetail } from '../api';
 import { NodeIcon, StatusPill, useToast } from '../components/ui';
 import { confidenceLabel, edgeLabel, FIELD_LABELS, fieldValue, formatDate, relativeTime, TYPE_LABELS } from '../lib/format';
@@ -33,7 +36,7 @@ export function NodePage() {
   if (q.error) return <div className="page"><div className="error-box">{(q.error as Error).message}</div></div>;
   if (!q.data) return <div className="page muted">Lädt …</div>;
   const d = q.data;
-  const isEntity = ['topic', 'tag', 'person'].includes(d.node.type);
+  const isEntity = ['topic', 'tag', 'person', 'org', 'domain', 'task'].includes(d.node.type);
 
   return (
     <div className="page wide">
@@ -156,6 +159,20 @@ function Properties({ d }: { d: NodeDetail }) {
 
   return (
     <div className="props">
+      <DomainRow d={d} />
+      {d.fields.some((f) => f.key === 'iban' && f.review !== 'rejected') && (
+        <div className="prop">
+          <div className="prop-key">
+            <QrCode /> Bezahlen
+          </div>
+          <div className="prop-value">
+            <details>
+              <summary style={{ cursor: 'pointer' }}>GiroCode anzeigen</summary>
+              <img src={`/api/nodes/${d.node.id}/girocode.svg`} alt="GiroCode" className="girocode" />
+            </details>
+          </div>
+        </div>
+      )}
       <div className="prop">
         <div className="prop-key">
           <Clock /> Status
@@ -190,7 +207,7 @@ function Properties({ d }: { d: NodeDetail }) {
       {people.length > 0 && (
         <div className="prop">
           <div className="prop-key">
-            <LinkIcon /> Personen
+            <LinkIcon /> Von / Beteiligte
           </div>
           <div className="prop-value">{people.map((e) => pill(e, 'person'))}</div>
         </div>
@@ -227,6 +244,8 @@ function Properties({ d }: { d: NodeDetail }) {
 }
 
 function Content({ d }: { d: NodeDetail }) {
+  const [params] = useSearchParams();
+  const hl = params.get('hl');
   const url = `/api/nodes/${d.node.id}/file`;
   const mime = d.node.mime ?? '';
   const preview = d.node.blob_sha256 ? (
@@ -246,7 +265,9 @@ function Content({ d }: { d: NodeDetail }) {
       {d.pages.map((p, i) => (
         <div key={i}>
           {p.page !== undefined && d.pages.length > 1 && <div className="page-label">Seite {p.page}</div>}
-          <div className="doc-text">{p.text}</div>
+          <div className="doc-text">
+            <HighlightedText text={p.text} needle={hl} />
+          </div>
         </div>
       ))}
     </div>
@@ -291,7 +312,8 @@ function Connections({ edges }: { edges: EdgeView[] }) {
                 </Link>
                 <span className={`dot ${e.review}`} title={e.review} />
                 <span className="row-meta">
-                  {e.origin} · {confidenceLabel(e.confidence)}
+                  {e.evidence?.[0]?.reason ? `${e.evidence[0].reason}${e.evidence[0].quote ? ` „${e.evidence[0].quote}“` : ''} · ` : ''}
+                  {e.origin === 'agent' ? `Agent ${e.evidence?.[0]?.agent ?? ''}` : e.origin} · {confidenceLabel(e.confidence)}
                 </span>
                 <ReviewButtons
                   review={e.review}
@@ -360,5 +382,87 @@ function Debug({ d }: { d: NodeDetail }) {
       <h3>Properties (raw)</h3>
       <pre className="json">{JSON.stringify(d.node.props, null, 2)}</pre>
     </div>
+  );
+}
+
+const DOMAIN_TYPES = ['document', 'email', 'note', 'task', 'event', 'transcript', 'case', 'canvas'];
+
+function DomainRow({ d }: { d: NodeDetail }) {
+  const { domains } = useDomain();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const current = d.edges.find((e) => e.kind === 'in_domain' && e.direction === 'out' && e.review !== 'rejected');
+  const set = useMutation({
+    mutationFn: (key: string) => api.setDomain(d.node.id, key),
+    onSuccess: (r) => {
+      toast(r.reclassified > 0 ? `Gemerkt – ${r.reclassified} verwandte Einträge mit umsortiert` : 'Gemerkt');
+      void qc.invalidateQueries();
+    },
+  });
+  if (!DOMAIN_TYPES.includes(d.node.type) || domains.length === 0) return null;
+  const reason = current?.evidence?.map((e) => e.reason).filter(Boolean).join(' · ');
+  return (
+    <div className="prop">
+      <div className="prop-key">
+        <Layers /> Bereich
+      </div>
+      <div className="prop-value">
+        <div className="seg">
+          {domains.map((dm) => {
+            const on = current?.other_id === dm.id;
+            return (
+              <button key={dm.key} className={on ? 'on' : ''} style={on ? { background: domainColor(dm.key), color: '#fff' } : undefined} onClick={() => set.mutate(dm.key)}>
+                {dm.title}
+              </button>
+            );
+          })}
+        </div>
+        {current && (
+          <span className="faint" style={{ fontSize: 12 }}>
+            {current.origin === 'user' ? 'von dir festgelegt' : `${current.review === 'unreviewed' ? 'automatisch' : 'bestätigt'} · ${confidenceLabel(current.confidence)}${reason ? ` · ${reason}` : ''}`}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Wraps the first occurrence of `needle` (whitespace-insensitive) in <mark> and scrolls to it. */
+function HighlightedText({ text, needle }: { text: string; needle: string | null }) {
+  const ref = useRef<HTMLElement>(null);
+  const range = useMemo(() => {
+    if (!needle) return null;
+    const probe = needle.replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (probe.length < 6) return null;
+    const flat = text.replace(/\s+/g, ' ');
+    const idx = flat.toLowerCase().indexOf(probe.toLowerCase());
+    if (idx < 0) return null;
+    // Map back from the flattened index to the original string.
+    let orig = 0;
+    let flatPos = 0;
+    while (flatPos < idx && orig < text.length) {
+      if (/\s/.test(text[orig]!)) {
+        while (orig < text.length && /\s/.test(text[orig]!)) orig++;
+        flatPos++;
+      } else {
+        orig++;
+        flatPos++;
+      }
+    }
+    const end = Math.min(text.length, orig + Math.max(needle.length, 120));
+    return [orig, end] as const;
+  }, [text, needle]);
+  useEffect(() => {
+    if (range) ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [range]);
+  if (!range) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, range[0])}
+      <mark ref={ref} className="cited">
+        {text.slice(range[0], range[1])}
+      </mark>
+      {text.slice(range[1])}
+    </>
   );
 }

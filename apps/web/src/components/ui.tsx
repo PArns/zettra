@@ -1,6 +1,9 @@
 import {
   AudioLines,
+  Building2,
   Calendar,
+  Layers,
+  ListChecks,
   FileText,
   Folder,
   Hash,
@@ -23,6 +26,9 @@ export function iconFor(type: string, contentKind?: string | null): LucideIcon {
   if (contentKind === 'image') return Image;
   if (contentKind === 'audio' || contentKind === 'video' || type === 'transcript') return AudioLines;
   if (type === 'case') return Tag;
+  if (type === 'org') return Building2;
+  if (type === 'task') return ListChecks;
+  if (type === 'domain') return Layers;
   return FileText;
 }
 

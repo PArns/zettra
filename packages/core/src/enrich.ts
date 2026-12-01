@@ -84,7 +84,8 @@ export function heuristicEnrichment(input: { text: string; filename?: string }):
   // Tags without a model: the distinctive keywords that triggered topics (never generic ones).
   const generic = new Set(['iban', 'bank', 'amt', 'vertrag', 'buchung', 'beleg', 'reise', 'strom', 'gas']);
   const tagNames = [...new Set(matchHints(text, DEFAULT_TOPICS).flatMap((m) => m.hits))]
-    .filter((h) => !generic.has(h) && h.length >= 4)
+    // Field labels ("vertragsnummer", "rechnungsdatum") describe structure, not content.
+    .filter((h) => !generic.has(h) && h.length >= 4 && !/(nummer|datum|nr\.?|-id)$/.test(h))
     .slice(0, 6);
   for (const extra of deterministicFacts(text)) if (!fields.some((f) => f.key === extra.key)) fields.push(extra);
 

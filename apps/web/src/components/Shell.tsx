@@ -1,13 +1,21 @@
 import { useQuery } from '@tanstack/react-query';
-import { Activity, Folder, Inbox, LayoutDashboard, ListChecks, Search } from 'lucide-react';
+import { Activity, Folder, Inbox, LayoutDashboard, ListChecks, Search, Settings2, TrendingUp } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { CommandPalette } from './CommandPalette';
+import { domainColor, useDomain } from './domain';
+import { Onboarding } from './Onboarding';
 import { useUpload } from './useUpload';
 
 export function Shell({ children }: { children: ReactNode }) {
   const [palette, setPalette] = useState(false);
+  const { domain, setDomain, domains } = useDomain();
+  const onboarding = useQuery({ queryKey: ['onboarding'], queryFn: api.onboarding });
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  useEffect(() => {
+    if (onboarding.data && !onboarding.data.domainsDone) setShowOnboarding(true);
+  }, [onboarding.data]);
   const [dragging, setDragging] = useState(false);
   const upload = useUpload();
   const navigate = useNavigate();
@@ -73,6 +81,22 @@ export function Shell({ children }: { children: ReactNode }) {
           <span className="orb-mini" />
           Zettra
         </div>
+        <div className="domain-switch">
+          <button className={domain === 'all' ? 'on' : ''} onClick={() => setDomain('all')}>
+            Alle
+          </button>
+          {domains.map((d) => (
+            <button
+              key={d.key}
+              className={domain === d.key ? 'on' : ''}
+              onClick={() => setDomain(d.key)}
+              style={domain === d.key ? { background: domainColor(d.key), color: '#fff' } : undefined}
+              title={`${d.count} Einträge`}
+            >
+              {d.title}
+            </button>
+          ))}
+        </div>
         <button className="nav-item" onClick={() => setPalette(true)}>
           <Search /> Suchen <span className="kbd">⌘K</span>
         </button>
@@ -99,6 +123,14 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         )}
 
+        <div className="nav-section">Jarvis</div>
+        <NavLink to="/insights" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+          <TrendingUp /> Lernkurve
+        </NavLink>
+        <button className="nav-item" onClick={() => setShowOnboarding(true)}>
+          <Settings2 /> Bereiche & Lernquellen
+        </button>
+
         <div className="nav-section">Debug</div>
         <NavLink to="/debug" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
           <Activity /> Pipeline & Modelle
@@ -106,6 +138,14 @@ export function Shell({ children }: { children: ReactNode }) {
       </aside>
       <main className="main">{children}</main>
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
+      {showOnboarding && (
+        <Onboarding
+          onDone={() => {
+            setShowOnboarding(false);
+            void onboarding.refetch();
+          }}
+        />
+      )}
       {dragging && (
         <div className="drop-overlay">
           <div>Loslassen – ab in den Briefkasten</div>

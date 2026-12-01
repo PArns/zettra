@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { TYPE_LABELS } from '../lib/format';
+import { useDomain } from './domain';
 import { Highlighted, NodeIcon } from './ui';
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -24,9 +25,10 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const dq = useDebounced(q.trim(), 120);
+  const { domain } = useDomain();
 
   const suggest = useQuery({ queryKey: ['suggest', dq], queryFn: () => api.suggest(dq), enabled: dq.length > 0 });
-  const search = useQuery({ queryKey: ['search', dq], queryFn: () => api.search(dq), enabled: dq.length > 1 });
+  const search = useQuery({ queryKey: ['search', dq, domain], queryFn: () => api.search(dq, undefined, domain), enabled: dq.length > 1 });
 
   const items = useMemo<Item[]>(() => {
     const seen = new Set<string>();

@@ -1,6 +1,6 @@
 # Zettra — Design Document
 
-Status: **v0.4** — phase 0 implemented · 2026-12-01 · supersedes the previous "second brain / supertag" concept
+Status: **v0.5** — phase 0, phase 3 and the first Jarvis features implemented · 2026-12-01 · supersedes the previous "second brain / supertag" concept
 (still available in git history on `main`). v0.2 incorporates the feature interview (§1.4).
 
 ---
@@ -769,6 +769,28 @@ Learned while building the foundation — keep these, they are easy to regress:
   development (PG18 in production).
 - **Jobs** are enqueued with pg-boss *inside* the tenant transaction (`fromKysely(tx)`), so a node
   never exists without its pipeline job.
+
+## 16b. Implemented after phase 0 (Jarvis release)
+
+- **Ask** (§7.3, §18 #4): intent parser routes deadline/task/cost/contract/spending questions to SQL
+  over typed fields; other questions use hybrid retrieval (OR over key terms) and either an LLM
+  with validated `[n]` citations or an extractive answer. Citations deep-link and highlight.
+- **MCP** (§10): stateless streamable HTTP at `/mcp`, bearer token; agent writes are
+  `origin = 'agent'` and show up in the review queue and the learning curve (agent trust).
+- **Claude** (§9): opt-in cloud LLM via the Anthropic SDK (`claude-opus-5-5`, server-side refusal
+  fallbacks), only for `ZETTRA_AI_POLICY=cloud_allowed`; `LOCAL_ONLY_TOPICS` keep e.g. health
+  documents local per document and per answer source (§18 #12 privacy per fact).
+- **Graph step** after enrichment: org nodes (normalised letterhead), `related` edges for shared
+  reference numbers, `mentions`, heuristic tags; required actions → `task` nodes (`due_for`).
+- **Life domains** (new): `domain` nodes + `in_domain` edges. Classifier = weighted votes from
+  explicit rules (e-mail domains, entities, keywords), graph neighbours (documents of the same
+  org/person/tag and directly linked nodes; confirmed evidence weighs more), learned e-mail
+  domains, keyword hints and topic priors; the user's own address is detected and ignored.
+  A user correction re-classifies unreviewed nodes within two hops. Onboarding asks for domains,
+  then shows learning suggestions — guesses are hints only, rules come from explicit clicks.
+- **Jarvis feed**: tasks by urgency, ledger (recurring costs per provider, monthly-normalised),
+  contract radar (notice period, minimum term, automatic renewal → next cancel-by date),
+  GiroCode (EPC-QR) for pay tasks, cancellation letter drafts, spoken morning brief.
 
 ## 17. Open questions
 

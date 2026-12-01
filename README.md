@@ -11,20 +11,35 @@ decision is applied automatically and can be corrected in the UI ("automatic fir
 
 ## Status
 
-**Phase 0 (foundation) is running end-to-end:**
+**Phase 0 + Phase 3 + the first Jarvis features are running end-to-end:**
 
 | Area | State |
 | ---- | ----- |
-| Briefkasten | Web upload / drag & drop anywhere, watched folder (scanner), notes, e-mail files (`.eml`) with attachments |
-| Extraction | Text, HTML, PDF text layer, e-mail (people + thread + attachments); images → vision OCR, audio → transcription when a model is connected |
-| Enrichment | Document type, title, date, summary, typed fields (amount, IBAN, invoice/contract/customer no., deadlines), topics — via LLM or deterministic heuristics |
-| Graph | Typed nodes + edges with provenance, confidence and review state; re-runs never overwrite user decisions |
+| Jarvis dashboard | Reminder feed (overdue / today / this week / later) with done, snooze, not-needed; fixed costs; cancellation windows; new links to confirm; spoken morning brief (browser speech) |
+| Ask | Questions answered **with proof**: deadlines, tasks, fixed costs, contracts and spending are computed from extracted facts (SQL); other questions cite document passages — clicking a citation opens the document with the passage highlighted |
+| Paper-to-action | Invoices → pay task with **GiroCode** (scan with your banking app), authority letters → respond, contracts → "cancel or keep?" before the notice deadline (+ cancellation letter draft), appointments from mails; understands "zu zahlen bis", "sofort/heute fällig", "zahlbar innerhalb von 14 Tagen" |
+| Linking & tagging | Organisation nodes from letterheads, documents sharing contract/customer/invoice numbers or file references are linked with evidence, people/orgs mentioned in text, tags — all reviewable, rejected links never come back |
+| Life domains | Privat / Arbeit / Verein / custom — onboarding asks for your domains and then for **learning sources** (frequent sender domains, organisations, people, tags); classification learns from the graph and re-sorts related items when you correct one; whole workspace filterable per domain |
+| MCP | `/mcp` (streamable HTTP, bearer token): ask, search, get_node, neighbors, attention, tasks, add_note, propose_link/propose_tag (agent suggestions land in the review queue), domains, set_domain |
+| Learning curve | Precision per link kind, field and agent from your confirmations/corrections; weekly feedback |
+| Briefkasten | Web upload / drag & drop anywhere, watched folder (scanner), notes, e-mail files with attachments |
+| Extraction | Text, HTML, PDF text layer, e-mail; images → vision OCR, audio → transcription when a model is connected |
 | Search | Hybrid: German full-text + trigram titles + HNSW vectors, fused with RRF; ⌘K palette; p50 ≈ 20 ms on 20k docs |
-| UI | Glassmorphism Jarvis dashboard, Notion-style document pages, review queue (keyboard-driven), pipeline/model debug views |
+| Privacy | Local models by default; Claude only with `ZETTRA_AI_POLICY=cloud_allowed`; health/insurance topics always stay local |
 | Multi-tenancy | `tenant_id` everywhere, enforced by Postgres row-level security (tested) |
 
-Next: MCP server and natural-language Q&A (phase 3), PDF OCR tier, entity resolution and
-cases (phase 4), mail/calendar sync (phase 5). See design doc §15 and §18.
+Works without any GPU or model: every feature above has a deterministic fallback; connected models
+(local or Claude) make enrichment and answers smarter. Next: PDF OCR tier, mail/calendar sync,
+cases, version diff, canvas — see design doc §15 and §18.
+
+### Connect an agent via MCP
+
+Set `MCP_TOKEN` and point any MCP client with streamable-HTTP support at `http://<host>:4000/mcp`
+with the header `Authorization: Bearer <MCP_TOKEN>`. For Claude Code:
+
+```bash
+claude mcp add --transport http zettra http://localhost:4000/mcp --header "Authorization: Bearer $MCP_TOKEN"
+```
 
 ## Architecture
 

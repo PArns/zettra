@@ -75,6 +75,21 @@ export function inDomainSql(alias: string, domainId: string) {
   return sql<boolean>`exists (select 1 from edge de where de.src = ${sql.ref(`${alias}.id`)} and de.kind = 'in_domain' and de.dst = ${domainId} and de.review <> 'rejected')`;
 }
 
+/**
+ * The user's own person nodes: recipients of most e-mails. Their address is in every mail and
+ * carries no domain signal, so they are ignored when learning.
+ */
+export async function selfPersonIds(tx: Tx): Promise<Set<string>> {
+  const rows = await sql<{ id: string }>`
+    with mails as (select count(*)::float as n from node where type = 'email' and deleted_at is null)
+    select e.dst as id
+    from edge e join node m on m.id = e.src and m.type = 'email' and m.deleted_at is null, mails
+    where e.kind = 'recipient'
+    group by e.dst, mails.n
+    having count(distinct e.src) >= 2 and count(distinct e.src) >= 0.6 * mails.n`.execute(tx);
+  return new Set(rows.rows.map((r) => r.id));
+}
+
 /** Collects domain votes for one node from rules, its graph neighbourhood, keywords and topics. */
 export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[], text: string): Promise<DomainVote[]> {
   const byId = new Map(domains.map((d) => [d.id, d]));
@@ -107,9 +122,10 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
     join edge de on de.src = d.doc_id and de.kind = 'in_domain' and de.review <> 'rejected'
     where d.doc_id <> ${nodeId}
     group by d.entity_id, x.title, x.type, de.dst`.execute(tx);
+  const self = await selfPersonIds(tx);
   for (const r of neighbor.rows) {
     const domain = byId.get(r.domain_id);
-    if (!domain) continue;
+    if (!domain || self.has(r.entity_id)) continue;
     const base = r.direct ? 1.5 : 1;
     const weight = Math.min(3, base * (r.confirmed * 1 + r.unreviewed * 0.3));
     if (weight <= 0) continue;
@@ -128,7 +144,8 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
   const people = await sql<{ emails: string[] | null }>`
     select array(select jsonb_array_elements_text(coalesce(p.props->'emails', '[]'::jsonb))) as emails
     from edge e join node p on p.id = e.dst and p.type = 'person'
-    where e.src = ${nodeId} and e.kind in ('sender', 'recipient')`.execute(tx);
+    where e.src = ${nodeId} and e.kind in ('sender', 'recipient')
+      and not (p.id = any(${[...self]}::uuid[]))`.execute(tx);
   const mailDomains = emailDomains(people.rows.flatMap((r) => r.emails ?? []));
   for (const md of mailDomains) {
     for (const d of domains) {
@@ -362,6 +379,7 @@ export async function learningSuggestions(ctx: AppContext, actor: Actor): Promis
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const domains = await listDomainsTx(tx);
     const keyOf = new Map(domains.map((d) => [d.id, d.key]));
+    const self = [...(await selfPersonIds(tx))];
     const entities = await sql<{ id: string; type: string; title: string; count: number; guess: string | null }>`
       select x.id, x.type, x.title, count(distinct n.id)::int as count,
         (select de.dst::text from edge e2
@@ -372,13 +390,14 @@ export async function learningSuggestions(ctx: AppContext, actor: Actor): Promis
       join edge e on (e.dst = x.id or e.src = x.id) and e.kind in ('sender','recipient','mentions','tagged_with') and e.review <> 'rejected'
       join node n on n.id = case when e.src = x.id then e.dst else e.src end and n.type in ('document','email','note') and n.deleted_at is null
       where x.type in ('org','person','tag') and x.deleted_at is null and x.title is not null
+        and not (x.id = any(${self}::uuid[]))
       group by x.id, x.type, x.title
       order by count(distinct n.id) desc
       limit 40`.execute(tx);
     const people = await sql<{ emails: string[] | null; n: number }>`
       select array(select jsonb_array_elements_text(coalesce(p.props->'emails','[]'::jsonb))) as emails, count(e.id)::int as n
       from node p join edge e on e.dst = p.id and e.kind in ('sender','recipient')
-      where p.type = 'person' group by p.id`.execute(tx);
+      where p.type = 'person' and not (p.id = any(${self}::uuid[])) group by p.id`.execute(tx);
     const domainCounts = new Map<string, number>();
     for (const p of people.rows) for (const d of emailDomains(p.emails ?? [])) domainCounts.set(d, (domainCounts.get(d) ?? 0) + p.n);
     const ruleForEmail = (md: string) => domains.find((d) => d.rules.emailDomains.includes(md))?.key ?? null;
