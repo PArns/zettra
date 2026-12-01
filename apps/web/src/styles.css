@@ -1987,7 +1987,7 @@ h1.page-title, .title-input, .case-title, .tl-title, .candidate-title { text-wra
 
 /* Phones: the "+" sits in the middle of the tab bar. */
 @media (max-width: 860px) {
-  .tabbar { grid-template-columns: repeat(2, 1fr) 64px repeat(2, 1fr); }
+  .tabbar { grid-template-columns: repeat(2, 1fr) 64px repeat(3, 1fr); }
   .tab-spacer { display: block; }
   .fab-wrap { right: auto; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom)); align-items: center; z-index: 45; }
   .fab { width: 52px; height: 52px; }
@@ -2046,3 +2046,34 @@ h2.picker-context { margin: 0 0 var(--s-3); font-size: 15px; font-weight: 620; l
 .seg button.domain-btn.on { background: var(--dc); color: #fff; }
 .seg button.domain-btn.on::before { background: #fff; }
 textarea.title-input { resize: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; line-height: 1.15; min-height: 1.15em; field-sizing: content; }
+/* The brief loads after the greeting: hold two lines for it so nothing below moves. */
+.hero p { min-height: 54px; }
+.card-skeleton { min-height: 150px; }
+.task-row .task-doc { display: block; width: fit-content; padding: 3px 0 0; }
+
+/* Review: grouped by entry, with a sticky progress bar. */
+.review-progress {
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: var(--s-3); margin: 0 0 var(--s-4); padding: 10px 14px; border-radius: var(--r-pill);
+  background-color: color-mix(in oklab, var(--panel-solid) 90%, transparent); background-image: var(--grain); backdrop-filter: var(--blur-soft); -webkit-backdrop-filter: var(--blur-soft);
+  box-shadow: inset 0 0 0 1px var(--edge), var(--shadow-1); font-size: 13px; font-weight: 600; color: var(--ink-2);
+}
+@media (max-width: 860px) { .review-progress { top: 56px; } }
+.review-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--fill-2); overflow: hidden; }
+.review-bar > span { display: block; height: 100%; width: 100%; border-radius: 3px; background: var(--blue); transform-origin: left; transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.review-groups { display: flex; flex-direction: column; gap: var(--s-3); }
+.review-group { padding: 4px; }
+.review-group-head { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 8px 4px 4px; }
+.review-group-head > svg { width: 16px; height: 16px; color: var(--ink-3); flex-shrink: 0; }
+.review-group-title { font-weight: 620; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review-group-title:hover { color: var(--blue-ink); }
+.review-group-count { flex-shrink: 0; font-size: 12.5px; }
+.review-group-head .btn { margin-left: auto; flex-shrink: 0; }
+.review-group .review-list { margin: 0; }
+.review-group .row { padding-left: 52px; }
+.review-quote { margin-left: 8px; font-size: 12px; font-weight: 400; }
+svg.rot { transform: rotate(-90deg); }
+.icon-btn svg { transition: transform 0.2s; }
+@media (max-width: 760px) { .review-group .row { padding-left: 12px; } .review-group-head { flex-wrap: wrap; } }
+@media (max-width: 640px) {
+  .table-wrap.panel table.grid .cell-title > span:nth-child(2) { flex: 1 1 calc(100% - 40px); min-width: 0; }
+}

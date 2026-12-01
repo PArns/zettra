@@ -138,7 +138,7 @@ export function Inbox() {
                   <td className="muted c-source">{n.source ? sourceLabel(n.source) : '—'}</td>
                   {/* "Fertig" is the normal case: only other states get a badge. */}
                   <td className="c-status" title={n.error ?? undefined}>
-                    {n.status !== 'ready' && <StatusPill status={n.status} />}
+                    {n.status !== 'ready' && n.status !== 'quarantined' && <StatusPill status={n.status} />}
                   </td>
                   <td className="faint c-received" style={{ whiteSpace: 'nowrap' }} title={`${formatDate(n.created_at)} ${formatTime(new Date(n.created_at))}`}>
                     {sameReceived ? `${formatDate(n.created_at)} ${formatTime(new Date(n.created_at))}` : relativeTime(n.created_at)}

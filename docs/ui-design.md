@@ -130,8 +130,8 @@ Scale:
 
 ## Quick create: the "+"
 
-A frosted round "+" (56 px) sits bottom right on every page (`components/Fab.tsx`). On phones it
-sits above the tab bar. Toasts and the page's bottom padding make room for it.
+A frosted round "+" (56 px) sits bottom right on every page (`components/Fab.tsx`). On phones it is
+the centre slot of the tab bar. Toasts and the page's bottom padding make room for it.
 
 It opens a frosted sheet:
 - **Schnelle Notiz:** a textarea. ⌘/Ctrl+Enter saves via `POST /api/inbox/note`, and a toast
@@ -213,14 +213,21 @@ One source per pattern, used by every page:
 
 ## Modals
 
-- **Scrim:** a full-screen layer that blurs the page by 14 px and dims it slightly (darker in
-  dark mode).
-- **Dialog:** frosted glass at 86 % fill, dense enough that the text behind cannot be read.
-- **Phones:** the "+" sheet gets the same scrim.
+- **Scrim:** the overlay element carries no blur, tint or opacity animation itself, because that
+  would make it a "backdrop root" and the dialog's own blur would see nothing behind it. Its
+  `::before` is the scrim instead: a full-screen layer that blurs the page by 18 px and tints it
+  (30 % light, 42 % dark).
+- **Dialog:** frosted at 93 % fill, so the page behind it cannot be read even without blur.
+  Menus, popovers, toasts and tooltips are 94 %.
+- **Portal:** every modal renders in a portal on `<body>`.
+- **Focus (`useDialog`):** focus moves into the dialog, Tab stays inside it, Escape closes it, and
+  focus returns to the trigger.
+- **Phones:** the "+" sheet has the same scrim.
 
 The **link picker** ("Verknüpfen …", "Eintrag hinzufügen …") follows the quick search:
-- a quiet context line ("„X“ verknüpfen mit …");
-- one big borderless search field;
+- the context is the dialog title ("„X“ verknüpfen mit …");
+- one bordered search field;
+- the five most recent entries while the query is empty;
 - rich result rows;
 - a key footer: ↑↓ wählen · ↵ verknüpfen/hinzufügen · esc schließen.
 
@@ -265,6 +272,54 @@ theirs.
   - unconfirmed entries (from Zia or an agent) can be confirmed.
 - **Answers:** quietly show what they used from memory and what Zia noted, with "Bestätigen" and
   "Vergessen".
+
+## Usability rules
+
+- **Labels, never raw values:** origins ("heuristic" → "Regel"), sources ("upload" →
+  "Hochgeladen"), states ("quarantined" → "In Quarantäne"), job and model names, and known English
+  evidence reasons are mapped in `lib/format.ts` (`originLabel`, `sourceLabel`, `statusLabel`,
+  `reasonLabel`) with catalog entries under `enums`.
+- **Normal is quiet:** "Fertig" is not shown in the inbox; only other states get a badge.
+  Identical relative times ("vor 34 Minuten" on every row) switch to absolute times.
+- **Debug output only on request:** search ranking internals and the node "Debug" tab need
+  `?debug` or an operator. Operators are superadmins, or everyone when login is off.
+- **Navigation:**
+  - one "Einstellungen" entry holds Konten & Kalender, Bereiche & Lernquellen, Pipeline and
+    Super-Admin;
+  - the sidebar scroll area fades at its edges;
+  - a skip link ("Zum Inhalt springen") is the first tab stop, and `<main id="main">` takes the
+    focus.
+- **Breadcrumbs:** they follow the real path (`lib/trail.ts`: "Themen › Auto › Rechnung") and end
+  with the current title.
+- **Review queue:**
+  - grouped by entry, with "Alle bestätigen" per group;
+  - a sticky progress bar ("12 / 136 geprüft");
+  - every decision waits six seconds before it is sent, so "Rückgängig" in the toast simply
+    cancels it.
+- **Node page:**
+  - the tabs sit right under the header and banners;
+  - fields keep one 36 px rhythm, in two columns from 1200 px;
+  - values that repeat one shown above fold into "Weitere Felder (n)";
+  - "Alle Felder bestätigen";
+  - on touch screens a field's actions appear after a tap on the row;
+  - the summary card only appears when it is a real summary, not the start of the raw text.
+- **Titles:** editable titles (`TitleField`) wrap like headings instead of being clipped.
+- **Contrast:** `--ink-3` is `oklch(0.47 0.03 245)` in light mode. Measured contrast:
+  - Fixkosten total 6.2:1;
+  - domain explanation 6.3:1;
+  - review meta 5.8:1;
+  - dimmed inbox row 6.9:1.
+- **Targets:**
+  - chips are at least 28 px tall, and a chip's ✓ and ✕ get 24 px;
+  - the feed's source links and the link rows are padded to 44 px.
+- **Phones:**
+  - inbox rows become cards with a meta line ("E-Mail · 30.11.2026");
+  - filter tracks fade at the right edge;
+  - the "+" is the centre slot of the tab bar;
+  - the drawer leaves out what the tab bar already shows;
+  - key hints are hidden on touch screens.
+- **Domains:** one look everywhere (`DomainTag`, `.domain-btn`): a dot and the label on a tint,
+  solid only when selected.
 
 ## Live data
 

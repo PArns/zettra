@@ -777,6 +777,8 @@ function ActiveCasesCard() {
   const { domain } = useDomain();
   const q = useQuery({ queryKey: ['cases', 'open', domain], queryFn: () => api.cases('open', domain), refetchInterval: 30_000 });
   const top = (q.data ?? []).filter((c) => c.openTasks > 0).sort((a, b) => (a.nextDue ?? '9999').localeCompare(b.nextDue ?? '9999')).slice(0, 3);
+  // Hold the card's place while cases load, so the cards below do not jump.
+  if (q.isPending) return <div className="glass card card-skeleton" aria-hidden="true" />;
   if (top.length === 0) return null;
   return (
     <div className="glass card">
