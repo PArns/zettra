@@ -108,6 +108,17 @@ describe('attachment security', () => {
     expect((await getNode(ctx, actor, att))!.node.security).toBe('quarantined');
   });
 
+  it('scans files stored before the gate existed, reusing their extraction', async () => {
+    const { id } = await drop(makePdf(['Alter Brief vor dem Scanner']), 'alt.pdf');
+    await ctx.db.updateTable('node').set({ security: 'unscanned' }).where('id', '=', id).execute();
+    await ctx.db.deleteFrom('extraction').where('node_id', '=', id).where('step', '=', 'security').execute();
+    const { enqueueUnscanned } = await import('../src/worker.js');
+    expect(await enqueueUnscanned(ctx)).toBeGreaterThanOrEqual(1);
+    const outcome = await runPipeline(ctx, actor.tenantId, id);
+    expect(outcome.steps.find((s) => s.step === 'extract')?.reused).toBe(true);
+    expect((await getNode(ctx, actor, id))!.node.security).toBe('clean');
+  });
+
   it('reuses the stored scan instead of scanning again', async () => {
     const before = clamd.scans();
     const { id } = await drop(makePdf(['Noch ein Brief']), 'brief.pdf');

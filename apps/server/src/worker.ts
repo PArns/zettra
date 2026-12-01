@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Actor, AppContext } from './context.js';
+import { withTenant } from './db/db.js';
 import { runPipeline } from './pipeline/pipeline.js';
 import { PIPELINE_QUEUE, type PipelineJob } from './queue.js';
 import { ingest } from './services/ingest.js';
@@ -20,6 +21,7 @@ export async function startWorker(ctx: AppContext, actor: Actor): Promise<() => 
   const minutes = ctx.config.SYNC_INTERVAL_MIN;
   const syncTimer = minutes > 0 ? setInterval(() => void enqueueAllSyncs(ctx, actor).catch((e) => console.error('[sync]', e)), minutes * 60_000) : undefined;
   if (minutes > 0) void enqueueAllSyncs(ctx, actor).catch((e) => console.error('[sync]', e));
+  void enqueueUnscanned(ctx).catch((e) => console.error('[security]', e));
   const stopFolder = ctx.config.INBOX_DIR ? startFolderWatcher(ctx, actor, ctx.config.INBOX_DIR) : () => {};
   const stopWatcher = () => {
     stopFolder();
@@ -27,6 +29,31 @@ export async function startWorker(ctx: AppContext, actor: Actor): Promise<() => 
   };
   console.log(`[worker] processing "${PIPELINE_QUEUE}"${ctx.config.INBOX_DIR ? `, watching ${ctx.config.INBOX_DIR}` : ''}`);
   return stopWatcher;
+}
+
+/**
+ * Files stored before the security gate existed (or while scanning was off) are run through it
+ * once: a normal, non-forced pipeline run reuses their extraction and only adds the scan.
+ */
+export async function enqueueUnscanned(ctx: AppContext, perTenant = 2000): Promise<number> {
+  const tenants = await ctx.db.selectFrom('tenant').select('id').execute();
+  let total = 0;
+  for (const t of tenants) {
+    total += await withTenant(ctx.db, t.id, async (tx) => {
+      const rows = await tx
+        .selectFrom('node')
+        .select('id')
+        .where('security', '=', 'unscanned')
+        .where('status', 'in', ['ready', 'failed'])
+        .where('deleted_at', 'is', null)
+        .limit(perTenant)
+        .execute();
+      for (const r of rows) await ctx.queue.enqueuePipeline(tx, { tenantId: t.id, nodeId: r.id });
+      return rows.length;
+    });
+  }
+  if (total) console.log(`[security] scanning ${total} earlier file(s)`);
+  return total;
 }
 
 /**
