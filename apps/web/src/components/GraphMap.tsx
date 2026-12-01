@@ -470,7 +470,7 @@ export function GraphMap({ rootId, mapKey, className = '' }: { rootId: string; m
         aria-label={t('map.aria')}
       >
         <defs>
-          <pattern id="map-dots" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+          <pattern id="map-dots" width="24" height="24" patternUnits="userSpaceOnUse" patternTransform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
             <circle cx="1" cy="1" r="1" className="map-dot" />
           </pattern>
         </defs>

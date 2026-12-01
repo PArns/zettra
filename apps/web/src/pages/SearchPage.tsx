@@ -15,6 +15,8 @@ export function SearchPage() {
   const navigate = useNavigate();
   useEffect(() => setInput(q), [q]);
   const { domain } = useDomain();
+  // Ranking internals (timings, signals, ranks) only with ?debug=1.
+  const debug = params.has('debug');
   const r = useQuery({ queryKey: ['search', q, domain], queryFn: () => api.search(q, undefined, domain), enabled: q.length > 0 });
 
   return (
@@ -31,7 +33,8 @@ export function SearchPage() {
         </span>
         <input className="title-input" value={input} onChange={(e) => setInput(e.target.value)} placeholder={t('search.placeholder')} aria-label={t('search.placeholder')} autoFocus />
       </form>
-      {r.data && (
+      {r.data && !debug && <p className="meta-line">{t('search.hits', { count: r.data.hits.length })}</p>}
+      {r.data && debug && (
         <p className="meta-line">
           {t('search.summary', { count: r.data.hits.length, ms: r.data.tookMs })} (
           {Object.entries(r.data.timings)
@@ -54,11 +57,13 @@ export function SearchPage() {
             facts={h.anchor?.page !== undefined ? <span>{t('search.page', { page: h.anchor.page })}</span> : null}
             onOpen={() => navigate(`/n/${h.node.id}`)}
             aside={
-              <span className="mono" title={t('search.rankTitle')}>
-                {Object.entries(h.ranks)
-                  .map(([k, v]) => `${k}#${v}`)
-                  .join(' ')}
-              </span>
+              debug ? (
+                <span className="mono" title={t('search.rankTitle')}>
+                  {Object.entries(h.ranks)
+                    .map(([k, v]) => `${k}#${v}`)
+                    .join(' ')}
+                </span>
+              ) : undefined
             }
           />
         ))}

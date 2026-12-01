@@ -65,11 +65,15 @@ function CaseView({ c }: { c: CaseDetail }) {
 
   return (
     <div className={`page wide case-page drop-target ${drop.over ? 'drop-over page-drop' : ''}`} {...drop.props}>
-      <div className="breadcrumb">
-        <Link to="/cases">{t('cases.title')}</Link>
-        <ChevronRight size={14} />
-        <span>{t('cases.one')}</span>
-      </div>
+      <nav className="breadcrumb" aria-label={t('nav.breadcrumb')}>
+        <span className="crumb">
+          <Link to="/cases">{t('cases.title')}</Link>
+          <ChevronRight size={14} aria-hidden="true" />
+        </span>
+        <span className="crumb-current" aria-current="page">
+          {c.title ?? t('cases.one')}
+        </span>
+      </nav>
 
       <header className="case-hero">
         <div className="page-head-row">
@@ -231,7 +235,6 @@ function CaseView({ c }: { c: CaseDetail }) {
               ))}
             </div>
           </section>
-          <CaseStatusChip status={c.status} source={c.statusSource} />
         </aside>
       </div>
       {adding && (

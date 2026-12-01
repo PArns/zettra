@@ -616,6 +616,7 @@ function SystemCard({ d }: { d: DashboardData }) {
     ['ocr', 'zia.system.roles.ocr'],
     ['asr', 'zia.system.roles.asr'],
   ];
+  const connected = roles.filter(([role]) => d.models[role].configured);
   return (
     <div className="glass card span-12">
       <div className="card-head">
@@ -627,20 +628,16 @@ function SystemCard({ d }: { d: DashboardData }) {
           {t('zia.system.insightsLink')} <ArrowRight size={12} />
         </button>
       </div>
-      <div className="model-grid four">
-        {roles.map(([role, label]) => {
-          const m = d.models[role];
-          return (
-            <div key={role} className="model" title={m.url ?? t('zia.system.notConfigured')}>
-              <span className={`led ${m.configured ? 'on' : ''}`} />
-              <div style={{ minWidth: 0 }}>
-                {t(label)}
-                <div className="name">{m.configured ? (m.cloud ? t('zia.system.cloud', { model: m.model ?? '' }) : m.model) : t('zia.system.notConnected')}</div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      {/* One plain sentence instead of four jargon tiles. */}
+      <p className="sys-status">
+        <span className={`led ${connected.length ? 'on' : ''}`} aria-hidden="true" />
+        {connected.length === 0
+          ? t('zia.system.rulesOnly')
+          : t('zia.system.connected', { list: connected.map(([, label]) => t(label)).join(', ') })}
+        <button type="button" className="more" onClick={() => navigate('/admin')}>
+          {t('zia.system.setup')} <ArrowRight size={12} />
+        </button>
+      </p>
       <div className="sys-line">
         <span>
           {t('zia.system.counts', {

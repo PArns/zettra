@@ -125,6 +125,12 @@ export const de = {
       agentTask: 'Aufgabe von einem Agenten',
     },
   },
+  notFound: {
+    title: 'Seite nicht gefunden',
+    lead: 'Diese Adresse gibt es (nicht mehr). Vielleicht hilft die Suche.',
+    home: 'Zur Startseite',
+    search: 'Suchen (/)',
+  },
   fab: {
     remember: 'Merk dir …',
     rememberDesc: 'Etwas, das Zia über dich wissen soll',
@@ -163,6 +169,9 @@ export const de = {
     back: 'Zum Briefkasten',
   },
   nav: {
+    breadcrumb: 'Pfad',
+    settings: 'Einstellungen',
+    skip: 'Zum Inhalt springen',
     memory: 'Gedächtnis',
     search: 'Suchen',
     zia: 'Zia',
@@ -173,7 +182,7 @@ export const de = {
     moreTopics: { one: '+ 1 weiteres ohne Dokumente', other: '+ {count} weitere ohne Dokumente' },
     sectionZia: 'Zia',
     insights: 'Lernkurve',
-    connections: 'Verbindungen',
+    connections: 'Konten & Kalender',
     domainsSetup: 'Bereiche & Lernquellen',
     sectionDebug: 'Debug',
     debug: 'Pipeline & Modelle',
@@ -313,6 +322,9 @@ export const de = {
       },
     },
     system: {
+      rulesOnly: 'Zia arbeitet mit Regeln – KI-Modelle sind nicht verbunden.',
+      connected: 'KI verbunden: {list}.',
+      setup: 'Einrichten',
       title: 'System',
       insightsLink: 'Lernkurve',
       roles: {
@@ -371,6 +383,7 @@ export const de = {
     allDone: 'Alles geprüft. 🎉',
   },
   search: {
+    hits: { one: '1 Treffer', other: '{count} Treffer' },
     placeholder: 'Suchen …',
     summary: { one: '1 Treffer · {ms} ms', other: '{count} Treffer · {ms} ms' },
     signals: 'Signale: {list}',
@@ -431,6 +444,9 @@ export const de = {
     ms: '{ms} ms',
   },
   node: {
+    confirmAllFields: { one: 'Feld bestätigen', other: 'Alle {count} Felder bestätigen' },
+    moreFields: { one: 'Weiteres Feld (1)', other: 'Weitere Felder ({count})' },
+    fromNode: 'Eintrag',
     deleted: 'Gelöscht',
     undo: 'Rückgängig',
     restored: 'Wiederhergestellt',
@@ -500,7 +516,7 @@ export const de = {
     },
   },
   connections: {
-    title: 'Verbindungen',
+    title: 'Konten & Kalender',
     lead: 'Postfächer und Kalender, die Zia automatisch einliest. Jedes Konto kann einem oder mehreren Bereichen zugeordnet werden.',
     googleConnected: 'Google-Konto verbunden – erster Sync läuft.',
     googleError: 'Google-Verbindung fehlgeschlagen: {message}',

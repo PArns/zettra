@@ -55,7 +55,7 @@ export function Fab() {
         <div className="fab-sheet" role="dialog" aria-label={t('fab.label')}>
           {mode === 'menu' && (
             <div className="fab-menu" role="menu">
-              <FabItem i={0} icon={StickyNote} label={t('fab.note')} desc={t('fab.noteDesc')} kbd="N" onClick={() => setMode('note')} />
+              <FabItem i={0} icon={StickyNote} label={t('fab.note')} desc={t('fab.noteDesc')} kbd="n" onClick={() => setMode('note')} />
               <FabItem i={1} icon={Brain} label={t('fab.remember')} desc={t('fab.rememberDesc')} onClick={() => setMode('remember')} />
               <FabItem i={2} icon={Upload} label={t('fab.upload')} desc={t('fab.uploadDesc')} onClick={() => setMode('upload')} />
               <FabItem

@@ -116,10 +116,13 @@ export function CalendarPage() {
       ? new Intl.DateTimeFormat(tag, { month: 'long', year: 'numeric' }).format(parseYmd(anchor))
       : view === 'week'
         ? `${new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short' }).format(parseYmd(from))} – ${new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short', year: 'numeric' }).format(parseYmd(to))}`
-        : `${new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short' }).format(parseYmd(from))} – ${new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short' }).format(parseYmd(to))}`;
+        : `${new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short' }).format(parseYmd(from))} – ${new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short', year: 'numeric' }).format(parseYmd(to))}`;
   const weekdays = Array.from({ length: 7 }, (_, i) => new Intl.DateTimeFormat(tag, { weekday: 'short' }).format(parseYmd(addDays(startOfWeek(today()), i))));
 
-  const days = Array.from({ length: view === 'month' ? 42 : view === 'week' ? 7 : 31 }, (_, i) => addDays(from, i));
+  // A month shows only the weeks it touches (4–6), not always six.
+  const monthEnd = addDays(startOfMonth(addMonths(anchor, 1)), -1);
+  const monthSpan = Math.round((parseYmd(monthEnd).getTime() - parseYmd(from).getTime()) / 86_400_000) + 1;
+  const days = Array.from({ length: view === 'month' ? Math.ceil(monthSpan / 7) * 7 : view === 'week' ? 7 : 31 }, (_, i) => addDays(from, i));
   const now = today();
 
   return (

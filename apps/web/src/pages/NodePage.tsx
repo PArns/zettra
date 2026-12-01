@@ -3,6 +3,7 @@ import {
   Briefcase,
   Calendar,
   Check,
+  ChevronDown,
   ChevronRight,
   Clock,
   Hash,
@@ -26,6 +27,7 @@ import { domainColor, useDomain } from '../components/domain';
 import { api, type EdgeView, type Field, type NodeDetail } from '../api';
 import { useDropActions } from '../components/drop';
 import { GraphMap } from '../components/GraphMap';
+import { Breadcrumb } from '../components/Breadcrumb';
 import { LinkPicker } from '../components/LinkPicker';
 import { useDeleteNode } from '../components/useDeleteNode';
 import { NewCaseButton } from '../components/cases';
@@ -68,13 +70,16 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
   const TypeIcon = iconFor(d.node.type, d.node.content_kind ?? null);
 
   const del = useDeleteNode({ returnTo: '/inbox' });
+  // Pipeline details are for operators (or everyone when login is off), or with ?debug.
+  const [params] = useSearchParams();
+  const auth = useQuery({ queryKey: ['auth'], queryFn: api.authStatus, staleTime: 60_000, retry: false });
+  const isOperator = !auth.data?.authEnabled || !!auth.data?.user?.superadmin || params.has('debug');
+  // The summary is only worth a card when it is not just the start of the raw text again.
+  const flat = (x: string) => x.replace(/\s+/g, ' ').trim();
+  const realSummary = !!d.node.summary && !flat(d.pages.map((pg) => pg.text).join(' ')).startsWith(flat(d.node.summary).slice(0, 60));
   return (
     <div className={`page wide node-page drop-target ${drop.over ? 'drop-over page-drop' : ''}`} {...drop.props}>
-      <div className="breadcrumb">
-        <Link to="/inbox">{t('nav.inbox')}</Link>
-        <ChevronRight size={14} />
-        <span>{typeLabel(d.node.type)}</span>
-      </div>
+      <Breadcrumb title={d.node.title ?? t('common.untitled')} fallback={{ label: t('nav.inbox'), to: '/inbox' }} />
       <header className="page-head">
         <span className="page-icon">
           <TypeIcon />
@@ -118,13 +123,7 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
       <SecurityBanner d={d} />
       {d.node.type === 'event' && <EventPanel d={d} />}
       {d.node.type === 'email' && d.node.mail_class !== undefined && <MailClassPanel d={d} />}
-      <Properties d={d} />
-      {d.node.summary && !isEntity && (
-        <div className="summary-box">
-          <Sparkles size={16} />
-          <div>{d.node.summary}</div>
-        </div>
-      )}
+      {isEntity && <Properties d={d} />}
 
       <Track className="tabs" role="tablist">
         {!isEntity && (
@@ -135,13 +134,28 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
         <button role="tab" aria-selected={tab === 'links' || isEntity} className={`tab ${tab === 'links' || isEntity ? 'active' : ''}`} onClick={() => setTab('links')}>
           {t('node.tabs.links')} <span className="faint tabular">{d.edges.length}</span>
         </button>
-        {!isEntity && (
+        {!isEntity && isOperator && (
           <button role="tab" aria-selected={tab === 'debug'} className={`tab ${tab === 'debug' ? 'active' : ''}`} onClick={() => setTab('debug')}>
             {t('node.tabs.debug')}
           </button>
         )}
       </Track>
-      {isEntity || tab === 'links' ? <Connections edges={d.edges} rootId={d.node.id} /> : tab === 'content' ? <Content d={d} /> : <Debug d={d} />}
+      {isEntity || tab === 'links' ? (
+        <Connections edges={d.edges} rootId={d.node.id} />
+      ) : tab === 'debug' && isOperator ? (
+        <Debug d={d} />
+      ) : (
+        <>
+          <Properties d={d} />
+          {realSummary && (
+            <div className="summary-box">
+              <Sparkles size={16} />
+              <div>{d.node.summary}</div>
+            </div>
+          )}
+          <Content d={d} />
+        </>
+      )}
     </div>
   );
 }
@@ -195,6 +209,8 @@ function Properties({ d }: { d: NodeDetail }) {
       void refresh();
     },
   });
+  // Touch screens show a field's actions after a tap on the row.
+  const [openField, setOpenField] = useState<string | null>(null);
   const fieldReview = useMutation({
     mutationFn: ({ id, verdict, value }: { id: string; verdict: 'confirmed' | 'rejected' | 'corrected'; value?: { text?: string; num?: number; date?: string } }) =>
       api.reviewField(id, verdict, value),
@@ -213,6 +229,47 @@ function Properties({ d }: { d: NodeDetail }) {
     const value = f.value_date ? { date: input.trim() } : f.value_num !== null ? { num: Number(input.replace(',', '.')) } : { text: input.trim() };
     fieldReview.mutate({ id: f.id, verdict: 'corrected', value });
   };
+
+  const fieldRow = (f: Field) => (
+    <div className={`prop ${openField === f.id ? 'open' : ''}`} key={f.id} onClick={() => setOpenField(f.id)}>
+      <div className="prop-key" title={f.key}>
+        <span className={`dot ${f.review}`} /> {fieldLabel(f.key)}
+      </div>
+      <div className="prop-value" title={`${originLabel(f.origin)} · ${confidenceLabel(f.confidence)}${f.evidence?.[0]?.quote ? ` · ${t('common.quote', { text: f.evidence[0].quote })}` : ''}`}>
+        <span style={f.review === 'rejected' ? { textDecoration: 'line-through', opacity: 0.5 } : undefined}>{fieldValue(f)}</span>
+        {f.review === 'unreviewed' && <span className="faint" style={{ fontSize: 12 }}>{confidenceLabel(f.confidence)}</span>}
+        {f.review === 'corrected' && <span className="faint" style={{ fontSize: 12 }}>{t('node.corrected')}</span>}
+        <span className="actions">
+          {f.review === 'unreviewed' && (
+            <>
+              <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => fieldReview.mutate({ id: f.id, verdict: 'confirmed' })}>
+                <Check />
+              </button>
+              <button className="icon-btn no" title={t('common.wrong')} aria-label={t('common.wrong')} onClick={() => fieldReview.mutate({ id: f.id, verdict: 'rejected' })}>
+                <X />
+              </button>
+            </>
+          )}
+          <button className="icon-btn" title={t('node.correct')} aria-label={t('node.correct')} onClick={() => correct(f)}>
+            <Pencil />
+          </button>
+        </span>
+      </div>
+    </div>
+  );
+  // Fields that only repeat a value shown above (Betrag / Pro Monat / Wiederkehrend) fold away.
+  const seen = new Set<string>();
+  const primary: Field[] = [];
+  const repeats: Field[] = [];
+  for (const f of d.fields) {
+    const v = `${fieldValue(f)}`;
+    if (f.review !== 'rejected' && seen.has(v)) repeats.push(f);
+    else {
+      seen.add(v);
+      primary.push(f);
+    }
+  }
+  const unreviewed = d.fields.filter((f) => f.review === 'unreviewed');
 
   const pill = (e: EdgeView, cls: string) => (
     <span key={e.id} className={`pill ${cls} ${e.review}`} title={`${originLabel(e.origin)} · ${confidenceLabel(e.confidence)} · ${e.review}`}>
@@ -239,8 +296,10 @@ function Properties({ d }: { d: NodeDetail }) {
             <QrCode /> {t('node.props.pay')}
           </div>
           <div className="prop-value">
-            <details>
-              <summary>{t('node.props.showGiro')}</summary>
+            <details className="giro">
+              <summary>
+                {t('node.props.showGiro')} <ChevronDown />
+              </summary>
               <img src={`/api/nodes/${d.node.id}/girocode.svg`} alt="GiroCode" className="girocode" />
             </details>
           </div>
@@ -292,33 +351,25 @@ function Properties({ d }: { d: NodeDetail }) {
           <div className="prop-value">{people.map((e) => pill(e, 'person'))}</div>
         </div>
       )}
-      {d.fields.map((f) => (
-        <div className="prop" key={f.id}>
-          <div className="prop-key" title={f.key}>
-            <span className={`dot ${f.review}`} /> {fieldLabel(f.key)}
-          </div>
-          <div className="prop-value" title={`${originLabel(f.origin)} · ${confidenceLabel(f.confidence)}${f.evidence?.[0]?.quote ? ` · ${t('common.quote', { text: f.evidence[0].quote })}` : ''}`}>
-            <span style={f.review === 'rejected' ? { textDecoration: 'line-through', opacity: 0.5 } : undefined}>{fieldValue(f)}</span>
-            {f.review === 'unreviewed' && <span className="faint" style={{ fontSize: 12 }}>{confidenceLabel(f.confidence)}</span>}
-            {f.review === 'corrected' && <span className="faint" style={{ fontSize: 12 }}>{t('node.corrected')}</span>}
-            <span className="actions">
-              {f.review === 'unreviewed' && (
-                <>
-                  <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => fieldReview.mutate({ id: f.id, verdict: 'confirmed' })}>
-                    <Check />
-                  </button>
-                  <button className="icon-btn no" title={t('common.wrong')} aria-label={t('common.wrong')} onClick={() => fieldReview.mutate({ id: f.id, verdict: 'rejected' })}>
-                    <X />
-                  </button>
-                </>
-              )}
-              <button className="icon-btn" title={t('node.correct')} aria-label={t('node.correct')} onClick={() => correct(f)}>
-                <Pencil />
-              </button>
-            </span>
+      {unreviewed.length > 1 && (
+        <div className="prop">
+          <div className="prop-key" />
+          <div className="prop-value">
+            <button type="button" className="btn sm" onClick={() => unreviewed.forEach((f) => fieldReview.mutate({ id: f.id, verdict: 'confirmed' }))}>
+              <Check /> {t('node.confirmAllFields', { count: unreviewed.length })}
+            </button>
           </div>
         </div>
-      ))}
+      )}
+      <div className="props fields-grid">{primary.map(fieldRow)}</div>
+      {repeats.length > 0 && (
+        <details className="more-fields">
+          <summary>
+            {t('node.moreFields', { count: repeats.length })} <ChevronDown />
+          </summary>
+          <div className="props fields-grid">{repeats.map(fieldRow)}</div>
+        </details>
+      )}
     </div>
   );
 }

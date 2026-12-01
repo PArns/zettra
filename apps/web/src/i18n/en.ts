@@ -121,6 +121,12 @@ export const en: Messages = {
       agentTask: 'Task created by an agent',
     },
   },
+  notFound: {
+    title: 'Page not found',
+    lead: 'This address does not exist (any more). The search may help.',
+    home: 'Go to start',
+    search: 'Search (/)',
+  },
   fab: {
     remember: 'Remember …',
     rememberDesc: 'Something Zia should know about you',
@@ -159,6 +165,9 @@ export const en: Messages = {
     back: 'To the inbox',
   },
   nav: {
+    breadcrumb: 'Breadcrumb',
+    settings: 'Settings',
+    skip: 'Skip to content',
     memory: 'Memory',
     search: 'Search',
     zia: 'Zia',
@@ -169,7 +178,7 @@ export const en: Messages = {
     moreTopics: { one: '+ 1 more without documents', other: '+ {count} more without documents' },
     sectionZia: 'Zia',
     insights: 'Learning curve',
-    connections: 'Connections',
+    connections: 'Accounts & calendars',
     domainsSetup: 'Domains & learning sources',
     sectionDebug: 'Debug',
     debug: 'Pipeline & models',
@@ -309,6 +318,9 @@ export const en: Messages = {
       },
     },
     system: {
+      rulesOnly: 'Zia works with rules – no AI models are connected.',
+      connected: 'AI connected: {list}.',
+      setup: 'Set up',
       title: 'System',
       insightsLink: 'Learning curve',
       roles: {
@@ -367,6 +379,7 @@ export const en: Messages = {
     allDone: 'All reviewed. 🎉',
   },
   search: {
+    hits: { one: '1 result', other: '{count} results' },
     placeholder: 'Search …',
     summary: { one: '1 hit · {ms} ms', other: '{count} hits · {ms} ms' },
     signals: 'Signals: {list}',
@@ -427,6 +440,9 @@ export const en: Messages = {
     ms: '{ms} ms',
   },
   node: {
+    confirmAllFields: { one: 'Confirm field', other: 'Confirm all {count} fields' },
+    moreFields: { one: 'More fields (1)', other: 'More fields ({count})' },
+    fromNode: 'Entry',
     deleted: 'Deleted',
     undo: 'Undo',
     restored: 'Restored',
@@ -496,7 +512,7 @@ export const en: Messages = {
     },
   },
   connections: {
-    title: 'Connections',
+    title: 'Accounts & calendars',
     lead: 'Mailboxes and calendars that Zia reads automatically. Each account can be assigned to one or more domains.',
     googleConnected: 'Google account connected – first sync is running.',
     googleError: 'Google connection failed: {message}',
