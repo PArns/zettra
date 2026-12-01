@@ -8,14 +8,37 @@ import { zoomAt } from './math';
 export function ImageViewer({ url, alt }: { url: string; alt: string }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  // The box takes the image's own aspect ratio (4:3 until it loads), capped by the viewer height,
+  // so there is no letterbox; it never grows past the image's natural width.
+  // The size is remembered per file, so a second visit has the right box from the first paint.
+  const [size, setSize] = useState<{ w: number; h: number } | null>(() => readSize(url));
+  const style = { '--ar': size ? size.w / size.h : 4 / 3, '--nw': size ? `${size.w}px` : '100%' } as React.CSSProperties;
   return (
     <>
-      <button type="button" className="dv-box dv-image" title={t('viewer.openImage')} aria-label={t('viewer.openImage')} onClick={() => setOpen(true)}>
-        <img src={url} alt={alt} draggable={false} />
+      <button type="button" className="dv-box dv-image" style={style} title={t('viewer.openImage')} aria-label={t('viewer.openImage')} onClick={() => setOpen(true)}>
+        <img src={url} alt={alt} draggable={false} onLoad={(e) => setSize(writeSize(url, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight))} />
       </button>
       {open && <Lightbox url={url} alt={alt} onClose={() => setOpen(false)} />}
     </>
   );
+}
+
+const SIZE_KEY = 'zettra.imgSize:';
+function readSize(url: string): { w: number; h: number } | null {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(SIZE_KEY + url) ?? 'null') as { w: number; h: number } | null;
+    return v && v.w > 0 && v.h > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
+function writeSize(url: string, w: number, h: number) {
+  try {
+    sessionStorage.setItem(SIZE_KEY + url, JSON.stringify({ w, h }));
+  } catch {
+    /* storage blocked */
+  }
+  return { w, h };
 }
 
 type View = { scale: number; x: number; y: number };
@@ -29,6 +52,18 @@ function Lightbox({ url, alt, onClose }: { url: string; alt: string; onClose: ()
   viewRef.current = view;
   const stage = useRef<HTMLDivElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
+  // How large the fitted image is against its natural size, so the label shows the real scale.
+  const img = useRef<HTMLImageElement>(null);
+  const [fit, setFit] = useState(1);
+  const measure = () => {
+    const el = img.current;
+    if (el?.naturalWidth) setFit(el.offsetWidth / el.naturalWidth);
+  };
+  useEffect(() => {
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [rot]);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<{ view: View; d: number; mid: { x: number; y: number } } | null>(null);
 
@@ -111,14 +146,14 @@ function Lightbox({ url, alt, onClose }: { url: string; alt: string; onClose: ()
       <div className="dv-lightbox" role="dialog" aria-modal="true" aria-label={alt}>
         <div className="dv-lightbox-bar dv-bar">
           {tool(t('viewer.zoomOut'), ZoomOut, () => zoomBy(0.8))}
-          <span className="dv-zoom tabular">{Math.round(view.scale * 100)} %</span>
+          <span className="dv-zoom tabular">{Math.round(view.scale * fit * 100)} %</span>
           {tool(t('viewer.zoomIn'), ZoomIn, () => zoomBy(1.25))}
           {tool(t('viewer.rotate'), RotateCw, () => setRot((r) => (r + 90) % 360))}
           {tool(t('viewer.reset'), Undo2, reset)}
           <a className="icon-btn" href={url} download title={t('viewer.download')} aria-label={t('viewer.download')}>
             <Download />
           </a>
-          <span className="dv-spacer" />
+          <span className="dv-sep" />
           {tool(t('viewer.close'), X, onClose, closeBtn)}
         </div>
         <div
@@ -135,9 +170,11 @@ function Lightbox({ url, alt, onClose }: { url: string; alt: string; onClose: ()
           onClick={(e) => e.target === e.currentTarget && view.scale === 1 && onClose()}
         >
           <img
+            ref={img}
             src={url}
             alt={alt}
             draggable={false}
+            onLoad={measure}
             className={rot % 180 ? 'rot' : undefined}
             style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale}) rotate(${rot}deg)`, cursor: view.scale > 1 ? 'grab' : 'zoom-in' }}
           />

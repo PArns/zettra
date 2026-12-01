@@ -90,7 +90,10 @@ export function DocumentViewer({ d, hl, text }: { d: NodeDetail; hl: string | nu
   if (kind === 'none' && files.length === 0 && activeId === d.node.id) return <>{text}</>;
 
   const big = kind === 'pdf' || kind === 'image' || kind === 'video' || kind === 'csv';
-  const effective: Layout = !big ? 'stacked' : layout === 'split' && !wide ? 'stacked' : layout;
+  // Nothing to read beside it (a photo): the original takes the full width.
+  const noText = !!active && active.pages.every((p) => !p.text.trim());
+  const canSplit = wide && !noText;
+  const effective: Layout = !big ? 'stacked' : layout === 'split' && !canSplit ? 'stacked' : layout;
   const name = active?.node.original_name ?? active?.node.title ?? t('node.original');
 
   return (
@@ -114,7 +117,7 @@ export function DocumentViewer({ d, hl, text }: { d: NodeDetail; hl: string | nu
           )}
           {big && (
             <Track className="segmented dv-layout" role="group" aria-label={t('viewer.view')}>
-              {wide && (
+              {canSplit && (
                 <button type="button" className={effective === 'split' ? 'on' : ''} aria-pressed={effective === 'split'} title={t('viewer.layoutSplit')} aria-label={t('viewer.layoutSplit')} onClick={() => pick('split')}>
                   <Columns2 size={14} />
                 </button>
