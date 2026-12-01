@@ -39,6 +39,8 @@ export interface SessionUser {
   role: string;
   /** Platform operator: may use the super-admin API with this session. */
   superadmin: boolean;
+  /** The person's language (null = follow the browser). */
+  locale: 'de' | 'en' | null;
 }
 
 /** True until the first account has a password (first-run setup). */
@@ -161,7 +163,7 @@ export async function sessionUser(ctx: AppContext, token: string | undefined): P
     return undefined;
   }
   const user = await withTenant(ctx.db, s.tenant_id, async (tx) => {
-    const u = await tx.selectFrom('app_user').select(['id', 'email', 'display_name', 'role']).where('id', '=', s.user_id).executeTakeFirst();
+    const u = await tx.selectFrom('app_user').select(['id', 'email', 'display_name', 'role', 'locale']).where('id', '=', s.user_id).executeTakeFirst();
     const space = await tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirst();
     return u && space ? { u, spaceId: space.id } : undefined;
   });
@@ -180,6 +182,7 @@ export async function sessionUser(ctx: AppContext, token: string | undefined): P
     displayName: user.u.display_name,
     role: user.u.role,
     superadmin: s.is_superadmin === true,
+    locale: user.u.locale === 'de' || user.u.locale === 'en' ? user.u.locale : null,
   };
 }
 
@@ -315,4 +318,18 @@ export async function listPeople(ctx: AppContext, actor: Actor) {
 export async function setSuperadmin(ctx: AppContext, email: string, on: boolean): Promise<boolean> {
   const r = await ctx.db.updateTable('credential').set({ is_superadmin: on }).where('email', '=', email.trim().toLowerCase()).executeTakeFirst();
   return Number(r.numUpdatedRows) === 1;
+}
+
+/** The person's own settings: name and language. */
+export async function updateProfile(ctx: AppContext, actor: Actor, patch: { displayName?: string; locale?: 'de' | 'en' | null }): Promise<void> {
+  await withTenant(ctx.db, actor.tenantId, (tx) =>
+    tx
+      .updateTable('app_user')
+      .set({
+        ...(patch.displayName !== undefined ? { display_name: patch.displayName } : {}),
+        ...(patch.locale !== undefined ? { locale: patch.locale } : {}),
+      })
+      .where('id', '=', actor.userId)
+      .execute(),
+  );
 }

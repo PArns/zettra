@@ -27,6 +27,7 @@ export interface AppUserTable {
   role: Generated<string>;
   created_at: DefaultTimestamp;
   last_login_at: Timestamp | null;
+  locale: string | null;
 }
 
 export interface CredentialTable {

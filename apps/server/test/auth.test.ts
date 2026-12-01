@@ -47,6 +47,15 @@ describe('login', () => {
     expect((await api().request('/api/auth/setup', json({ code: CODE, email: 'eve@example.org', password: 'another long password' }))).status).toBe(404);
   });
 
+  it('the language is a user setting: saved per person, used for generated text on every device', async () => {
+    expect((await api().request('/api/account/profile', { method: 'PATCH', headers: { 'content-type': 'application/json', cookie: owner }, body: JSON.stringify({ locale: 'en' }) })).status).toBe(200);
+    const me = (await (await api().request('/api/auth/status', { headers: { cookie: owner } })).json()) as { user: { locale: string } };
+    expect(me.user.locale).toBe('en');
+    const brief = (await (await api().request('/api/brief', { headers: { cookie: owner, 'accept-language': 'de-DE' } })).json()) as { text: string };
+    expect(brief.text).toMatch(/Today is/);
+    await api().request('/api/account/profile', { method: 'PATCH', headers: { 'content-type': 'application/json', cookie: owner }, body: JSON.stringify({ locale: null }) });
+  });
+
   it('a session acts as its user; logout ends it', async () => {
     expect((await api().request('/api/tasks', { headers: { cookie: owner } })).status).toBe(200);
     const me = (await (await api().request('/api/auth/status', { headers: { cookie: owner } })).json()) as { user: { email: string; role: string } };
