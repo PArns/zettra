@@ -20,7 +20,7 @@ decision is applied automatically and can be corrected in the UI ("automatic fir
 | Paper-to-action | Invoices → pay task with **GiroCode** (scan with your banking app), authority letters → respond, contracts → "cancel or keep?" before the notice deadline (+ cancellation letter draft), appointments from mails; understands "zu zahlen bis", "sofort/heute fällig", "zahlbar innerhalb von 14 Tagen" |
 | Linking & tagging | Organisation nodes from letterheads, documents sharing contract/customer/invoice numbers or file references are linked with evidence, people/orgs mentioned in text, tags — all reviewable, rejected links never come back |
 | Life domains | Privat / Arbeit / Verein / custom — onboarding asks for your domains and then for **learning sources** (frequent sender domains, organisations, people, tags); classification learns from the graph and re-sorts related items when you correct one; whole workspace filterable per domain |
-| MCP | `/mcp` (streamable HTTP, bearer token): ask, search, get_node, neighbors, attention, tasks, add_note, propose_link/propose_tag (agent suggestions land in the review queue), domains, set_domain |
+| MCP | `/mcp` (streamable HTTP, bearer token), read + write — see [MCP tools](#mcp-tools) |
 | Learning curve | Precision per link kind, field and agent from your confirmations/corrections; weekly feedback |
 | Briefkasten | Web upload / drag & drop anywhere, watched folder (scanner), notes, e-mail files with attachments |
 | Extraction | Text, HTML, PDF text layer, e-mail; images → vision OCR, audio → transcription when a model is connected |
@@ -60,6 +60,17 @@ with the header `Authorization: Bearer <MCP_TOKEN>`. For Claude Code:
 ```bash
 claude mcp add --transport http zettra http://localhost:4000/mcp --header "Authorization: Bearer $MCP_TOKEN"
 ```
+
+#### MCP tools
+
+| Kind | Tools |
+|---|---|
+| Read | `ask` (cited answers; amounts/dates from typed fields), `search`, `get_node`, `neighbors`, `timeline`, `attention`, `list_tasks`, `upcoming_events`, `ledger`, `contracts`, `domains`, `review_queue`; resource `zettra://node/{id}` |
+| Write — new content (stored directly) | `add_note`, `upload_document` (base64, runs the full pipeline), `add_event_note` (notes linked to a calendar event), `create_task` (optional due date + node), `update_task` / `complete_task` (done, dismiss, snooze, rename) |
+| Write — statements about existing content (review queue) | `propose_link`, `propose_tag`, `propose_field` (typed fact), `set_domain`, `review_link` (only on explicit user request) |
+
+Every agent write is `origin = 'agent'` and `unreviewed`; values or connections the user rejected
+before are never re-created.
 
 ## Architecture
 

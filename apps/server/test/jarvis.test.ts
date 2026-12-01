@@ -231,4 +231,59 @@ describe('MCP endpoint', () => {
     const edge = (await edgesOf(invoiceId)).find((e) => e.kind === 'invoice_for')!;
     expect([edge.origin, edge.review]).toEqual(['agent', 'unreviewed']);
   });
+
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const r = (await (await call({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } })).json()) as {
+      result: { content: Array<{ text: string }>; isError?: boolean };
+    };
+    const raw = r.result.content[0]!.text;
+    let value: unknown = raw;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      /* plain text */
+    }
+    return { value, isError: r.result.isError === true };
+  };
+
+  it('writes: creates tasks, uploads documents and proposes typed facts (agent-origin, unreviewed)', async () => {
+    const due = isoIn(3).toISOString().slice(0, 10);
+    const created = await tool('create_task', { title: 'Steuerberater anrufen', due, forNode: invoiceId, agent: 'claude' });
+    const taskId = (created.value as { taskId: string }).taskId;
+    const task = (await openTasks(ctx, actor)).find((t) => t.id === taskId)!;
+    expect([task.title, task.due, task.bucket, task.docId]).toEqual(['Steuerberater anrufen', due, 'week', invoiceId]);
+    const dueEdge = (await edgesOf(taskId)).find((e) => e.kind === 'due_for')!;
+    expect([dueEdge.origin, dueEdge.review]).toEqual(['agent', 'unreviewed']);
+
+    expect((await tool('update_task', { id: taskId, snoozeDays: 10 })).value).toBe('ok');
+    expect((await openTasks(ctx, actor)).some((t) => t.id === taskId)).toBe(false);
+    expect((await tool('update_task', { id: taskId })).isError).toBe(true);
+
+    const up = await tool('upload_document', { filename: 'agent.txt', contentBase64: Buffer.from('Notiz vom Agenten: Reifenwechsel im Oktober.').toString('base64') });
+    const upId = (up.value as { nodeId: string }).nodeId;
+    await runPipeline(ctx, actor.tenantId, upId);
+    expect((await getNode(ctx, actor, upId))!.node.source).toBe('mcp');
+
+    const proposed = await tool('propose_field', { id: invoiceId, key: 'customer_number', text: 'K-4711', reason: 'from the letterhead' });
+    expect(proposed.value).toBe('proposed');
+    const field = (await getNode(ctx, actor, invoiceId))!.fields.find((f) => f.key === 'customer_number' && f.value_text === 'K-4711')!;
+    expect([field.origin, field.review]).toEqual(['agent', 'unreviewed']);
+    expect((await tool('propose_field', { id: invoiceId, key: 'customer_number', text: 'K-4711' })).value).toBe('value already present');
+    expect((await tool('propose_field', { id: invoiceId, key: 'amount', text: 'x', number: 3 })).isError).toBe(true);
+
+    // A value the user rejected is not re-created by an agent (invariant 4).
+    await ctx.db.transaction().execute(async (tx) => {
+      await tx.updateTable('node_field').set({ review: 'rejected' }).where('id', '=', field.id).execute();
+    });
+    expect(String((await tool('propose_field', { id: invoiceId, key: 'customer_number', text: 'K-4711' })).value)).toContain('rejected');
+  });
+
+  it('reads: ledger, contracts and timeline', async () => {
+    const l = (await tool('ledger', {})).value as { monthlyTotal: number };
+    expect(l.monthlyTotal).toBeGreaterThan(0);
+    expect(Array.isArray((await tool('contracts', {})).value)).toBe(true);
+    const t = (await tool('timeline', { from: '2000-01-01', to: '2100-01-01' })).value as Array<{ id: string }>;
+    expect(t.some((n) => n.id === invoiceId)).toBe(true);
+    expect(Array.isArray((await tool('upcoming_events', { days: 14 })).value)).toBe(true);
+  });
 });

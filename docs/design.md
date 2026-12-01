@@ -618,6 +618,19 @@ MCP server (streamable HTTP, OAuth/token auth) exposes:
 Resources: `zettra://node/{id}`, `zettra://blob/{sha256}`. The REST API mirrors the same
 operations; one Zod schema source generates REST validation, MCP tool schemas and the UI client.
 
+**As built (v0.3 of the MCP server):** the `tag`/`link` "user-level writes" above were dropped in
+favour of invariant 13 — an agent is never the user. Write tools split into two classes:
+
+- *New content* the agent authors is stored directly and runs the normal pipeline: `add_note`,
+  `upload_document` (base64), `add_event_note` (note + `notes_of` edge to an event),
+  `create_task` (task node, optional due date and `due_for` edge), `update_task`.
+- *Statements about existing content* are proposals: `propose_link`, `propose_tag`,
+  `propose_field` (typed `node_field`, exactly one of text/number/date), `set_domain`.
+
+Every edge/field an agent writes is `origin = 'agent'`, `unreviewed`; a previously rejected
+pair/value is reported back instead of being re-created (invariant 4). Read tools added beyond the
+table: `attention`, `list_tasks`, `upcoming_events`, `ledger`, `contracts`, `domains`.
+
 ---
 
 ## 11. Mail & calendar sync
