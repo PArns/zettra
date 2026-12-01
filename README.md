@@ -165,6 +165,23 @@ pnpm dev
 ```
 
 API on <http://127.0.0.1:4000>, UI with hot reload on <http://localhost:5173>.
+
+Demo data (invoices, contracts, a tax notice, mails incl. a newsletter and a phishing mail, meeting
+notes — dated relative to today; runs once, `--force` adds it again):
+
+```bash
+pnpm --filter @zettra/server seed
+```
+
+Integration tests use `TEST_DATABASE_URL` (default `postgres://postgres@localhost:5432/postgres`)
+and create one database per test file.
+
+### Languages
+
+The UI is German and English. Text the server writes — the briefing, Ask answers, task titles,
+names of built-in domains and topics — follows the `x-zettra-locale` header the UI sends (else
+`Accept-Language`). Machine-made task titles keep their parameters and are rendered per request;
+titles you edit stay as written. Document content is never translated.
 Environment variables: see `.env.example` and `apps/server/src/config.ts`.
 
 ```bash

@@ -17,3 +17,4 @@ export * from './calendar.js';
 export * from './meeting.js';
 export * from './security.js';
 export * from './mail-class.js';
+export * from './locale.js';

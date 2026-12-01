@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "migrate": "tsx src/cli/migrate.ts",
-    "bench": "tsx src/cli/bench.ts"
+    "bench": "tsx src/cli/bench.ts",
+    "seed": "tsx src/cli/seed.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.15.0",

@@ -1,4 +1,5 @@
-import { buildGiroCode, cancellationLetter } from '@zettra/core';
+import { actionTitle, buildGiroCode, cancellationLetter, type ActionTitleKind, type ActionTitleParams, type Locale } from '@zettra/core';
+import { formats, messages } from '../i18n.js';
 import { sql } from 'kysely';
 import QRCode from 'qrcode';
 import type { Actor, AppContext } from '../context.js';
@@ -12,6 +13,16 @@ import { upcomingEvents } from '../connectors/calendar.js';
  */
 
 export type Bucket = 'overdue' | 'today' | 'week' | 'later' | 'undated';
+
+/**
+ * A machine-made task title in the requested language, rebuilt from its stored parameters; titles
+ * the user edited (or tasks without parameters) are shown as stored.
+ */
+export function taskTitle(stored: string, props: Record<string, unknown>, locale: Locale): string {
+  const params = props.titleParams as ActionTitleParams | undefined;
+  if (!params || props.userEdited || locale === 'de') return stored;
+  return actionTitle(String(props.kind) as ActionTitleKind, params, locale);
+}
 
 export interface TaskItem {
   id: string;
@@ -39,7 +50,7 @@ const localToday = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-export async function openTasks(ctx: AppContext, actor: Actor, today = localToday(), domainId?: string): Promise<TaskItem[]> {
+export async function openTasks(ctx: AppContext, actor: Actor, today = localToday(), domainId?: string, locale: Locale = 'de'): Promise<TaskItem[]> {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const rows = await sql<{
       id: string; title: string; occurred_at: Date | null; props: Record<string, unknown>;
@@ -61,7 +72,7 @@ export async function openTasks(ctx: AppContext, actor: Actor, today = localToda
       const due = r.occurred_at ? r.occurred_at.toISOString().slice(0, 10) : null;
       return {
         id: r.id,
-        title: r.title,
+        title: taskTitle(r.title, r.props, locale),
         kind: String(r.props.kind ?? 'todo'),
         due,
         bucket: bucketOf(due, today),
@@ -240,10 +251,10 @@ export async function recentLinks(ctx: AppContext, actor: Actor, limit = 6, doma
   );
 }
 
-export async function attention(ctx: AppContext, actor: Actor, domainId?: string) {
+export async function attention(ctx: AppContext, actor: Actor, domainId?: string, locale: Locale = 'de') {
   const today = localToday();
   const [tasks, money, links, radar, events] = await Promise.all([
-    openTasks(ctx, actor, today, domainId),
+    openTasks(ctx, actor, today, domainId, locale),
     ledger(ctx, actor, domainId),
     recentLinks(ctx, actor, 6, domainId),
     contracts(ctx, actor, domainId),
@@ -259,38 +270,32 @@ export async function attention(ctx: AppContext, actor: Actor, domainId?: string
   return { today, tasks, counts, ledger: money, links, contracts: radar.filter((c) => c.daysLeft !== null && c.daysLeft >= 0 && c.daysLeft <= 90), newToday, events };
 }
 
-const eur = (n: number) => `${n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Euro`;
-const day = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
-
-/** The morning brief — plain German sentences, meant to be read aloud. */
-export async function brief(ctx: AppContext, actor: Actor, domainId?: string) {
-  const a = await attention(ctx, actor, domainId);
+/** The morning brief — plain sentences in the user's language, meant to be read aloud. */
+export async function brief(ctx: AppContext, actor: Actor, domainId?: string, locale: Locale = 'de') {
+  const m = messages(locale);
+  const f = formats(locale);
+  const a = await attention(ctx, actor, domainId, locale);
   const user = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('app_user').select('display_name').where('id', '=', actor.userId).executeTakeFirst());
-  const h = new Date().getHours();
-  const hello = h < 11 ? 'Guten Morgen' : h < 17 ? 'Hallo' : 'Guten Abend';
-  const lines: string[] = [`${hello}${user?.display_name ? `, ${user.display_name}` : ''}. Heute ist ${day(a.today)}.`];
+  const lines: string[] = [`${m.hello(new Date().getHours())}${user?.display_name ? `, ${user.display_name}` : ''}. ${m.todayIs(f.longDay(a.today))}`];
   const list = (items: TaskItem[]) => items.slice(0, 3).map((t) => t.title).join('; ');
   const overdue = a.tasks.filter((t) => t.bucket === 'overdue');
   const todays = a.tasks.filter((t) => t.bucket === 'today');
   const week = a.tasks.filter((t) => t.bucket === 'week');
   const todaysEvents = a.events.filter((e) => e.start.slice(0, 10) === a.today || (e.start <= `${a.today}T23:59` && e.start >= `${a.today}T00:00`));
   if (todaysEvents.length) {
-    const fmt = (e: (typeof todaysEvents)[number]) =>
-      e.all_day ? e.title : `${new Date(e.start).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} ${e.title}`;
-    lines.push(`Heute ${todaysEvents.length === 1 ? 'hast du einen Termin' : `hast du ${todaysEvents.length} Termine`}: ${todaysEvents.slice(0, 3).map(fmt).join('; ')}.`);
+    const fmt = (e: (typeof todaysEvents)[number]) => (e.all_day ? e.title : `${f.time(e.start)} ${e.title}`);
+    lines.push(m.eventsToday(todaysEvents.length, todaysEvents.slice(0, 3).map(fmt).join('; ')));
   }
-  if (overdue.length) lines.push(`Überfällig ${overdue.length === 1 ? 'ist' : 'sind'} ${overdue.length}: ${list(overdue)}.`);
-  if (todays.length) lines.push(`Heute fällig: ${list(todays)}.`);
-  if (week.length) lines.push(`Diese Woche steht an: ${list(week)}${week.length > 3 ? ` und ${week.length - 3} weitere` : ''}.`);
-  if (!overdue.length && !todays.length && !week.length) lines.push('Diese Woche ist nichts fällig.');
+  if (overdue.length) lines.push(m.overdue(overdue.length, list(overdue)));
+  if (todays.length) lines.push(m.dueToday(list(todays)));
+  if (week.length) lines.push(m.thisWeek(list(week), week.length - 3));
+  if (!overdue.length && !todays.length && !week.length) lines.push(m.nothingDue());
   const soonCancel = a.contracts.filter((c) => (c.daysLeft ?? 99) <= 30);
-  for (const c of soonCancel.slice(0, 2)) {
-    lines.push(`${c.issuer ?? c.title ?? 'Ein Vertrag'} kannst du noch ${c.daysLeft === 0 ? 'heute' : `${c.daysLeft} Tage`} kündigen, bis zum ${day(c.cancelBy!)}.`);
-  }
-  if (a.ledger.items.length) lines.push(`Deine erkannten Fixkosten liegen bei ${eur(a.ledger.monthlyTotal)} im Monat.`);
-  if (a.newToday) lines.push(`Seit gestern ${a.newToday === 1 ? 'ist ein neuer Eingang' : `sind ${a.newToday} neue Eingänge`} dazugekommen.`);
-  if (a.links.length) lines.push(`Ich habe neue Verknüpfungen gefunden – schau kurz drüber, ob sie stimmen.`);
-  return { text: lines.join(' '), lines, attention: a };
+  for (const c of soonCancel.slice(0, 2)) lines.push(m.cancelWindow(c.issuer ?? c.title ?? m.aContract(), c.daysLeft ?? 0, f.longDay(c.cancelBy!)));
+  if (a.ledger.items.length) lines.push(m.fixedCosts(f.money(a.ledger.monthlyTotal)));
+  if (a.newToday) lines.push(m.newItems(a.newToday));
+  if (a.links.length) lines.push(m.newLinks());
+  return { text: lines.join(' '), lines, attention: a, locale };
 }
 
 /** Learning curve (design doc §18 #5): how often the machine was right, per task and origin. */

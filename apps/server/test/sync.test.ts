@@ -28,7 +28,9 @@ let icsBody = '';
 let icsUrl = '';
 
 const ics = (t: Date) => t.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-const minutes = (m: number) => new Date(Date.now() + m * 60_000);
+// A fixed base (whole minute) so that a slow run does not shift recurring events between syncs.
+const BASE = Math.floor(Date.now() / 60_000) * 60_000;
+const minutes = (m: number) => new Date(BASE + m * 60_000);
 
 function calendar(events: Array<{ uid: string; title: string; start: Date; end: Date; attendees?: string[]; rrule?: string }>) {
   return [

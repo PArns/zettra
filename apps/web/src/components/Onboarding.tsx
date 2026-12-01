@@ -2,12 +2,21 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, AtSign, Building2, Check, Hash, Plus, Sparkles, User } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { api, type LearningSuggestion } from '../api';
-import { useT } from '../i18n';
+import { useI18n, useT } from '../i18n';
 import { domainColor } from './domain';
 import { LanguageSwitch, useToast } from './ui';
 
-// SPEC-GAP: suggested domain titles are data, not UI copy: the server derives each domain's key
-// from its title, so they stay German until the server can store a localized display name.
+// The server derives a domain's key from its (German) title and shows built-in domains in the
+// user's language, so suggestions are sent in German and only displayed translated.
+const SUGGESTED_EN: Record<string, string> = {
+  privat: 'Private',
+  arbeit: 'Work',
+  verein: 'Club',
+  familie: 'Family',
+  nebenjob: 'Side job',
+  ehrenamt: 'Volunteering',
+  selbststaendig: 'Self-employed',
+};
 const SUGGESTED = [
   { key: 'privat', title: 'Privat' },
   { key: 'arbeit', title: 'Arbeit' },
@@ -32,6 +41,7 @@ const KIND_LABEL = {
  */
 export function Onboarding({ onDone }: { onDone: () => void }) {
   const t = useT();
+  const { locale } = useI18n();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const qc = useQueryClient();
   const toast = useToast();
@@ -90,7 +100,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                       return next;
                     })}
                   >
-                    <span className="dot" style={{ background: domainColor(s.key) }} /> {s.title} {on && <Check size={14} />}
+                    <span className="dot" style={{ background: domainColor(s.key) }} /> {(locale === 'en' && SUGGESTED_EN[s.key]) || s.title} {on && <Check size={14} />}
                   </button>
                 );
               })}

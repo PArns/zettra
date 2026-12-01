@@ -233,7 +233,7 @@ async function applyTasks(
     if (current) {
       await tx
         .updateTable('node')
-        .set({ title: a.title, occurred_at: a.due ?? null, props: json({ ...props, kind: a.kind, confidence: a.confidence, quote: a.quote ?? null }), updated_at: new Date() })
+        .set({ title: a.title, occurred_at: a.due ?? null, props: json({ ...props, kind: a.kind, confidence: a.confidence, quote: a.quote ?? null, titleParams: a.titleParams }), updated_at: new Date() })
         .where('id', '=', current.id)
         .execute();
       continue;
@@ -252,7 +252,7 @@ async function applyTasks(
         source: 'action',
         source_ref: ref,
         status: 'ready',
-        props: json({ kind: a.kind, done: false, confidence: a.confidence, quote: a.quote ?? null, origin }),
+        props: json({ kind: a.kind, done: false, confidence: a.confidence, quote: a.quote ?? null, origin, titleParams: a.titleParams }),
       })
       .execute();
     await tx

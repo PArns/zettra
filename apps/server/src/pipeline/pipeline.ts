@@ -81,6 +81,8 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
   let pages: PageText[] = [];
   let extractionId: string | null = null;
   let extract: ExtractResult | undefined;
+  /** Title/date the extractor found (e-mail subject, PDF metadata) — kept with the extraction for re-runs. */
+  let found: { title?: string; occurredAt?: string } = {};
   if (node.blob_sha256) {
     const bytes = new Uint8Array(await ctx.blobs.get(node.blob_sha256));
     const ident = await identify(bytes, node.original_name ?? undefined, node.mime ?? undefined);
@@ -117,6 +119,11 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
         );
     if (previous && previous.status === 'succeeded' && Array.isArray(previous.output?.pages)) {
       pages = previous.output.pages as PageText[];
+      const out = previous.output as { foundTitle?: string; foundOccurredAt?: string; subject?: string; date?: string | null };
+      found = {
+        ...((out.foundTitle ?? out.subject) ? { title: (out.foundTitle ?? out.subject)! } : {}),
+        ...((out.foundOccurredAt ?? out.date) ? { occurredAt: (out.foundOccurredAt ?? out.date)! } : {}),
+      };
       extractionId = previous.id;
       outcome.steps.push({ step: 'extract', status: 'succeeded', reused: true });
     } else {
@@ -132,9 +139,15 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
           status: extract!.status,
           model: extract!.model ?? null,
           error: extract!.reason ?? null,
-          output: { ...extract!.output, pages: extract!.pages },
+          output: {
+            ...extract!.output,
+            pages: extract!.pages,
+            ...(extract!.title ? { foundTitle: extract!.title } : {}),
+            ...(extract!.occurredAt ? { foundOccurredAt: extract!.occurredAt } : {}),
+          },
         });
       });
+      found = { ...(extract.title ? { title: extract.title } : {}), ...(extract.occurredAt ? { occurredAt: extract.occurredAt } : {}) };
       outcome.steps.push({ step: extract.step, status: extract.status, ...(extract.reason ? { note: extract.reason } : {}) });
       if (extract.calendar?.length) await applyCalendarFile(ctx, actor, nodeId, extract.calendar);
     }
@@ -142,12 +155,14 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
 
   // ---- e-mail: spam / bulk / normal, then sender, recipients and attachments ---------------
   let mailClass: MailClass | undefined;
+  let mailOutput: { subject?: string; date?: string | null } | undefined;
   const isEmail = extract?.email || (await withTenant(ctx.db, tenantId, (tx) => tx.selectFrom('node').select('type').where('id', '=', nodeId).executeTakeFirst()))?.type === 'email';
   if (isEmail) {
     const signals = (extract?.output ??
       (extractionId
         ? (await withTenant(ctx.db, tenantId, (tx) => tx.selectFrom('extraction').select('output').where('id', '=', extractionId!).executeTakeFirst()))?.output
         : undefined)) as MailSignals | undefined;
+    mailOutput = signals as typeof mailOutput;
     mailClass = await applyMailClass(ctx, actor, nodeId, signals ?? {});
     outcome.steps.push({ step: 'mail_class', status: 'succeeded', note: mailClass });
     if (extract?.email) await applyEmail(ctx, actor, nodeId, extract, mailClass);
@@ -170,7 +185,19 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
         .execute();
       await sql`delete from node t where t.type = 'task' and t.source = 'action' and t.source_ref like ${`${nodeId}:%`}
                 and coalesce((t.props->>'done')::boolean, false) = false and coalesce((t.props->>'userEdited')::boolean, false) = false`.execute(tx);
-      await tx.updateTable('node').set({ status: 'ready', error: null, updated_at: new Date() }).where('id', '=', nodeId).execute();
+      // Spam still gets its subject and date, so it can be recognised in the spam folder.
+      const out = mailOutput ?? {};
+      await tx
+        .updateTable('node')
+        .set({
+          status: 'ready',
+          error: null,
+          updated_at: new Date(),
+          ...(out.subject ? { title: out.subject.slice(0, 300) } : {}),
+          ...(out.date ? { occurred_at: new Date(out.date) } : {}),
+        })
+        .where('id', '=', nodeId)
+        .execute();
     });
     outcome.steps.push({ step: 'enrich', status: 'skipped', note: 'spam' });
     return;
@@ -237,8 +264,8 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
 
   await withTenant(ctx.db, tenantId, async (tx) => {
     await applyEnrichment(tx, actor, nodeId, enrichment!, enrichOrigin, enrichExtractionId, {
-      ...(extract?.title ? { fallbackTitle: extract.title } : {}),
-      ...(extract?.occurredAt ? { occurredAt: extract.occurredAt } : {}),
+      ...(found.title ? { fallbackTitle: found.title } : {}),
+      ...(found.occurredAt ? { occurredAt: found.occurredAt } : {}),
     });
     await applyGraph(tx, actor, nodeId, enrichOrigin, fullText);
     await tx.updateTable('node').set({ status: 'ready', error: null, updated_at: new Date() }).where('id', '=', nodeId).execute();

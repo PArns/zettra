@@ -32,6 +32,7 @@ export function Inbox() {
   const t = useT();
   const navigate = useNavigate();
   const [filter, setFilter] = useState(FILTERS[0]![0]);
+  const counts = useQuery({ queryKey: ['node-counts', filter], queryFn: () => api.nodeCounts(filter) });
   const [cls, setCls] = useState<ClassFilter>('all');
   const [over, setOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -91,7 +92,7 @@ export function Inbox() {
         </div>
         <div className="segmented class-filter" role="group" aria-label={t('mail.filter.label')}>
           {CLASS_FILTERS.map(([key, label]) => (
-            <ClassButton key={key} value={key} label={t(label)} on={cls === key} onPick={() => setCls(key)} />
+            <ClassButton key={key} value={key} label={t(label)} count={counts.data?.[key]} on={cls === key} onPick={() => setCls(key)} />
           ))}
         </div>
       </div>
@@ -139,7 +140,7 @@ export function Inbox() {
 }
 
 /** A class filter that is also a drop target: an e-mail dropped on "Spam" becomes spam. */
-function ClassButton({ value, label, on, onPick }: { value: ClassFilter; label: string; on: boolean; onPick: () => void }) {
+function ClassButton({ value, label, count, on, onPick }: { value: ClassFilter; label: string; count?: number; on: boolean; onPick: () => void }) {
   const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
@@ -167,6 +168,7 @@ function ClassButton({ value, label, on, onPick }: { value: ClassFilter; label: 
   return (
     <button type="button" className={`${on ? 'on' : ''} ${mailClass ? 'drop-target' : ''} ${drop.over ? 'drop-over' : ''}`} aria-pressed={on} onClick={onPick} {...drop.props}>
       {label}
+      {count !== undefined && count > 0 && <span className="seg-count">{count}</span>}
     </button>
   );
 }

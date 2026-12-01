@@ -1,7 +1,9 @@
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { withTenant } from '../db/db.js';
+import type { Locale } from '@zettra/core';
 import { inDomainSql } from './domains.js';
+import { taskTitle } from './jarvis.js';
 
 /** Date fields that are deadlines in their own right (design doc §6.4 "Fristen"). */
 const DEADLINE_KEYS = ['due_date', 'response_deadline', 'cancel_by', 'contract_end'] as const;
@@ -64,7 +66,7 @@ const day = (d: Date) => d.toISOString().slice(0, 10);
  * by their document date. A deadline that already has a task on the same day for the same node is
  * not repeated — the task carries it.
  */
-export async function calendarView(ctx: AppContext, actor: Actor, from: string, to: string, domainId?: string): Promise<CalendarView> {
+export async function calendarView(ctx: AppContext, actor: Actor, from: string, to: string, domainId?: string, locale: Locale = 'de'): Promise<CalendarView> {
   const inDomain = (alias: string) => (domainId ? inDomainSql(alias, domainId) : sql<boolean>`true`);
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const events = await sql<{
@@ -134,7 +136,7 @@ export async function calendarView(ctx: AppContext, actor: Actor, from: string, 
       tasks: tasks.rows.map((r) => ({
         kind: 'task' as const,
         id: r.id,
-        title: r.title,
+        title: taskTitle(r.title, r.props, locale),
         date: day(r.occurred_at),
         taskKind: String(r.props.kind ?? 'todo'),
         done: r.props.done === true,

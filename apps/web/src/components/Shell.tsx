@@ -234,7 +234,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <TabLink to="/" icon={Sparkles} label={t('nav.jarvis')} end />
         <TabLink to="/inbox" icon={Inbox} label={t('nav.inbox')} />
         <TabLink to="/calendar" icon={CalendarDays} label={t('nav.calendar')} />
-        <TabLink to="/map" icon={Network} label={t('nav.map')} />
+        <TabLink to="/review" icon={ListChecks} label={t('nav.review')} badge={reviewPending} />
         <button type="button" className="tab-item" aria-expanded={drawer} onClick={() => setDrawer(true)}>
           <Menu />
           <span>{t('nav.more')}</span>

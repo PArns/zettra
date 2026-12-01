@@ -28,7 +28,7 @@ import { useDomain } from '../components/domain';
 import { useDropActions } from '../components/drop';
 import { MiniCalendar } from '../components/MiniCalendar';
 import { dueForBucket, nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
-import { useT, type MessageKey } from '../i18n';
+import { currentLocale, useT, type MessageKey } from '../i18n';
 import { NodeIcon, useToast } from '../components/ui';
 import { useUpload } from '../components/useUpload';
 import { daysUntil, formatDate, formatMoney, formatTime, formatWeekdayDate, greeting } from '../lib/format';
@@ -53,10 +53,11 @@ function useSpeech() {
     if (!supported) return;
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
-    // SPEC-GAP: the briefing is written by the server in German, so it is read with a German voice.
-    u.lang = 'de-DE';
+    // The server writes the briefing in the UI language; read it with a matching voice.
+    const lang = currentLocale();
+    u.lang = lang === 'de' ? 'de-DE' : 'en-GB';
     u.rate = 1.02;
-    const voice = window.speechSynthesis.getVoices().find((v) => v.lang.startsWith('de'));
+    const voice = window.speechSynthesis.getVoices().find((v) => v.lang.startsWith(lang));
     if (voice) u.voice = voice;
     u.onend = () => setSpeaking(false);
     u.onerror = () => setSpeaking(false);

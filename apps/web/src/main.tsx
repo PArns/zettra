@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { StrictMode } from 'react';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { StrictMode, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import '@fontsource-variable/fraunces/wght.css';
@@ -9,7 +9,7 @@ import '@fontsource-variable/jetbrains-mono/wght.css';
 import { DomainProvider } from './components/domain';
 import { Shell } from './components/Shell';
 import { ToastProvider } from './components/ui';
-import { I18nProvider, useT } from './i18n';
+import { I18nProvider, useI18n, useT } from './i18n';
 import { Dashboard } from './pages/Dashboard';
 import { DebugPage } from './pages/DebugPage';
 import { Inbox } from './pages/Inbox';
@@ -28,12 +28,28 @@ function NotFound() {
   return <div className="page muted">{t('common.notFound')}</div>;
 }
 
+/** Reloads server data when the language changes, so generated text follows the switch. */
+function LocaleSync() {
+  const { locale } = useI18n();
+  const qc = useQueryClient();
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    void qc.invalidateQueries();
+  }, [locale, qc]);
+  return null;
+}
+
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 2000, retry: 1 } } });
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <I18nProvider>
     <QueryClientProvider client={queryClient}>
+      <LocaleSync />
       <ToastProvider>
         <BrowserRouter>
           <DomainProvider>

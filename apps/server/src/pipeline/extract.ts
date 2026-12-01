@@ -207,6 +207,7 @@ async function extractEmail(bytes: Uint8Array): Promise<ExtractResult> {
       mailHeaders: Object.fromEntries(MAIL_CLASS_HEADERS.map((k) => [k, headerText(mail.headers.get(k))]).filter(([, v]) => v)),
       from: parties(mail.from)[0]?.address ?? null,
       fromName: parties(mail.from)[0]?.name ?? null,
+      date: mail.date?.toISOString() ?? null,
     },
     ...(mail.subject ? { title: mail.subject } : {}),
     ...(mail.date ? { occurredAt: mail.date.toISOString() } : {}),

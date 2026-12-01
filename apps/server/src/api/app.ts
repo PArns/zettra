@@ -1,7 +1,8 @@
 import { calendarView } from '../services/calendar-view.js';
+import { messages } from '../i18n.js';
 import { setMailClass } from '../services/mail.js';
 import { thumbnail } from '../services/thumbs.js';
-import { EDGE_KINDS, MAIL_CLASSES } from '@zettra/core';
+import { builtinTitle, EDGE_KINDS, MAIL_CLASSES, resolveLocale, type Locale } from '@zettra/core';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
@@ -46,6 +47,10 @@ import {
 import { attention, brief, cancellationDraft, contracts, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../services/jarvis.js';
 
 const uuid = z.string().uuid();
+
+/** The language for generated text: the app's explicit choice, else the browser's. */
+const loc = (c: { req: { header: (name: string) => string | undefined } }): Locale =>
+  resolveLocale(c.req.header('x-zettra-locale'), c.req.header('accept-language'));
 
 class HttpError extends Error {
   constructor(
@@ -97,11 +102,11 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
 
   app.post('/api/ask', async (c) => {
     const input = parse(z.object({ question: z.string().min(2).max(1000), domain: z.string().max(60).optional() }), await c.req.json());
-    return c.json(await ask(ctx, actor, input.question, await domainOf(input.domain)));
+    return c.json(await ask(ctx, actor, input.question, await domainOf(input.domain), loc(c)));
   });
-  app.get('/api/attention', async (c) => c.json(await attention(ctx, actor, await domainOf(c.req.query('domain')))));
-  app.get('/api/brief', async (c) => c.json(await brief(ctx, actor, await domainOf(c.req.query('domain')))));
-  app.get('/api/tasks', async (c) => c.json(await openTasks(ctx, actor, undefined, await domainOf(c.req.query('domain')))));
+  app.get('/api/attention', async (c) => c.json(await attention(ctx, actor, await domainOf(c.req.query('domain')), loc(c))));
+  app.get('/api/brief', async (c) => c.json(await brief(ctx, actor, await domainOf(c.req.query('domain')), loc(c))));
+  app.get('/api/tasks', async (c) => c.json(await openTasks(ctx, actor, undefined, await domainOf(c.req.query('domain')), loc(c))));
   app.patch('/api/tasks/:id', async (c) => {
     const id = parse(uuid, c.req.param('id'));
     const patch = parse(
@@ -234,7 +239,7 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
     const q = parse(z.object({ from: z.iso.date(), to: z.iso.date(), domain: z.string().optional() }), c.req.query());
     if (q.to < q.from) throw new HttpError(400, 'to must not be before from');
     if ((Date.parse(q.to) - Date.parse(q.from)) / 86_400_000 > 400) throw new HttpError(400, 'range too large (max 400 days)');
-    return c.json(await calendarView(ctx, actor, q.from, q.to, await domainOf(q.domain)));
+    return c.json(await calendarView(ctx, actor, q.from, q.to, await domainOf(q.domain), loc(c)));
   });
   app.get('/api/events/upcoming', async (c) => {
     const days = parse(z.coerce.number().int().min(1).max(60).default(7), c.req.query('days'));
@@ -252,14 +257,17 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
       mime: 'text/markdown',
       source: 'note',
       type: 'note',
-      title: input.title ?? `Notizen: ${event.title ?? 'Termin'}`,
+      title: input.title ?? messages(loc(c)).notesFor(event.title ?? messages(loc(c)).event()),
       link: { nodeId: id, kind: 'notes_of' },
     });
     return c.json(r, 201);
   });
 
   // ---- Domains + onboarding ----------------------------------------------------------------
-  app.get('/api/domains', async (c) => c.json(await listDomains(ctx, actor)));
+  app.get('/api/domains', async (c) => {
+    const l = loc(c);
+    return c.json((await listDomains(ctx, actor)).map((d) => ({ ...d, title: builtinTitle(d.key, d.title, l) ?? d.title })));
+  });
   app.get('/api/domains/suggestions', async (c) => c.json(await learningSuggestions(ctx, actor)));
   app.post('/api/domains/choose', async (c) => {
     const input = parse(z.object({ keys: z.array(z.string().max(60)).max(20), newTitles: z.array(z.string().min(1).max(40)).max(10).default([]) }), await c.req.json());
@@ -373,6 +381,23 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
         ...(q.status ? { status: q.status } : {}),
       }),
     );
+  });
+
+  /** Counts for the inbox class filter (one grouped query over the typed columns). */
+  app.get('/api/nodes/counts', async (c) => {
+    const types = (c.req.query('type') ?? 'document,note,email').split(',').filter(Boolean);
+    const row = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+      (
+        await sql<{ all: number; normal: number; bulk: number; spam: number; quarantined: number }>`
+          select count(*) filter (where mail_class is distinct from 'spam')::int as all,
+                 count(*) filter (where mail_class = 'normal')::int as normal,
+                 count(*) filter (where mail_class = 'bulk')::int as bulk,
+                 count(*) filter (where mail_class = 'spam')::int as spam,
+                 count(*) filter (where security = 'quarantined')::int as quarantined
+          from node where deleted_at is null and type = any(${types}::text[])`.execute(tx)
+      ).rows[0]!,
+    );
+    return c.json(row);
   });
 
   app.get('/api/nodes/:id', async (c) => {
@@ -567,7 +592,10 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
 
   app.get('/api/suggest', async (c) => c.json(await suggest(ctx, actor, c.req.query('q') ?? '')));
 
-  app.get('/api/topics', async (c) => c.json(await listTopics(ctx, actor)));
+  app.get('/api/topics', async (c) => {
+    const l = loc(c);
+    return c.json((await listTopics(ctx, actor)).map((t) => ({ ...t, title: builtinTitle(t.key, t.title, l) ?? t.title })));
+  });
 
   // ---- Debug -----------------------------------------------------------------------------
   app.get('/api/debug/jobs', async (c) => c.json(await recentJobs(ctx, actor)));

@@ -98,7 +98,7 @@ export function parseContractTerms(text: string, now: Date = new Date()): Contra
   }
 
   // An explicit "spätestens bis" deadline beats any computation.
-  const latest = dateAfter(text, 'spätestens(?:\\s+bis)?(?:\\s+zum)?|kündigung\\s+muss\\s+bis');
+  const latest = dateAfter(text, 'spätestens(?:\\s+bis)?(?:\\s+zum)?|kündigung\\s+muss\\s+bis|kündigung\\s+(?:ist\\s+)?(?:noch\\s+)?bis|kündbar\\s+bis|kündigen\\s+bis');
   if (terms.end && terms.noticePeriod) {
     let effectiveEnd = terms.end;
     let cancelBy = addPeriod(effectiveEnd, terms.noticePeriod, -1);

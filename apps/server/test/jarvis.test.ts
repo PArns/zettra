@@ -182,6 +182,32 @@ describe('domains learn from the graph', () => {
   });
 });
 
+describe('generated text follows the chosen language', () => {
+  const get = (path: string, locale: string) => createApi(ctx, actor).request(path, { headers: { 'x-zettra-locale': locale } });
+
+  it('briefing, task titles, domains and Ask answers in English', async () => {
+    const b = (await (await get('/api/brief', 'en')).json()) as { text: string };
+    expect(b.text).toMatch(/Today is/);
+    expect(b.text).not.toMatch(/Heute ist/);
+    const en = (await (await get('/api/tasks', 'en')).json()) as Array<{ id: string; title: string }>;
+    const de = (await (await get('/api/tasks', 'de')).json()) as Array<{ id: string; title: string }>;
+    const pairs = de.map((d) => [d.title, en.find((e) => e.id === d.id)!.title] as const).filter(([g, e]) => g !== e);
+    expect(pairs.length).toBeGreaterThan(0);
+    for (const [g, e] of pairs) {
+      expect(e).toMatch(/^(Pay .+: €[\d,.]+|Respond to “.+”|.+: cancel or keep\?|Sign “.+”|Appointment: .+)$/);
+      expect(g).toMatch(/(bezahlen: [\d.,]+ €|reagieren|kündigen oder behalten\?|unterschreiben|^Termin: )/);
+    }
+    const domains = (await (await get('/api/domains', 'en')).json()) as Array<{ key: string; title: string }>;
+    expect(domains.find((d) => d.key === 'arbeit')!.title).toBe('Work');
+    const res = await createApi(ctx, actor).request('/api/ask', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-zettra-locale': 'en' },
+      body: JSON.stringify({ question: 'What are my fixed costs?' }),
+    });
+    expect(((await res.json()) as { answer: string }).answer).toMatch(/^Your detected fixed costs: €\d/);
+  });
+});
+
 describe('calendar view', () => {
   it('returns tasks, deadlines and documents in a range without duplicating task deadlines', async () => {
     const from = isoIn(-200).toISOString().slice(0, 10);

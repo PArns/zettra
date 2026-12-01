@@ -31,22 +31,22 @@ export function questionTerms(q: string): string[] {
 export function parseQuestion(question: string, now: Date = new Date()): QuestionIntent {
   const q = question.toLowerCase();
   const yearMatch = /\b(20\d{2}|19\d{2})\b/.exec(q);
-  const year = yearMatch ? Number(yearMatch[1]) : /letztes\s+jahr|vorjahr/.test(q) ? now.getFullYear() - 1 : /dieses\s+jahr|heuer/.test(q) ? now.getFullYear() : undefined;
+  const year = yearMatch ? Number(yearMatch[1]) : /letztes\s+jahr|vorjahr|last\s+year/.test(q) ? now.getFullYear() - 1 : /dieses\s+jahr|heuer|this\s+year/.test(q) ? now.getFullYear() : undefined;
 
-  if (/(fixkosten|laufende\s+kosten|monatliche\s+kosten|abos?\b|abonnements?|was\s+zahle\s+ich\s+(?:jeden|im|pro)\s+monat)/.test(q)) {
+  if (/(fixkosten|laufende\s+kosten|monatliche\s+kosten|abos?\b|abonnements?|was\s+zahle\s+ich\s+(?:jeden|im|pro)\s+monat|fixed\s+costs|subscriptions?|recurring\s+(?:costs|payments)|what\s+do\s+i\s+pay\s+(?:every|per|a)\s+month)/.test(q)) {
     return { kind: 'fixed_costs' };
   }
-  if (/(welche|meine|alle)\s+verträge|vertr(ä|ae)ge\s+(?:kündigen|kündbar)|kündbar|was\s+kann\s+ich\s+kündigen/.test(q)) {
+  if (/(welche|meine|alle)\s+verträge|vertr(ä|ae)ge\s+(?:kündigen|kündbar)|kündbar|was\s+kann\s+ich\s+kündigen|(?:which|my|all)\s+contracts|what\s+can\s+i\s+cancel|contracts?\s+(?:to\s+)?cancel/.test(q)) {
     return { kind: 'contracts' };
   }
-  if (/(was\s+muss\s+ich|to-?dos?|aufgaben|was\s+steht\s+an|was\s+ist\s+zu\s+tun|zu\s+erledigen)/.test(q)) {
+  if (/(was\s+muss\s+ich|to-?dos?|aufgaben|was\s+steht\s+an|was\s+ist\s+zu\s+tun|zu\s+erledigen|what\s+do\s+i\s+(?:have|need)\s+to\s+do|my\s+tasks|open\s+tasks)/.test(q)) {
     return { kind: 'tasks' };
   }
-  if (/(fristen|fällig|deadline|was\s+läuft\s+(?:bald\s+)?ab|termine\s+(?:diese|nächste))/.test(q) && !/wann\s+(?:ist|war|läuft)\s+\S+/.test(q)) {
-    const horizonDays = /heute/.test(q) ? 1 : /woche/.test(q) ? 7 : /monat/.test(q) ? 31 : 60;
+  if (/(fristen|fällig|deadline|was\s+läuft\s+(?:bald\s+)?ab|termine\s+(?:diese|nächste)|deadlines?|\bdue\b|what\s+expires)/.test(q) && !/wann\s+(?:ist|war|läuft)\s+\S+|when\s+(?:is|was|does)\s+\S+/.test(q)) {
+    const horizonDays = /heute|today/.test(q) ? 1 : /woche|week/.test(q) ? 7 : /monat|month/.test(q) ? 31 : 60;
     return { kind: 'deadlines', horizonDays };
   }
-  if (/(wie\s*viel|was\s+(?:habe|hab)\s+ich\s+.*(?:ausgegeben|bezahlt|gezahlt)|was\s+hat\s+.*gekostet|summe|ausgaben)/.test(q)) {
+  if (/(wie\s*viel|was\s+(?:habe|hab)\s+ich\s+.*(?:ausgegeben|bezahlt|gezahlt)|was\s+hat\s+.*gekostet|summe|ausgaben|how\s+much|total\s+spent|what\s+did\s+i\s+(?:spend|pay))/.test(q)) {
     const topicKeys = matchHints(q, DEFAULT_TOPICS).map((m) => m.key);
     const topicHints = new Set(DEFAULT_TOPICS.filter((t) => topicKeys.includes(t.key)).flatMap((t) => [...t.hints, t.title.toLowerCase()]));
     const terms = questionTerms(q).filter((w) => ![...topicHints].some((h) => w.startsWith(h) || h.startsWith(w)));

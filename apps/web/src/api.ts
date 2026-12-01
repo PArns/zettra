@@ -1,3 +1,4 @@
+import { currentLocale } from './i18n';
 /** Thin typed client for the Zettra REST API. */
 
 export interface NodeSummary {
@@ -323,7 +324,10 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init);
+  // Server-generated text (briefing, answers, task titles, built-in names) follows the UI language.
+  const headers = new Headers(init?.headers);
+  headers.set('x-zettra-locale', currentLocale());
+  const res = await fetch(path, { ...init, headers });
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`;
     try {
@@ -441,6 +445,7 @@ export const api = {
   setDomain: (nodeId: string, domain: string) => request<{ reclassified: number }>(`/api/nodes/${nodeId}/domain`, { method: 'POST', ...jsonBody({ domain }) }),
   onboarding: () => request<{ domainsDone: boolean }>('/api/onboarding'),
   completeOnboarding: () => request<{ ok: true }>('/api/onboarding/complete', { method: 'POST' }),
+  nodeCounts: (type: string) => request<{ all: number; normal: number; bulk: number; spam: number; quarantined: number }>(`/api/nodes/counts?type=${encodeURIComponent(type)}`),
   nodes: (params: { type?: string; limit?: number; mailClass?: MailClass; security?: string; includeSpam?: boolean } = {}) => {
     const q = new URLSearchParams();
     if (params.type) q.set('type', params.type);

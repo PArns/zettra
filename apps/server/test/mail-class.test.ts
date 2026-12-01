@@ -91,6 +91,14 @@ describe('mail classification', () => {
     expect((await getNode(ctx, actor, next))!.node.mail_class).toBe('normal');
   });
 
+  it('a re-run (reused extraction) keeps the subject as title and the mail date', async () => {
+    const id = await mail({ subject: 'Protokoll Vorstandssitzung', body: 'Anbei das Protokoll.', from: 'vorstand@verein.example', messageId: '<p-1@verein.example>', date: 'Mon, 23 Nov 2026 09:00:00 +0100' });
+    await runPipeline(ctx, actor.tenantId, id);
+    const n = (await getNode(ctx, actor, id))!.node;
+    expect(n.title).toBe('Protokoll Vorstandssitzung');
+    expect(new Date(n.occurred_at!).toISOString()).toBe('2026-11-23T08:00:00.000Z');
+  });
+
   it('a manual "spam" verdict removes what was derived', async () => {
     const id = await mail({ subject: 'Zahlungsaufforderung', body: invoiceBody, from: 'kasse@verein.example', messageId: '<v-1@verein.example>' });
     expect((await openTasks(ctx, actor)).some((t) => t.docId === id)).toBe(true);

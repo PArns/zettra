@@ -6,6 +6,7 @@ import {
   questionTerms,
   validateCitations,
   type AskSource,
+  type Locale,
   type QuestionIntent,
 } from '@zettra/core';
 import { sql } from 'kysely';
@@ -15,6 +16,7 @@ import { newId, withTenant } from '../db/db.js';
 import { inDomainSql } from './domains.js';
 import { contracts, ledger, openTasks } from './jarvis.js';
 import { search } from './search.js';
+import { formats, messages } from '../i18n.js';
 
 export interface Citation {
   n: number;
@@ -36,24 +38,24 @@ export interface AskResult {
   privacy?: string;
 }
 
-const eur = (n: number) => `${n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
-const dmy = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('de-DE', { timeZone: 'UTC' });
 
 /**
  * "Answers with proof" (design doc §18 #4). Questions about deadlines, tasks, costs and
  * contracts are answered from typed fields with SQL — never LLM arithmetic. Everything else
  * is retrieval-augmented with validated citations; without a model the answer is extractive.
  */
-export async function ask(ctx: AppContext, actor: Actor, question: string, domainId?: string): Promise<AskResult> {
+export async function ask(ctx: AppContext, actor: Actor, question: string, domainId?: string, locale: Locale = 'de'): Promise<AskResult> {
+  const m = messages(locale);
+  const { money: eur, day: dmy } = formats(locale);
   const intent = parseQuestion(question);
   const base = { question, intent: intent.kind };
 
   if (intent.kind === 'tasks' || intent.kind === 'deadlines') {
-    const tasks = await openTasks(ctx, actor, undefined, domainId);
+    const tasks = await openTasks(ctx, actor, undefined, domainId, locale);
     // "Was muss ich tun" = everything open (most urgent first); "Fristen" = within the horizon.
     const limitDate = intent.kind === 'deadlines' ? new Date(Date.now() + intent.horizonDays * 86400000).toISOString().slice(0, 10) : '9999-12-31';
     const relevant = tasks.filter((t) => (intent.kind === 'tasks' ? true : !!t.due && t.due <= limitDate)).slice(0, 8);
-    if (relevant.length === 0) return { ...base, answer: 'Aktuell steht nichts an. 🎉', citations: [], mode: 'facts' };
+    if (relevant.length === 0) return { ...base, answer: m.nothingOpen(), citations: [], mode: 'facts' };
     const citations: Citation[] = [];
     const lines = relevant.map((t) => {
       let ref = '';
@@ -61,7 +63,7 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
         citations.push({ n: citations.length + 1, nodeId: t.docId, title: t.docTitle ?? t.title });
         ref = ` [${citations.length}]`;
       }
-      const when = t.bucket === 'overdue' ? `überfällig seit ${dmy(t.due!)}` : t.due ? `bis ${dmy(t.due)}` : 'ohne Datum';
+      const when = t.bucket === 'overdue' ? m.overdueSince(dmy(t.due!)) : t.due ? m.until(dmy(t.due)) : m.noDate();
       return `• ${t.title} – ${when}${ref}`;
     });
     return { ...base, answer: lines.join('\n'), citations, mode: 'facts' };
@@ -69,12 +71,12 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
 
   if (intent.kind === 'fixed_costs') {
     const l = await ledger(ctx, actor, domainId);
-    if (l.items.length === 0) return { ...base, answer: 'Ich habe noch keine wiederkehrenden Kosten erkannt.', citations: [], mode: 'facts' };
-    const citations = l.items.slice(0, 10).map((i, idx) => ({ n: idx + 1, nodeId: i.nodeId, title: i.title ?? i.issuer ?? 'Dokument' }));
-    const lines = l.items.slice(0, 10).map((i, idx) => `• ${i.issuer ?? i.title}: ${eur(i.monthly)}/Monat [${idx + 1}]`);
+    if (l.items.length === 0) return { ...base, answer: m.noFixedCosts(), citations: [], mode: 'facts' };
+    const citations = l.items.slice(0, 10).map((i, idx) => ({ n: idx + 1, nodeId: i.nodeId, title: i.title ?? i.issuer ?? m.document() }));
+    const lines = l.items.slice(0, 10).map((i, idx) => `• ${i.issuer ?? i.title}: ${eur(i.monthly)}${m.perMonth()} [${idx + 1}]`);
     return {
       ...base,
-      answer: `Deine erkannten Fixkosten: ${eur(l.monthlyTotal)} im Monat (${eur(l.yearlyTotal)} im Jahr).\n${lines.join('\n')}`,
+      answer: `${m.fixedCostsAnswer(eur(l.monthlyTotal), eur(l.yearlyTotal))}\n${lines.join('\n')}`,
       citations,
       mode: 'facts',
     };
@@ -82,11 +84,11 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
 
   if (intent.kind === 'contracts') {
     const list = (await contracts(ctx, actor, domainId)).slice(0, 10);
-    if (list.length === 0) return { ...base, answer: 'Ich habe noch keine Verträge mit Laufzeit oder Kündigungsfrist erkannt.', citations: [], mode: 'facts' };
-    const citations = list.map((c, idx) => ({ n: idx + 1, nodeId: c.nodeId, title: c.title ?? c.issuer ?? 'Vertrag' }));
+    if (list.length === 0) return { ...base, answer: m.noContracts(), citations: [], mode: 'facts' };
+    const citations = list.map((c, idx) => ({ n: idx + 1, nodeId: c.nodeId, title: c.title ?? c.issuer ?? m.contract() }));
     const lines = list.map(
       (c, idx) =>
-        `• ${c.issuer ?? c.title}: ${c.cancelBy ? `kündbar bis ${dmy(c.cancelBy)}${c.daysLeft !== null && c.daysLeft >= 0 ? ` (noch ${c.daysLeft} Tage)` : ''}` : c.notice ? `Kündigungsfrist ${c.notice}` : 'Laufzeit erkannt'}${c.monthly ? `, ${eur(c.monthly)}/Monat` : ''} [${idx + 1}]`,
+        `• ${c.issuer ?? c.title}: ${c.cancelBy ? m.cancellableUntil(dmy(c.cancelBy), c.daysLeft) : c.notice ? m.noticePeriod(c.notice) : m.termFound()}${c.monthly ? `, ${eur(c.monthly)}${m.perMonth()}` : ''} [${idx + 1}]`,
     );
     return { ...base, answer: lines.join('\n'), citations, mode: 'facts' };
   }
@@ -120,13 +122,13 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
           limit 500`.execute(tx)
       ).rows,
     );
-    if (rows.length === 0) return { ...base, answer: 'Dazu habe ich keine Beträge in deinen Dokumenten gefunden.', citations: [], mode: 'facts' };
+    if (rows.length === 0) return { ...base, answer: m.noAmounts(), citations: [], mode: 'facts' };
     const total = rows.reduce((s, r) => s + Number(r.amount), 0);
-    const citations = rows.slice(0, 8).map((r, i) => ({ n: i + 1, nodeId: r.id, title: r.title ?? 'Dokument' }));
-    const lines = rows.slice(0, 8).map((r, i) => `• ${r.title ?? 'Dokument'}${r.date ? ` (${dmy(r.date.toISOString().slice(0, 10))})` : ''}: ${eur(Number(r.amount))} [${i + 1}]`);
+    const citations = rows.slice(0, 8).map((r, i) => ({ n: i + 1, nodeId: r.id, title: r.title ?? m.document() }));
+    const lines = rows.slice(0, 8).map((r, i) => `• ${r.title ?? m.document()}${r.date ? ` (${dmy(r.date.toISOString().slice(0, 10))})` : ''}: ${eur(Number(r.amount))} [${i + 1}]`);
     return {
       ...base,
-      answer: `Summe: ${eur(total)} aus ${rows.length} ${rows.length === 1 ? 'Dokument' : 'Dokumenten'}${intent.year ? ` in ${intent.year}` : ''}.\n${lines.join('\n')}${rows.length > 8 ? `\n… und ${rows.length - 8} weitere` : ''}`,
+      answer: `${m.sum(eur(total), rows.length, intent.year)}\n${lines.join('\n')}${rows.length > 8 ? `\n${m.andMore(rows.length - 8)}` : ''}`,
       citations,
       mode: 'facts',
     };
@@ -137,7 +139,7 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
   const terms = questionTerms(question);
   const query = terms.length ? terms.join(' or ') : question;
   const hits = await search(ctx, actor, { q: query, limit: 6, types: ['document', 'email', 'note', 'transcript'], ...(domainId ? { domainId } : {}) });
-  if (hits.hits.length === 0) return { ...base, answer: 'Dazu habe ich in deinen Unterlagen nichts gefunden.', citations: [], mode: 'none' };
+  if (hits.hits.length === 0) return { ...base, answer: m.nothingFound(), citations: [], mode: 'none' };
 
   const ids = hits.hits.map((h) => h.node.id);
   const passages = await withTenant(ctx.db, actor.tenantId, async (tx) =>
@@ -160,7 +162,7 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
     if (!p) continue;
     sources.push({
       n: sources.length + 1,
-      title: h.node.title ?? 'Dokument',
+      title: h.node.title ?? m.document(),
       date: h.node.occurredAt ? new Date(h.node.occurredAt).toISOString().slice(0, 10) : null,
       text: p.text,
       nodeId: h.node.id,
@@ -206,7 +208,7 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
   }
   const ex = extractiveAnswer(question, sources);
   if (!ex.answer) {
-    return { ...base, answer: 'Ich habe passende Dokumente gefunden, aber keine eindeutige Stelle. Schau in die Quellen:', citations: toCitations(sources.slice(0, 3).map((s) => s.n)), mode: 'extractive' };
+    return { ...base, answer: m.noClearPassage(), citations: toCitations(sources.slice(0, 3).map((s) => s.n)), mode: 'extractive' };
   }
   return { ...base, answer: ex.answer, citations: toCitations(ex.used, (n) => ex.quotes[n]), mode: 'extractive' };
 }
