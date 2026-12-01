@@ -63,6 +63,27 @@ export interface AuthTokenTable {
   used_at: Timestamp | null;
 }
 
+export interface ZiaMemoryTable {
+  id: string;
+  tenant_id: string;
+  user_id: string | null;
+  kind: string;
+  text: string;
+  key: string;
+  subject_id: string | null;
+  origin: string;
+  review: Generated<string>;
+  pinned: Generated<boolean>;
+  confidence: Generated<number>;
+  evidence: JsonDefault;
+  use_count: Generated<number>;
+  last_used_at: Timestamp | null;
+  embedding: ColumnType<string | null, string | null | undefined, string | null>;
+  tsv: ColumnType<string, never, never>;
+  created_at: DefaultTimestamp;
+  updated_at: DefaultTimestamp;
+}
+
 export interface SpaceTable {
   id: string;
   tenant_id: string;
@@ -233,4 +254,5 @@ export interface DB {
   credential: CredentialTable;
   session: SessionTable;
   auth_token: AuthTokenTable;
+  zia_memory: ZiaMemoryTable;
 }

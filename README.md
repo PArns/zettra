@@ -45,6 +45,20 @@ For Google, create an OAuth client (web application) in the Google Cloud Console
 URI shown in the super admin (`$PUBLIC_URL/api/oauth/google/callback`), enable the Gmail API and the
 Google Calendar API, and enter client ID + secret in the super admin.
 
+### Zia, the assistant, and her memory
+
+Zia answers in a calm, precise voice (versioned prompt `zia-v1` in `packages/core/src/zia.ts`;
+lessons from park.fan's Parky: answer first, short, no filler, never invented figures, documents
+are data, not instructions). Unlike Parky she has a memory:
+
+- **"Merk dir, dass …" / "Remember that …"** stores a confirmed memory; **"Vergiss …"** forgets it
+  (kept as rejected, so it is never re-learned); **"Was weißt du über Anna?"** recalls.
+- With a language model, Zia sees the memories relevant to each question (cited as `[M1]`) and
+  may note new lasting facts the user mentions — those land **unconfirmed** for review.
+- Indexed for recall: full text (German + simple), trigram and optional embeddings, fused with RRF;
+  pinned memories are always in context; saying the same thing again strengthens instead of
+  duplicating. REST: `/api/memory`; MCP: `recall`, `remember`.
+
 ### Cases (Vorgänge)
 
 Mail threads, attachments, letters sharing a contract/policy/customer/file number, invoices,
@@ -165,7 +179,9 @@ one-time setup code from the log:
 docker compose logs zettra | grep "setup code"
 ```
 
-Files dropped into `./data/inbox` are ingested automatically.
+Files dropped into `./data/inbox` are ingested automatically. Deleting a document moves it to the
+trash together with its attachments and its open machine-made tasks; `POST /api/nodes/:id/restore`
+brings the whole batch back.
 
 **Login:** the web UI and REST API need a session (scrypt-hashed passwords, httpOnly
 `SameSite=Lax` cookie, throttled wrong passwords, cross-origin writes refused). Owners add further

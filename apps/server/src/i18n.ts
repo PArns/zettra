@@ -38,6 +38,13 @@ const de = {
   noClearPassage: () => 'Ich habe passende Dokumente gefunden, aber keine eindeutige Stelle. Schau in die Quellen:',
   notesFor: (title: string) => `Notizen: ${title}`,
   event: () => 'Termin',
+  remembered: (text: string) => `Gemerkt: ${text}`,
+  alreadyKnew: (text: string) => `Weiß ich schon: ${text}`,
+  forgot: (text: string) => `Vergessen: ${text}`,
+  nothingToForget: () => 'Dazu habe ich mir nichts gemerkt.',
+  recallNone: () => 'Dazu habe ich mir noch nichts gemerkt.',
+  recallIntro: (about: string | null) => (about ? `Das weiß ich über ${about}:` : 'Das habe ich mir gemerkt:'),
+  unconfirmed: () => '(noch nicht bestätigt)',
 };
 
 export type Messages = typeof de;
@@ -76,6 +83,13 @@ const en: Messages = {
   noClearPassage: () => 'I found matching documents but no clear passage. Have a look at the sources:',
   notesFor: (title) => `Notes: ${title}`,
   event: () => 'Appointment',
+  remembered: (text) => `Noted: ${text}`,
+  alreadyKnew: (text) => `I already knew: ${text}`,
+  forgot: (text) => `Forgotten: ${text}`,
+  nothingToForget: () => "I haven't noted anything like that.",
+  recallNone: () => "I haven't noted anything about that yet.",
+  recallIntro: (about) => (about ? `What I know about ${about}:` : "What I've noted:"),
+  unconfirmed: () => '(not confirmed yet)',
 };
 
 export const messages = (locale: Locale): Messages => (locale === 'en' ? en : de);

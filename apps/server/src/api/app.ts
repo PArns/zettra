@@ -1,4 +1,5 @@
 import { calendarView } from '../services/calendar-view.js';
+import { listMemories, recall, remember, setReview, updateMemory } from '../services/memory.js';
 import { assignCases, CASE_EDGES, createCase, getCase, listCases, rebuildCases, setCaseMember, updateCase } from '../services/cases.js';
 import { messages } from '../i18n.js';
 import { setMailClass } from '../services/mail.js';
@@ -21,7 +22,7 @@ import {
   setupRequired,
   type SessionUser,
 } from '../services/auth.js';
-import { builtinTitle, EDGE_KINDS, MAIL_CLASSES, resolveLocale, type Locale } from '@zettra/core';
+import { builtinTitle, EDGE_KINDS, guessMemoryKind, MAIL_CLASSES, resolveLocale, type Locale } from '@zettra/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { getConnInfo } from '@hono/node-server/conninfo';
@@ -36,6 +37,7 @@ import { ingest, reprocess } from '../services/ingest.js';
 import {
   addEdge,
   deleteNode,
+  restoreNode,
   getNode,
   listNodes,
   listTopics,
@@ -618,6 +620,10 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     if (!(await deleteNode(ctx, actor, id))) throw new HttpError(404, 'node not found');
     return c.json({ ok: true });
   });
+  app.post('/api/nodes/:id/restore', async (c) => {
+    if (!(await restoreNode(ctx, actor, parse(uuid, c.req.param('id'))))) throw new HttpError(404, 'nothing to restore');
+    return c.json({ ok: true });
+  });
 
   app.post('/api/nodes/:id/reprocess', async (c) => {
     const id = parse(uuid, c.req.param('id'));
@@ -721,6 +727,42 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     // A link the user draws can join two matters into one case.
     if ((CASE_EDGES as readonly string[]).includes(input.kind)) await withTenant(ctx.db, actor.tenantId, (tx) => assignCases(tx, actor, input.src));
     return c.json({ id }, 201);
+  });
+
+  // ---- Zia's memory --------------------------------------------------------------------------
+  const memoryKind = z.enum(['preference', 'fact', 'routine', 'person', 'note']);
+  app.get('/api/memory', async (c) => {
+    const q = parse(z.object({ q: z.string().max(300).optional(), review: z.enum(['unreviewed', 'confirmed']).optional(), forgotten: z.enum(['1', 'true']).optional() }), c.req.query());
+    if (q.q) return c.json(await recall(ctx, actor, q.q, { limit: 30, budget: 20_000 }));
+    return c.json(await listMemories(ctx, actor, { ...(q.review ? { review: q.review } : {}), ...(q.forgotten ? { includeForgotten: true } : {}) }));
+  });
+  app.post('/api/memory', async (c) => {
+    const input = parse(z.object({ text: z.string().min(3).max(500), kind: memoryKind.optional(), subjectId: uuid.optional(), personal: z.boolean().optional() }), await c.req.json());
+    const r = await remember(ctx, actor, {
+      text: input.text,
+      kind: input.kind ?? guessMemoryKind(input.text),
+      origin: 'user',
+      ...(input.subjectId ? { subjectId: input.subjectId } : {}),
+      ...(input.personal ? { personal: true } : {}),
+    });
+    return c.json(r, r.status === 'created' ? 201 : 200);
+  });
+  app.patch('/api/memory/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ text: z.string().min(3).max(500).optional(), kind: memoryKind.optional(), pinned: z.boolean().optional(), review: z.enum(['confirmed', 'rejected']).optional() }), await c.req.json());
+    if (input.review && !(await setReview(ctx, actor, id, input.review))) throw new HttpError(404, 'memory not found');
+    const { review: _r, ...patch } = input;
+    if (Object.keys(patch).length) {
+      const m = await updateMemory(ctx, actor, id, patch);
+      if (!m) throw new HttpError(404, 'memory not found');
+      return c.json(m);
+    }
+    return c.json({ ok: true });
+  });
+  /** Forget: kept as rejected, so Zia never learns it again (invariant 4). */
+  app.delete('/api/memory/:id', async (c) => {
+    if (!(await setReview(ctx, actor, parse(uuid, c.req.param('id')), 'rejected'))) throw new HttpError(404, 'memory not found');
+    return c.json({ ok: true });
   });
 
   // ---- Cases (Vorgänge) --------------------------------------------------------------------

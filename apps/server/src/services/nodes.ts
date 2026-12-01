@@ -128,10 +128,39 @@ export async function updateNode(
   });
 }
 
+/**
+ * Moves a node to the trash (soft delete: the original stays, invariant 1) together with what
+ * only exists because of it: its attachments (and theirs) and the open machine tasks derived from
+ * it. Everything gets the same `deleted_at`, so `restoreNode` brings back exactly this batch.
+ */
 export async function deleteNode(ctx: AppContext, actor: Actor, id: string) {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
-    const r = await tx.updateTable('node').set({ deleted_at: new Date() }).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
-    return Number(r.numUpdatedRows) > 0;
+    const at = new Date();
+    const r = await tx.updateTable('node').set({ deleted_at: at }).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
+    if (Number(r.numUpdatedRows) === 0) return false;
+    await sql`
+      with recursive parts as (
+        select e.src as id, 1 as depth from edge e where e.dst = ${id} and e.kind = 'attachment_of'
+        union
+        select e.src, p.depth + 1 from edge e join parts p on e.dst = p.id where e.kind = 'attachment_of' and p.depth < 5
+      )
+      update node set deleted_at = ${at} where deleted_at is null and (
+        id in (select id from parts)
+        or (type = 'task' and source = 'action' and coalesce((props->>'done')::boolean, false) = false
+            and coalesce((props->>'userEdited')::boolean, false) = false
+            and id in (select e.src from edge e where e.kind = 'due_for' and (e.dst = ${id} or e.dst in (select id from parts))))
+      )`.execute(tx);
+    return true;
+  });
+}
+
+/** Undo a delete: restores the node and everything that went to the trash with it. */
+export async function restoreNode(ctx: AppContext, actor: Actor, id: string) {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const n = await tx.selectFrom('node').select('deleted_at').where('id', '=', id).executeTakeFirst();
+    if (!n?.deleted_at) return false;
+    await tx.updateTable('node').set({ deleted_at: null }).where('deleted_at', '=', n.deleted_at).execute();
+    return true;
   });
 }
 

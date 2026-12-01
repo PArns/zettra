@@ -19,3 +19,4 @@ export * from './security.js';
 export * from './mail-class.js';
 export * from './locale.js';
 export * from './change.js';
+export * from './zia.js';

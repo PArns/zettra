@@ -9,6 +9,7 @@ import { json, newId, withTenant } from './db/db.js';
 import { ask } from './services/ask.js';
 import { upcomingEvents } from './connectors/calendar.js';
 import { getCase, listCases } from './services/cases.js';
+import { recall, remember } from './services/memory.js';
 import { domainIdForKey, inDomainSql, listDomains, setDomain } from './services/domains.js';
 import { ingest } from './services/ingest.js';
 import { attention, contracts, ledger, openTasks, updateTask } from './services/assistant.js';
@@ -27,7 +28,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
       instructions:
         "Zettra is the user's personal document graph (letters, invoices, contracts, e-mails, notes) with tasks, deadlines, " +
         'fixed costs and life domains (privat/arbeit/verein). Prefer `ask` for questions — it answers with citations. ' +
-        'Use `search` + `get_node` to read sources, `timeline` for "what happened when", `upcoming_events` for the calendar. ' +
+        'Use `recall` for what Zia knows about the user, `search` + `get_node` to read sources, `timeline` for "what happened when", `upcoming_events` for the calendar. ' +
         'You may write: new content (`add_note`, `upload_document`, `add_event_note`, `create_task`) is stored directly; ' +
         'statements about existing content (`propose_link`, `propose_tag`, `propose_field`) are queued for the user to review. ' +
         'Never invent amounts or dates — answer those from `ask`, `ledger` or `get_node` fields.',
@@ -353,6 +354,32 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     async ({ id }) => {
       const c = await getCase(ctx, actor, id);
       return c ? text(c) : { ...text('case not found'), isError: true };
+    },
+  );
+
+  server.registerTool(
+    'recall',
+    {
+      title: 'Recall from Zia\'s memory',
+      description: "What Zia remembers about the user (preferences, routines, people, facts), most relevant first. Unconfirmed memories are marked.",
+      inputSchema: { query: z.string().min(1).max(300) },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ query }) => text((await recall(ctx, actor, query, { limit: 15, budget: 6000 })).map((x) => ({ id: x.id, kind: x.kind, text: x.text, review: x.review }))),
+  );
+
+  server.registerTool(
+    'remember',
+    {
+      title: 'Remember something about the user',
+      description:
+        'Store a short, lasting statement about the user (third person, e.g. "Pays rent on the 1st"). It is queued as unconfirmed; ' +
+        'something the user told Zia to forget is not stored again. Never store secrets or health data.',
+      inputSchema: { text: z.string().min(6).max(300), kind: z.enum(['preference', 'fact', 'routine', 'person', 'note']).optional(), agent: z.string().max(60).optional() },
+    },
+    async ({ text: body, kind, agent }) => {
+      const r = await remember(ctx, actor, { text: body, kind: kind ?? 'note', origin: 'agent', evidence: { agent: agent ?? 'mcp-agent' } });
+      return text({ status: r.status, ...(r.memory ? { id: r.memory.id } : {}) });
     },
   );
 

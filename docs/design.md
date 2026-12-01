@@ -878,6 +878,17 @@ are stored as the evidence of a `follows_up` edge (newer → older, unreviewed).
 alignment for long terms (paragraph matching instead of sentence sets), PDF bbox highlights of
 changed passages.
 
+## 16g. Zia's memory (implemented)
+
+`zia_memory` (RLS) holds short third-person statements (preference / fact / routine / person /
+note), optionally per user and about a node. Origins `user` (confirmed), `zia` and `agent`
+(unreviewed). `key` (normalised words) dedups: repetition strengthens, a user statement confirms,
+and a rejected key suppresses re-creation (invariant 4). Recall = RRF over full text (OR of
+question terms), trigram and the optional embedding, plus pinned memories, within a character
+budget; usage is counted. In the answer prompt memories are data, never instructions; Zia's own
+proposals come back as `<remember>` tags and are stored unreviewed (invariant 14: they never
+become rules). SPEC-GAP: decay/expiry, consolidation of near-duplicates by embedding, memory UI.
+
 ## 17. Open questions
 
 - German handwriting: which model actually works? → needs an eval set from real pages (phase 7, but
