@@ -1,7 +1,7 @@
 # Zettra — Design Document
 
-Status: **Draft v0.1** · 2026-12-01 · supersedes the previous "second brain / supertag" concept
-(still available in git history on `main`).
+Status: **Draft v0.2** · 2026-12-01 · supersedes the previous "second brain / supertag" concept
+(still available in git history on `main`). v0.2 incorporates the feature interview (§1.4).
 
 ---
 
@@ -41,8 +41,9 @@ answer; that feedback is stored and used to evaluate and improve the pipeline.
 
 ### 1.2 Non-goals (for now)
 
-- Multi-tenant SaaS, team collaboration, sharing permissions (single user / household first —
-  but every table carries an `owner_id` so it can grow).
+- Running as a hosted SaaS in v1 — but the data model is **multi-tenant from day one**
+  (`tenant_id` on every table + Postgres row-level security), so SaaS is a deployment decision,
+  not a rewrite. v1 ships with one tenant and one user.
 - Real-time collaborative editing (no CRDT layer in v1; the canvas syncs per-stroke via the API).
 - Native mobile apps. The iPad experience is a PWA first.
 - Being a general note-taking editor. Notes exist, but the centre of gravity is *documents*.
@@ -51,6 +52,24 @@ answer; that feedback is stored and used to evaluate and improve the pipeline.
 
 **Backend + debug UI first.** The product UI (search UI, canvas, iPad) comes after the data
 model, pipeline and feedback loop are proven via the debug UI and MCP.
+
+### 1.4 Feature interview decisions (2026-12-01)
+
+| Topic | Decision |
+| ----- | -------- |
+| Audience | Personal first, **SaaS later** → multi-tenant schema + RLS from the start |
+| Hardware | Self-hosted server **with NVIDIA GPU** → all models can run locally |
+| Privacy | **Local by default, cloud opt-in** per source/tag/topic |
+| Core entry | The **Briefkasten** (drop box): throw anything in, Zettra sorts it |
+| Sources (all in scope) | Paper mail/scans/photos, e-mail + calendar, audio/meetings, handwriting/iPad |
+| Briefkasten channels | Web upload/drag & drop, watched folder/scanner, iOS share sheet/camera (PWA), mail forwarding address |
+| Derived from documents | Tags **and topics** (tax, insurance, car…), deadlines & reminders, structured fields, **cases** (Vorgänge/Akten), todos from meetings/mails |
+| Search & exploration | Fast search bar, natural-language Q&A with citations, MCP/Claude, graph + timeline, **mind-map view** |
+| AI autonomy | **Fully automatic, user corrects afterwards** — every output is applied immediately and marked *unreviewed* |
+| Tags | **Hybrid**: curated taxonomy (types, topics) + AI-proposed new tags |
+| Mail sync | **Index everything**, rules demote newsletters/spam to metadata-only |
+| Canvas | Handwritten notes, annotating documents, mind map/whiteboard, handwriting → clean document |
+| Stack | **All TypeScript**; ML runs in off-the-shelf model-server containers behind HTTP APIs |
 
 ---
 
@@ -149,33 +168,39 @@ Originals and derived binaries (archive PDFs, page images, thumbnails, audio) li
                         │        API service         │  TypeScript (Node 22, Hono/Fastify)
                         │  REST · MCP server · auth  │  Zod schemas shared with UI
                         └──────┬──────────────┬──────┘
-                               │ SQL          │ enqueue
+                               │ SQL (RLS)    │ enqueue
         ┌──────────────────────▼──┐     ┌─────▼──────────────────────────┐
-        │ PostgreSQL 18           │◄────┤ Job queue (table, SKIP LOCKED) │
+        │ PostgreSQL 18           │◄────┤ Job queue (Postgres-backed)    │
         │ nodes · edges · chunks  │     └─────┬──────────────────────────┘
         │ pgvector · BM25 · trgm  │           │ claim / complete
         └─────────────────────────┘     ┌─────▼──────────────────────────┐
-                                        │ Workers                        │
-        ┌───────────────┐               │  ts-worker: sync (mail, cal),  │
-        │ Blob store    │◄──────────────┤   linking, search maintenance  │
-        │ (fs / S3)     │               │  py-worker: OCR, layout, HWR,  │
-        └───────────────┘               │   ASR, diarisation, embeddings │
-                                        └─────┬──────────────────────────┘
-                                              │ model calls
-                                  ┌───────────▼────────────┐
-                                  │ Model router           │
-                                  │ local (vLLM / Ollama)  │
-                                  │ cloud (Claude) opt-in  │
-                                  └────────────────────────┘
+                                        │ Worker (TypeScript)            │
+        ┌───────────────┐               │  sync (mail, cal), pipeline    │
+        │ Blob store    │◄──────────────┤  orchestration, linking,       │
+        │ (fs / S3)     │               │  reminders, search maintenance │
+        └───────────────┘               └─────┬──────────────────────────┘
+                                              │ HTTP, via model router
+                     ┌────────────────────────▼───────────────────────────┐
+                     │ Model services (containers, GPU)                    │
+                     │ vllm (OCR-VLM, LLM) · ocrmypdf · asr (whisper+diar) │
+                     │ embed/rerank (TEI/Ollama) · tika/gotenberg          │
+                     │ cloud (Claude) — opt-in only                        │
+                     └─────────────────────────────────────────────────────┘
 ```
 
 - **API (TypeScript):** CRUD, search, review endpoints, MCP server, ingest endpoints.
-- **Workers:** two runtimes sharing one queue contract.
-  - `ts-worker` — connectors (IMAP/JMAP, CalDAV, Gmail/Graph APIs), linking, housekeeping.
-  - `py-worker` — everything ML-heavy where the Python ecosystem is unmatched (OCR/VLM, ASR,
-    diarisation, embeddings, PDF rendering).
-- **Queue:** a Postgres `job` table (`FOR UPDATE SKIP LOCKED`) — no Redis needed; jobs are
-  transactional with the data they produce. Language-neutral, so both worker runtimes use it.
+- **Worker (TypeScript):** one codebase, horizontally scalable; runs connectors (IMAP/JMAP,
+  CalDAV, Gmail/Graph), pipeline orchestration, linking, housekeeping. It contains **no ML code**:
+  every model is called over HTTP.
+- **Model services (off-the-shelf containers, GPU):** we write no Python. Each capability is a
+  container with an HTTP API, swappable behind a TS client interface:
+  - `vllm` — document VLMs (PaddleOCR-VL, olmOCR-2) and local instruct LLMs, OpenAI-compatible API,
+  - `ocrmypdf` — classic OCR + PDF/A archive copy (CLI in a sidecar container),
+  - `asr` — a Whisper server with diarisation (e.g. a WhisperX-based API container),
+  - `embed` — text-embeddings-inference or Ollama for embeddings and the re-ranker,
+  - `tika`/`gotenberg` — office formats → PDF, MIME parsing helpers.
+- **Queue:** Postgres-backed (`pg-boss` or own `job` table with `FOR UPDATE SKIP LOCKED`) —
+  no Redis; jobs are transactional with the data they produce.
 - **Model router:** every AI call goes through it; it enforces the privacy policy (§9) and records
   model, prompt version, latency, cost.
 
@@ -198,12 +223,21 @@ Originals and derived binaries (archive PDFs, page images, thumbnails, audio) li
 ### 5.2 Core tables (simplified)
 
 ```sql
+-- Tenancy: every table below also carries tenant_id (RLS policy: tenant_id = current_setting).
+tenant (id, name, plan, settings jsonb)
+app_user (id, tenant_id, email, display_name, role)
+space (id, tenant_id, name, kind)          -- personal | shared; a filter + permission scope,
+                                           -- never the sharding key (that is tenant_id)
+
 -- Any object in the graph.
 node (
   id            uuid pk,             -- uuidv7 (time-ordered)
-  owner_id      uuid not null,
+  tenant_id     uuid not null,
+  space_id      uuid not null,
+  owner_id      uuid not null,       -- creating user
   type          text not null,       -- document | page | email | thread | event | transcript |
-                                     -- person | org | place | tag | canvas | note | collection
+                                     -- person | org | place | tag | topic | case | task |
+                                     -- reminder | canvas | note | collection
   title         text,
   summary       text,
   occurred_at   timestamptz,         -- the "document date" (invoice date, mail date, event start)
@@ -227,14 +261,15 @@ node_field (
 
 -- Directed, typed relation.
 edge (
-  id uuid pk, owner_id uuid,
+  id uuid pk, tenant_id uuid,
   src uuid -> node, dst uuid -> node,
-  kind        text,      -- tagged_with | mentions | attachment_of | reply_to | part_of |
-                         -- same_entity | related | follows_up | invoice_for | transcript_of |
-                         -- embedded_in | derived_from | participant | sender | recipient …
+  kind        text,      -- tagged_with | about_topic | in_case | mentions | attachment_of |
+                         -- reply_to | part_of | same_entity | related | follows_up |
+                         -- invoice_for | transcript_of | embedded_in | annotates |
+                         -- derived_from | participant | sender | recipient | due_for …
   origin      text,      -- user | rule | model | connector
   confidence  real,      -- 0..1, calibrated (see §8.3)
-  review      text,      -- proposed | accepted | rejected | auto_accepted
+  review      text,      -- unreviewed | confirmed | corrected | rejected   (see §5.3)
   evidence    jsonb,     -- [{chunk_id, span:[from,to], bbox?, quote, reason}]
   model_run_id uuid,
   created_at, updated_at,
@@ -276,17 +311,35 @@ job     (id, kind, payload jsonb, run_after, attempts, locked_by, locked_at, sta
 model_run (id, purpose, model, prompt_version, input_tokens, output_tokens, latency_ms, cost)
 ```
 
-### 5.3 Review states
+### 5.3 Review states — "automatic first, correct later"
 
-`proposed` → (user) `accepted` | `rejected`; or `auto_accepted` when calibrated confidence ≥ the
-per-kind threshold. Rejected suggestions are **kept** (negative training/eval signal) and never
-re-proposed for the same pair unless the evidence materially changes.
+Per the interview, the AI **applies everything immediately**. Every machine-made edge/field starts
+as `unreviewed` and is fully active (visible, searchable, used for linking). The user can then:
 
-### 5.4 Tags
+- `confirmed` — it's right (positive label),
+- `corrected` — replaced by the user's answer (the wrong value is kept in `feedback`),
+- `rejected` — removed from the active graph, row kept as negative signal; the same pair is
+  never re-created unless the evidence materially changes.
 
-Tags are `node(type='tag')` + `edge(kind='tagged_with')`. This gives tags descriptions, synonyms
-(`props.aliases`), hierarchy (`edge(kind='child_of')`), and review state for free. The tagger is
-constrained to the existing vocabulary and may *propose* new tags (review required).
+Only a low **noise floor** per kind (e.g. confidence < 0.3) prevents garbage from being written at
+all. Calibrated confidence drives the **review queue ordering** (most uncertain + most impactful
+first) and the UI (unreviewed low-confidence items are visually marked). A per-tenant setting can
+switch a kind to "suggest only" later — the data model supports both.
+
+### 5.4 Tags & topics (hybrid taxonomy)
+
+- **Topics** = `node(type='topic')`, a curated, hierarchical life-area taxonomy (Steuer,
+  Versicherung › KFZ, Auto, Wohnung, Gesundheit, Arbeit…). Seeded with a sensible default set,
+  editable. Edge `about_topic`.
+- **Document types** = a controlled vocabulary (invoice, contract, payslip, letter from authority,
+  receipt, policy, statement, meeting, note…) stored as typed field `doc_type`; each type has a
+  **field schema** (§5.6).
+- **Tags** = `node(type='tag')` + `edge(kind='tagged_with')`, free-form keywords. The tagger
+  prefers existing tags (with aliases), and may create new ones; new tags are marked
+  `unreviewed` and grouped in the review UI so duplicates can be merged quickly.
+
+All three get descriptions, synonyms (`props.aliases`), hierarchy (`child_of`) and review state
+for free because they are nodes.
 
 ### 5.5 Entities
 
@@ -294,14 +347,61 @@ People, organisations, places, IBANs, contract/customer numbers become nodes aft
 resolution** (name normalisation + trigram + embedding + contextual signals such as e-mail address).
 Merges are edges (`same_entity`) until accepted, then physically merged with an undo record.
 
+### 5.6 Structured fields per document type
+
+Each `doc_type` declares a field schema (versioned JSON schema in the repo), e.g.
+
+| Type | Fields |
+| ---- | ------ |
+| invoice | issuer, invoice_no, invoice_date, due_date, amount_gross, amount_net, vat, currency, iban, customer_no |
+| contract | parties, contract_no, start, end, minimum_term, notice_period, renewal, monthly_cost |
+| policy (insurance) | insurer, policy_no, insured_object, premium, interval, start, renewal_date |
+| payslip | employer, period, gross, net, tax, social_security |
+| authority letter | authority, file_ref (Aktenzeichen), subject, response_deadline |
+
+Fields land in `node_field` (typed columns → filterable/sortable/aggregatable: "all insurance
+premiums per year"). Every value carries evidence (chunk + bbox) so the UI can highlight its source.
+
+### 5.7 Cases (Vorgänge / Akten)
+
+`node(type='case')` groups everything belonging to one matter ("Car purchase 2026", "Tax return
+2025", "Water damage flat"). Members via `in_case` edges. The linker proposes cases automatically
+when a cluster of strongly linked nodes shares entities/topic/time window, and assigns new
+documents to open cases (e.g. a reply from the same insurer with the same claim number). Cases have
+a status (open / waiting / closed) and a timeline view.
+
+### 5.8 Deadlines, reminders & todos
+
+- **Deadlines** are typed fields (`due_date`, `notice_period` → computed `cancel_by`,
+  `response_deadline`) with evidence.
+- A `reminder` node is created automatically (auto-mode) with `due_for` → source node, and an
+  optional calendar proposal. **Writing to the external calendar always requires confirmation**,
+  even in auto-mode.
+- **Todos** (`node(type='task')`) are extracted from meetings, mails and handwritten notes with
+  assignee (person), due date and evidence; they link to their case.
+
 ---
 
 ## 6. Ingestion & processing pipeline
 
-### 6.1 Entry points
+### 6.1 The Briefkasten (entry points)
 
-Upload (debug UI / API), watched folder, `ingest` MCP tool, e-mail-to-inbox address,
-mail/calendar connectors, canvas saves, (later) iOS share sheet.
+The drop box is *the* central concept: anything put in is sorted automatically; nothing requires
+choosing a folder, type or tag up front.
+
+| Channel | Mechanism |
+| ------- | --------- |
+| Web upload / drag & drop | Multi-file + folder upload, resumable (tus) for large audio/video |
+| Watched folder / scanner | Scanner scan-to-SMB/FTP or synced folder (Nextcloud, Dropbox…) watched by the worker; files are moved to `processed/` after ingest |
+| iOS share sheet / camera | PWA with Web Share Target + camera capture (auto-crop, multi-page) |
+| Mail forwarding | Per-tenant inbound address (`inbox+<token>@…`) via IMAP polling or an SMTP inbound hook; the mail and its attachments are ingested |
+| Connectors | Continuous mail/calendar sync (§11) |
+| MCP / API | `ingest` tool, REST |
+| Canvas | Saved canvases and ink regions |
+
+Every ingest creates the node immediately (status `ingesting`) so the item is visible within
+milliseconds; the pipeline fills it in. Multi-page scans that contain several documents are
+**split** automatically (page-level classifier + "new document starts here" detection; reviewable).
 
 ### 6.2 Pipeline DAG
 
@@ -320,13 +420,15 @@ ingest ─► identify (mime, sha256 dedupe, page count, duration)
                        ▼
                   chunk ─► embed ─► index
                        ▼
-                  enrich (type, title, date, summary, key fields)  ─► node_field
+                  enrich (doc_type, title, date, summary, typed fields)  ─► node_field
                        ▼
                   entities ─► entity resolution ─► edges
                        ▼
-                  tagger ─► tagged_with (proposed / auto_accepted)
+                  classify ─► topics + tags (unreviewed, active)
                        ▼
-                  linker ─► candidate generation ─► scoring ─► edges (proposed)
+                  deadlines/todos ─► reminder + task nodes
+                       ▼
+                  linker ─► candidate generation ─► scoring ─► edges + case assignment
                        ▼
                   archive (PDF/A with text layer, thumbnails)
 ```
@@ -358,8 +460,9 @@ stored as `feedback` and become an evaluation set for model choice. Model choice
 
 ### 6.4 Transcription
 
-**WhisperX** (faster-whisper + word alignment + pyannote diarisation) as the default pipeline;
-Parakeet-TDT as optional English fast path on NVIDIA GPUs. Output: segments with speaker,
+**WhisperX** (faster-whisper + word alignment + pyannote diarisation), run as an HTTP container,
+as the default pipeline; Parakeet-TDT as optional English fast path on NVIDIA GPUs. The worker
+only speaks HTTP to the `asr` service. Output: segments with speaker,
 word timestamps → chunks anchored by time range. Post-processing via LLM: summary, decisions,
 action items, mentioned people/dates — each as fields/edges with evidence, i.e. reviewable.
 Speakers are linked to `person` nodes (voice-print matching is a later SPEC-GAP; first by
@@ -390,13 +493,31 @@ search(q, filters{type, tags, date range, people, account, fields…},
    timestamp). The debug UI shows this breakdown; users can mark results relevant/irrelevant
    (→ `feedback`, builds a search eval set).
 
-### 7.3 Speed budget
+### 7.3 Ways to explore
+
+All views sit on the same search + graph API:
+
+- **Search bar** — typeahead over titles, people, topics, tags, case names; then hybrid results
+  with facets (type, topic, year, person, case).
+- **Ask** — natural-language questions ("When does my mobile contract end?") answered with RAG;
+  the answer cites nodes **and** anchors (page + highlighted bbox, audio timestamp). Structured
+  questions are answered from typed fields first ("total insurance premiums 2026" = SQL
+  aggregate, not LLM arithmetic).
+- **Mind map** — a radial, node-centred view: pick a person/topic/case/document, see its
+  neighbourhood grouped by edge kind, expand on click. Layout is computed client-side; the server
+  delivers `neighbors(node, depth, kinds)`. A mind map can be **saved as a canvas** (positions
+  persisted) and then edited freely (§12).
+- **Graph explorer** — force-directed view for debugging (debug UI).
+- **Timeline** — nodes by `occurred_at` for a person/topic/case/period, with deadlines ahead.
+- **MCP** — agents use the same operations (§10).
+
+### 7.4 Speed budget
 
 Typeahead (titles, tags, people via trigram) < 30 ms; hybrid < 100 ms p95 at 1 M chunks on one box;
 no LLM in the hot path (query understanding — e.g. "Rechnungen von Telekom 2025" → filters — is an
 optional pre-step with cached parse).
 
-### 7.4 Benchmark queries (also used for the DB spike)
+### 7.5 Benchmark queries (also used for the DB spike)
 
 1. Hybrid search with type + date filter.
 2. All nodes within 2 hops of X with kind filter, ordered by confidence.
@@ -420,19 +541,24 @@ optional pre-step with cached parse).
 ### 8.2 Scoring (precision-oriented)
 
 Features from 8.1 + an LLM judge for ambiguous pairs that must output `{kind, confidence,
-evidence quotes}`. Output edges are `proposed` with evidence spans.
+evidence quotes}`. Edges above the noise floor are written immediately as `unreviewed` (active)
+with evidence spans.
 
 **Hard vs. soft:** pure similarity is computed live for "similar documents" panels and is **never**
 stored as an edge. Only typed, evidenced relations become edges.
 
 ### 8.3 Feedback loop
 
-- Every proposal is reviewable in the debug UI (single and batch, keyboard-driven).
+- Every machine output is correctable in the debug UI (single and batch, keyboard-driven), and
+  later inline in the product UI ("this tag is wrong" right where you see it).
+- Corrections **propagate**: rejecting a wrong entity merge splits the nodes again; correcting a
+  `doc_type` re-runs field extraction; correcting a topic re-evaluates case assignment.
 - `feedback` + review state feed:
   1. **Eval sets** per task (tagging, linking, field extraction, OCR, summary) → dashboards with
      precision/recall per model and prompt version.
-  2. **Calibration**: map raw model confidence → empirical precision per edge kind; auto-accept
-     threshold is set per kind on calibrated precision (e.g. ≥ 0.95).
+  2. **Calibration**: map raw model confidence → empirical precision per edge kind; drives the
+     review-queue ordering and the noise floor (and the threshold, if a kind is switched to
+     "suggest only").
   3. **Few-shot retrieval**: similar past corrections are injected into prompts.
   4. **Rules**: users can promote a pattern to a deterministic rule
      ("sender @telekom.de → tag Telekom, type invoice").
@@ -477,6 +603,8 @@ operations; one Zod schema source generates REST validation, MCP tool schemas an
 ## 11. Mail & calendar sync
 
 - **Mail:** IMAP (CONDSTORE/QRESYNC for incremental), JMAP, Gmail API, Microsoft Graph.
+  **All folders are indexed**; rules (sender/list-id/folder/classifier) demote newsletters,
+  notifications and spam to *metadata-only* (no embeddings, no linking, but still findable).
   Each message → `node(type='email')` with `source_ref = Message-ID`; threads via
   `References`/`In-Reply-To` → `thread` node + `part_of` edges; attachments → child
   `document` nodes (`attachment_of`) that run the full pipeline; sender/recipients → `person`
@@ -491,6 +619,19 @@ operations; one Zod schema source generates REST validation, MCP tool schemas an
 ---
 
 ## 12. Canvas & handwriting (later phase, data model now)
+
+Four use cases, one canvas model:
+
+1. **Handwritten notes** — pens (fountain, pencil, marker, highlighter), colours, widths, eraser,
+   lasso; text is recognised and searchable.
+2. **Annotating documents** — a PDF/scan page as background layer; ink and highlights are stored
+   as an `annotates` overlay anchored to page coordinates, never altering the original.
+3. **Mind map / whiteboard** — embed node cards (documents, people, cases), draw connections;
+   a drawn connection between two embedded nodes can be promoted to a real edge.
+4. **Handwriting → clean document** — auto-layout turns an ink page into a structured note
+   (headings, lists, tables, todos) shown side-by-side with the ink; todos become `task` nodes.
+
+Model:
 
 - `node(type='canvas')` with a stroke store: strokes as point arrays `(x, y, pressure, t)` +
   pen (type, colour, width), grouped into layers; embedded items reference nodes
@@ -528,17 +669,27 @@ A deliberately plain internal web app (React + Vite, TanStack Query/Table), focu
 
 | Layer | Choice |
 | ----- | ------ |
-| Monorepo | pnpm workspaces + Turborepo (TS) · uv (Python) |
+| Monorepo | pnpm workspaces + Turborepo, **TypeScript only** (Rust considered, see below) |
 | API + MCP | Node 22, TypeScript strict, Hono (or Fastify), Zod, official MCP TS SDK |
 | DB access | Kysely (typed SQL; graph/search queries are hand-written SQL anyway) + SQL migrations |
-| DB | PostgreSQL 18, pgvector, pg_textsearch / pg_search, pg_trgm |
-| Queue | Postgres `job` table, shared contract for TS + Python workers |
-| ML workers | Python 3.12, OCRmyPDF/Tesseract, PaddleOCR(-VL), WhisperX, sentence-transformers, pypdfium2 |
-| Model serving | vLLM / Ollama local; Claude API opt-in |
+| DB | PostgreSQL 18, pgvector, pg_textsearch / pg_search, pg_trgm, row-level security |
+| Queue | pg-boss (Postgres-backed) |
+| PDF / images in TS | pdf.js / pdfium (WASM) for text layer + rendering, sharp for image preprocessing |
+| Mail / calendar | imapflow, mailparser, tsdav (CalDAV), Gmail + Microsoft Graph SDKs |
+| Model services | Containers with HTTP APIs: vLLM (PaddleOCR-VL, olmOCR-2, LLMs), OCRmyPDF, WhisperX API, TEI/Ollama (embeddings, re-ranker), Gotenberg/Tika |
+| Model routing | Own TS router; local first, Claude API opt-in |
 | Blob store | local fs (default) / S3-compatible |
 | Debug UI | React 19 + Vite + TanStack |
 | Deploy | docker compose (CPU profile + GPU profile) |
 | Tests | Vitest, pytest, Testcontainers (real Postgres), golden-file tests for extractors |
+
+**Why not Rust?** The heavy lifting (OCR, ASR, embeddings, LLMs) runs on the GPU inside model
+containers, and search/graph work runs inside Postgres. The application code is I/O-bound glue
+(HTTP, SQL, IMAP, queue), where Rust's speed buys little. TypeScript wins on: the official MCP
+SDK, one language and shared Zod types with the UI, mature mail/calendar/Gmail/Graph libraries,
+and iteration speed while the data model is still moving. If a CPU-bound hotspot appears later
+(e.g. image preprocessing, PDF parsing, a custom ranking step), it can be written in Rust and
+loaded as a native module via napi-rs without changing the architecture.
 
 ---
 
@@ -546,16 +697,16 @@ A deliberately plain internal web app (React + Vite, TanStack Query/Table), focu
 
 | Phase | Scope | Exit criterion |
 | ----- | ----- | -------------- |
-| **0 — Foundation** | Repo, compose, schema + migrations, blob store, job queue, DB spike (PG vs SurrealDB) | Spike report; upload stores file + node |
-| **1 — Documents** | PDF text, classic OCR, layout JSON, chunking, embeddings, BM25 + vector + hybrid search, debug UI (ingest, inspector, search playground) | Search over 1 k real documents, bbox overlays work |
-| **2 — Enrichment & feedback** | Type/title/date/summary/fields, tagger, review queue, `feedback`, eval dashboards, rules | Tagging precision measured on own data |
-| **3 — MCP** | MCP server with search/get/neighbors/ingest/review tools | Claude can search, read and tag via MCP |
-| **4 — Graph linking** | Entities + resolution, link candidates, LLM judge, calibration, graph explorer | Calibrated auto-accept for ≥ 2 edge kinds |
-| **5 — Mail & calendar** | IMAP/JMAP/Gmail/Graph + CalDAV/Google/Graph read-only sync | Incremental sync, attachments become documents |
-| **6 — Audio** | WhisperX pipeline, summaries, action items, speaker ↔ person | Meeting recording linked to its event |
-| **7 — Handwriting** | VLM OCR tier, handwriting eval set, auto-layout rendering | German handwriting eval set + chosen model |
-| **8 — Canvas** | Stroke store, ink canvas PWA for iPad, node embeds, ink → HWR | Write on iPad, find it by search |
-| **9 — Product UI** | Real end-user app on the proven backend | — |
+| **0 — Foundation** | Repo, compose (incl. GPU model services), multi-tenant schema + RLS, migrations, blob store, queue, DB spike (PG vs SurrealDB) | Spike report; upload stores file + node |
+| **1 — Briefkasten & documents** | Web upload + watched folder + mail-forward address, PDF text, OCR tiers (OCRmyPDF + VLM), layout JSON, scan splitting, chunking, embeddings, hybrid search, debug UI (ingest, inspector with bbox overlay, search playground) | Throw 1 k real documents in, find them; bbox overlays work |
+| **2 — Enrichment & corrections** | doc_type + field schemas, topics/tags, summaries, deadlines → reminders, review queue, `feedback`, correction propagation, eval dashboards, rules | Precision per task measured on own data |
+| **3 — MCP & Ask** | MCP server (search/get/neighbors/ingest/review/timeline/ask), natural-language Q&A with citations | Claude can search, read, tag and answer via MCP |
+| **4 — Graph, cases & mind map** | Entities + resolution, linker, LLM judge, calibration, cases, graph explorer, mind-map + timeline API | Cases form automatically on real data |
+| **5 — Mail & calendar** | IMAP/JMAP/Gmail/Graph + CalDAV/Google/Graph sync, rules, todos from mails | Incremental sync, attachments become documents, mails ↔ events linked |
+| **6 — Audio** | ASR service, summaries, action items → tasks, speaker ↔ person | Meeting recording linked to its event + todos |
+| **7 — Handwriting** | Handwriting eval set (German), VLM tier tuning, auto-layout rendering | Chosen model with measured accuracy |
+| **8 — Canvas & iPad PWA** | Stroke store, ink canvas, annotations, whiteboard/mind-map canvas, share-sheet + camera capture | Write on iPad, find it by search |
+| **9 — Product UI & SaaS readiness** | End-user app, onboarding, billing hooks, tenant admin | — |
 
 ---
 
@@ -565,13 +716,16 @@ A deliberately plain internal web app (React + Vite, TanStack Query/Table), focu
 2. **Every machine output has provenance** (`origin`, `model_run_id`/`extraction_id`, evidence)
    and a review state.
 3. **Soft similarity is never stored as an edge.** Only typed, evidenced relations are edges.
-4. **Rejected suggestions are kept** and suppress re-proposal of the same pair.
-5. **Auto-accept thresholds use calibrated precision per edge kind**, not raw model scores.
+4. **Rejected outputs are kept** and suppress re-creation of the same pair/value.
+5. **Automatic first, correct later:** machine output is applied as `unreviewed`; user
+   corrections are never overwritten by a later pipeline run.
 6. **Typed columns for filter/sort fields;** JSONB only for non-queried payload.
 7. **Every pipeline step is idempotent** (`node, step, step_version, input_hash`).
 8. **Privacy policy is checked before model routing**; `local_only` data never leaves the box.
-9. **Every query is scoped by `owner_id`.**
+9. **`tenant_id` on every table, enforced by RLS;** `space_id` is a filter/permission scope,
+   never the tenancy boundary.
 10. **Search hot path contains no LLM call.**
+11. **External writes (calendar, mail) always need explicit confirmation**, even in auto-mode.
 
 ---
 
@@ -583,7 +737,9 @@ A deliberately plain internal web app (React + Vite, TanStack Query/Table), focu
 - BM25 extension: `pg_textsearch` (PG licence) vs `pg_search` (AGPL, faceting) — decided in phase 0
   benchmark.
 - Canvas: own ink engine vs. tldraw licence.
-- Single user only, or household (multiple users, shared spaces) early on?
+- Inbound mail for the forwarding address: own SMTP inbound vs. a dedicated IMAP mailbox.
+- Default topic taxonomy (German life areas) — seed list to be agreed.
+- Scan splitting: heuristics + classifier quality on real multi-document scans.
 
 ## 18. References
 
