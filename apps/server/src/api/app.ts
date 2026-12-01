@@ -1,5 +1,6 @@
 import { calendarView } from '../services/calendar-view.js';
-import { EDGE_KINDS } from '@zettra/core';
+import { setMailClass } from '../services/mail.js';
+import { EDGE_KINDS, MAIL_CLASSES } from '@zettra/core';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
@@ -354,11 +355,17 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
         limit: z.coerce.number().int().min(1).max(200).optional(),
         before: z.string().datetime().optional(),
         status: z.string().optional(),
+        mailClass: z.enum(MAIL_CLASSES).optional(),
+        security: z.enum(['clean', 'suspicious', 'quarantined', 'released', 'unscanned']).optional(),
+        includeSpam: z.enum(['1', 'true']).optional(),
       }),
       c.req.query(),
     );
     return c.json(
       await listNodes(ctx, actor, {
+        ...(q.mailClass ? { mailClass: q.mailClass } : {}),
+        ...(q.security ? { security: q.security } : {}),
+        ...(q.includeSpam ? { includeSpam: true } : {}),
         ...(q.type ? { types: q.type.split(',') } : {}),
         ...(q.limit ? { limit: q.limit } : {}),
         ...(q.before ? { before: q.before } : {}),
@@ -426,6 +433,24 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
       ...(/^(application\/pdf|image\/(png|jpe?g|gif|webp|avif)|audio\/|video\/)/i.test(mime) ? {} : { 'content-security-policy': 'sandbox' }),
       'cache-control': 'private, max-age=31536000, immutable',
     });
+  });
+
+  /**
+   * The user's verdict on an e-mail (spam / bulk / normal), optionally as a rule for the sender —
+   * an explicit action, so it may become a rule (invariant 14). Leaving "spam" re-runs the full
+   * pipeline (tasks, links, attachments).
+   */
+  app.post('/api/nodes/:id/mail-class', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ mailClass: z.enum(MAIL_CLASSES), rememberSender: z.boolean().optional() }), await c.req.json());
+    const r = await setMailClass(ctx, actor, id, input.mailClass, input.rememberSender ?? false);
+    if (!r) throw new HttpError(404, 'e-mail not found');
+    return c.json(r);
+  });
+  app.delete('/api/senders/:id/mail-rule', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    await withTenant(ctx.db, actor.tenantId, (tx) => tx.updateTable('node').set({ props: sql`props - 'mailClass'` }).where('id', '=', id).where('type', '=', 'person').execute());
+    return c.json({ ok: true });
   });
 
   /** Explicit user decision on a file's security status: release a false positive or quarantine by hand. */
@@ -509,13 +534,22 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
   // ---- Search ----------------------------------------------------------------------------
   app.get('/api/search', async (c) => {
     const q = parse(
-      z.object({ q: z.string().max(500).default(''), type: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).optional(), domain: z.string().max(60).optional() }),
+      z.object({
+        q: z.string().max(500).default(''),
+        type: z.string().optional(),
+        limit: z.coerce.number().int().min(1).max(100).optional(),
+        domain: z.string().max(60).optional(),
+        mailClass: z.enum(MAIL_CLASSES).optional(),
+        includeSpam: z.enum(['1', 'true']).optional(),
+      }),
       c.req.query(),
     );
     const domainId = await domainOf(q.domain);
     return c.json(
       await search(ctx, actor, {
         q: q.q,
+        ...(q.mailClass ? { mailClass: q.mailClass } : {}),
+        ...(q.includeSpam ? { includeSpam: true } : {}),
         ...(domainId ? { domainId } : {}),
         ...(q.type ? { types: q.type.split(',') } : {}),
         ...(q.limit ? { limit: q.limit } : {}),

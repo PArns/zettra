@@ -5,7 +5,7 @@ import { json, newId, withTenant, type Tx } from '../db/db.js';
 export async function listNodes(
   ctx: AppContext,
   actor: Actor,
-  opts: { types?: string[]; limit?: number; before?: string; status?: string },
+  opts: { types?: string[]; limit?: number; before?: string; status?: string; mailClass?: string; security?: string; includeSpam?: boolean },
 ) {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     let q = tx
@@ -17,6 +17,9 @@ export async function listNodes(
       .limit(Math.min(opts.limit ?? 50, 200));
     if (opts.types?.length) q = q.where('type', 'in', opts.types);
     if (opts.status) q = q.where('status', '=', opts.status);
+    if (opts.security) q = q.where('security', '=', opts.security);
+    if (opts.mailClass) q = q.where('mail_class', '=', opts.mailClass);
+    else if (!opts.includeSpam) q = q.where(sql<boolean>`mail_class is distinct from 'spam'`);
     if (opts.before) q = q.where('created_at', '<', new Date(opts.before));
     return q.execute();
   });

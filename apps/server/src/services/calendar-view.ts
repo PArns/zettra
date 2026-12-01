@@ -109,7 +109,7 @@ export async function calendarView(ctx: AppContext, actor: Actor, from: string, 
     const documents = await sql<{ id: string; type: string; title: string | null; occurred_at: Date; source: string | null }>`
       select n.id, n.type, n.title, n.occurred_at, n.source
       from node n
-      where n.type in ('document', 'email', 'note', 'transcript') and n.deleted_at is null
+      where n.type in ('document', 'email', 'note', 'transcript') and n.deleted_at is null and n.mail_class is distinct from 'spam'
         and n.occurred_at >= ${from}::date and n.occurred_at < ${to}::date + 1
         and ${inDomain('n')}
       order by n.occurred_at

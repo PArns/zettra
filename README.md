@@ -45,6 +45,17 @@ For Google, create an OAuth client (web application) in the Google Cloud Console
 URI shown in the super admin (`$PUBLIC_URL/api/oauth/google/callback`), enable the Gmail API and the
 Google Calendar API, and enter client ID + secret in the super admin.
 
+### Spam and unimportant mail
+
+Every e-mail is classified `spam`, `bulk` (newsletters, notifications, promotions) or `normal` from
+the mail server's verdict (`X-Spam-*`, Exchange SCL), failed SPF/DKIM/DMARC, brand names in the
+display name that don't match the sender domain, the junk folder, Gmail categories and mass-mail
+headers. Spam stays searchable on request (`includeSpam=1`) but produces nothing: no fields, tasks,
+links, model calls or imported attachments. Bulk mail produces no tasks or mentions.
+`POST /api/nodes/:id/mail-class {mailClass, rememberSender}` corrects a mail; with
+`rememberSender` it becomes a rule for that sender (only ever by explicit action) and all their
+mails are reclassified. Gmail's own spam folder is not imported.
+
 ### Attachment security
 
 Every file (upload, watched folder, mail attachment, MCP upload) passes a security gate before any

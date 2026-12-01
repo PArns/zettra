@@ -46,7 +46,7 @@ export function makePdf(lines: string[]): Uint8Array {
   return new Uint8Array(Buffer.from(out, 'latin1'));
 }
 
-export function makeEml(opts: { subject: string; body: string; attachment?: { name: string; content: string }; from?: string; to?: string; messageId?: string; date?: string }): Uint8Array {
+export function makeEml(opts: { subject: string; body: string; attachment?: { name: string; content: string }; from?: string; to?: string; messageId?: string; date?: string; headers?: Record<string, string> }): Uint8Array {
   const boundary = 'zettra-boundary';
   const parts = [
     `From: ${opts.from ?? 'Max Muster <max@example.com>'}`,
@@ -54,6 +54,7 @@ export function makeEml(opts: { subject: string; body: string; attachment?: { na
     `Subject: ${opts.subject}`,
     `Date: ${opts.date ?? 'Tue, 03 Nov 2026 10:00:00 +0100'}`,
     `Message-ID: ${opts.messageId ?? '<msg-1@example.com>'}`,
+    ...Object.entries(opts.headers ?? {}).map(([k, v]) => `${k}: ${v}`),
     'MIME-Version: 1.0',
     `Content-Type: multipart/mixed; boundary="${boundary}"`,
     '',

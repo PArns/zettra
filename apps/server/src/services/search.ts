@@ -9,6 +9,10 @@ export interface SearchParams {
   types?: string[];
   limit?: number;
   domainId?: string;
+  /** Include spam (excluded by default). */
+  includeSpam?: boolean;
+  /** Only e-mails of this class. */
+  mailClass?: 'spam' | 'bulk' | 'normal';
 }
 
 export interface SearchHit {
@@ -121,6 +125,9 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
     if (params.types?.length) nodesQuery = nodesQuery.where('type', 'in', params.types);
     else nodesQuery = nodesQuery.where('type', 'not in', ['tag', 'topic', 'domain']);
     if (params.domainId) nodesQuery = nodesQuery.where(inDomainSql('node', params.domainId));
+    // Spam is only found when asked for (or when filtering by mail class explicitly).
+    if (params.mailClass) nodesQuery = nodesQuery.where('mail_class', '=', params.mailClass);
+    else if (!params.includeSpam) nodesQuery = nodesQuery.where(sql<boolean>`mail_class is distinct from 'spam'`);
     const nodes = new Map((await nodesQuery.execute()).map((n) => [n.id, n]));
     lap('nodes');
 

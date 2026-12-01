@@ -1,4 +1,4 @@
-import { contentKindOf, eventText, htmlToText, isBulkMail, normalizeWhitespace, parseIcs, type CalendarEvent, type ContentKind, type PageText } from '@zettra/core';
+import { MAIL_CLASS_HEADERS, contentKindOf, eventText, htmlToText, isBulkMail, normalizeWhitespace, parseIcs, type CalendarEvent, type ContentKind, type PageText } from '@zettra/core';
 import { fileTypeFromBuffer } from 'file-type';
 import { simpleParser, type AddressObject } from 'mailparser';
 import type { ModelCallReporter, ModelRouter, PrivacyPolicy } from '../ai/model-router.js';
@@ -199,7 +199,15 @@ async function extractEmail(bytes: Uint8Array): Promise<ExtractResult> {
     step: 'email',
     status: 'succeeded',
     pages: [{ text: `${header}\n\n${body}` }],
-    output: { subject: mail.subject, attachmentCount: mail.attachments.length, messageId: mail.messageId },
+    output: {
+      subject: mail.subject,
+      attachmentCount: mail.attachments.length,
+      messageId: mail.messageId,
+      // Header signals for the spam/bulk classifier (kept so a reclassification needs no re-parse).
+      mailHeaders: Object.fromEntries(MAIL_CLASS_HEADERS.map((k) => [k, headerText(mail.headers.get(k))]).filter(([, v]) => v)),
+      from: parties(mail.from)[0]?.address ?? null,
+      fromName: parties(mail.from)[0]?.name ?? null,
+    },
     ...(mail.subject ? { title: mail.subject } : {}),
     ...(mail.date ? { occurredAt: mail.date.toISOString() } : {}),
     email: {

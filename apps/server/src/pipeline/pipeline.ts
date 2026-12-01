@@ -25,6 +25,8 @@ import { classifyDomain } from '../services/domains.js';
 import { sql } from 'kysely';
 import { EXTRACT_VERSION, extractContent, identify, type ExtractResult } from './extract.js';
 import { ScannerUnavailable, securityStep } from './security.js';
+import { applyMailClass, type MailSignals } from './mail-class.js';
+import type { MailClass } from '@zettra/core';
 
 const CHUNK_VERSION = 'chunk-v1';
 /** Per-mail limits against attachment bombs. */
@@ -134,13 +136,45 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
         });
       });
       outcome.steps.push({ step: extract.step, status: extract.status, ...(extract.reason ? { note: extract.reason } : {}) });
-      if (extract.email) await applyEmail(ctx, actor, nodeId, extract);
       if (extract.calendar?.length) await applyCalendarFile(ctx, actor, nodeId, extract.calendar);
     }
   }
 
+  // ---- e-mail: spam / bulk / normal, then sender, recipients and attachments ---------------
+  let mailClass: MailClass | undefined;
+  const isEmail = extract?.email || (await withTenant(ctx.db, tenantId, (tx) => tx.selectFrom('node').select('type').where('id', '=', nodeId).executeTakeFirst()))?.type === 'email';
+  if (isEmail) {
+    const signals = (extract?.output ??
+      (extractionId
+        ? (await withTenant(ctx.db, tenantId, (tx) => tx.selectFrom('extraction').select('output').where('id', '=', extractionId!).executeTakeFirst()))?.output
+        : undefined)) as MailSignals | undefined;
+    mailClass = await applyMailClass(ctx, actor, nodeId, signals ?? {});
+    outcome.steps.push({ step: 'mail_class', status: 'succeeded', note: mailClass });
+    if (extract?.email) await applyEmail(ctx, actor, nodeId, extract, mailClass);
+  }
+
   // ---- chunk + embed --------------------------------------------------------------------
   await writeChunks(ctx, tenantId, nodeId, pages, extractionId, outcome, policy, report);
+
+  // ---- spam: searchable (on request) but nothing is derived from it ------------------------
+  if (mailClass === 'spam') {
+    await withTenant(ctx.db, tenantId, async (tx) => {
+      // Drop what earlier runs derived (e.g. before it was recognised as spam) — user decisions stay.
+      await tx.deleteFrom('node_field').where('node_id', '=', nodeId).where('key', '<>', 'mail_class').where('origin', 'in', ['heuristic', 'model']).where('review', '=', 'unreviewed').execute();
+      await tx
+        .deleteFrom('edge')
+        .where('src', '=', nodeId)
+        .where('origin', 'in', ['heuristic', 'model'])
+        .where('review', '=', 'unreviewed')
+        .where('kind', 'in', ['about_topic', 'tagged_with', 'mentions', 'related', 'in_domain', 'same_entity', 'invoice_for', 'follows_up', 'notes_of'])
+        .execute();
+      await sql`delete from node t where t.type = 'task' and t.source = 'action' and t.source_ref like ${`${nodeId}:%`}
+                and coalesce((t.props->>'done')::boolean, false) = false and coalesce((t.props->>'userEdited')::boolean, false) = false`.execute(tx);
+      await tx.updateTable('node').set({ status: 'ready', error: null, updated_at: new Date() }).where('id', '=', nodeId).execute();
+    });
+    outcome.steps.push({ step: 'enrich', status: 'skipped', note: 'spam' });
+    return;
+  }
 
   // ---- enrich ---------------------------------------------------------------------------
   const fullText = pages.map((p) => p.text).join('\n\n');
@@ -327,14 +361,8 @@ async function embedNode(
 }
 
 /** Mail facts are deterministic: sender/recipients/thread become confirmed connector edges. */
-async function applyEmail(ctx: AppContext, actor: Actor, nodeId: string, extract: ExtractResult): Promise<void> {
+async function applyEmail(ctx: AppContext, actor: Actor, nodeId: string, extract: ExtractResult, mailClass: MailClass): Promise<void> {
   const email = extract.email!;
-  if (email.bulk) {
-    // Newsletters & notifications: searchable, but no tasks, mentions or attachment pipeline noise.
-    await withTenant(ctx.db, actor.tenantId, (tx) =>
-      tx.updateTable('node').set({ props: sql`props || '{"bulk": true}'::jsonb` }).where('id', '=', nodeId).execute(),
-    );
-  }
   // Attachments go through the Briefkasten themselves (own node, own pipeline, own security
   // gate). Limits stop "attachment bombs": too many parts, too many bytes, mails nested in mails.
   const depth = await withTenant(ctx.db, actor.tenantId, async (tx) => {
@@ -347,13 +375,14 @@ async function applyEmail(ctx: AppContext, actor: Actor, nodeId: string, extract
     return MAIL_LIMITS.maxNesting + 1;
   });
   let budget = MAIL_LIMITS.maxAttachmentBytes;
-  const accepted = depth >= MAIL_LIMITS.maxNesting ? [] : email.attachments.slice(0, MAIL_LIMITS.maxAttachments).filter((a) => (budget -= a.bytes.length) >= 0);
+  // Spam attachments are not imported at all (marking the mail "not spam" re-runs this).
+  const accepted = depth >= MAIL_LIMITS.maxNesting || mailClass === 'spam' ? [] : email.attachments.slice(0, MAIL_LIMITS.maxAttachments).filter((a) => (budget -= a.bytes.length) >= 0);
   const dropped = email.attachments.length - accepted.length;
   if (dropped > 0) {
     await withTenant(ctx.db, actor.tenantId, (tx) =>
       tx
         .updateTable('node')
-        .set({ props: sql`props || jsonb_build_object('droppedAttachments', ${dropped}::int, 'droppedReason', ${depth >= MAIL_LIMITS.maxNesting ? 'nesting' : 'limits'}::text)` })
+        .set({ props: sql`props || jsonb_build_object('droppedAttachments', ${dropped}::int, 'droppedReason', ${mailClass === 'spam' ? 'spam' : depth >= MAIL_LIMITS.maxNesting ? 'nesting' : 'limits'}::text)` })
         .where('id', '=', nodeId)
         .execute(),
     );
