@@ -91,7 +91,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const refreshing = (suggest.isFetching || search.isFetching) && items.length > 0;
 
   const go = (item?: Item) => {
-    if (item) navigate(`/n/${item.id}`);
+    if (item) navigate(item.type === 'supertag' ? `/types/${item.id}` : `/n/${item.id}`);
     else if (q.trim()) navigate(`/search?q=${encodeURIComponent(q.trim())}`);
     onClose();
   };

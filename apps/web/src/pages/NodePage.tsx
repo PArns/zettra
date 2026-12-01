@@ -34,6 +34,7 @@ import { iconFor, NodeIcon, PageSkeleton, StatusPill, useToast } from '../compon
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
 import { useT } from '../i18n';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, relativeTime, typeLabel } from '../lib/format';
+import { NodeSupertags } from '../supertags/NodeSupertags';
 
 type Tab = 'content' | 'links' | 'debug';
 
@@ -231,6 +232,7 @@ function Properties({ d }: { d: NodeDetail }) {
   return (
     <div className="props">
       <DomainRow d={d} />
+      <NodeSupertags nodeId={d.node.id} nodeType={d.node.type} />
       {d.fields.some((f) => f.key === 'iban' && f.review !== 'rejected') && (
         <div className="prop">
           <div className="prop-key">
