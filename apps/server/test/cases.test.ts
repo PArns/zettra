@@ -1,0 +1,113 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApi } from '../src/api/app.js';
+import type { Actor, AppContext } from '../src/context.js';
+import { runPipeline } from '../src/pipeline/pipeline.js';
+import { getCase, listCases } from '../src/services/cases.js';
+import { ingest } from '../src/services/ingest.js';
+import { makeEml, setupTestApp } from './helpers.js';
+
+let ctx: AppContext;
+let actor: Actor;
+let close: () => Promise<void>;
+
+beforeAll(async () => {
+  ({ ctx, actor, close } = await setupTestApp('cases'));
+});
+afterAll(async () => {
+  await close?.();
+});
+
+async function add(bytes: Uint8Array | string, filename: string) {
+  const r = await ingest(ctx, actor, { bytes: typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes, filename, source: 'upload' });
+  await runPipeline(ctx, actor.tenantId, r.nodeId);
+  return r.nodeId;
+}
+/** Runs queued work (mail attachments) until nothing is left. */
+async function settle() {
+  for (let i = 0; i < 4; i++) {
+    const pending = await ctx.db.selectFrom('node').select('id').where('status', '=', 'ingesting').execute();
+    if (!pending.length) return;
+    for (const p of pending) await runPipeline(ctx, actor.tenantId, p.id);
+  }
+}
+const caseOf = async (nodeId: string) =>
+  (await ctx.db.selectFrom('edge').select(['dst', 'review']).where('src', '=', nodeId).where('kind', '=', 'in_case').where('review', '<>', 'rejected').executeTakeFirst())?.dst;
+const api = () => createApi(ctx, actor);
+
+describe('cases assemble themselves', () => {
+  let contract = '';
+  let invoice = '';
+
+  it('a shared contract number joins contract and invoice into one case, titled by sender and number', async () => {
+    contract = await add(['Telekom Deutschland GmbH', 'Auftragsbestätigung MagentaMobil M', 'Vertragsnummer: MM-2024-991', 'Vertragsbeginn: 31.12.2024'].join('\n'), 'vertrag.txt');
+    invoice = await add(['Telekom Deutschland GmbH', 'Rechnung', 'Vertragsnummer: MM-2024-991', 'Gesamtbetrag 39,95 €', 'Zahlbar bis 20.12.2026'].join('\n'), 'rechnung.txt');
+    const id = await caseOf(invoice);
+    expect(id).toBeTruthy();
+    expect(await caseOf(contract)).toBe(id);
+    const c = (await getCase(ctx, actor, id!))!;
+    expect(c.title).toBe('Telekom Deutschland GmbH · MM-2024-991');
+    expect(c.timeline.map((t) => t.id).sort()).toEqual([contract, invoice].sort());
+    expect(c.tasks.length).toBeGreaterThan(0);
+    expect(c.status).toBe('open');
+  });
+
+  it('a mail thread of three becomes a case; one mail with one attachment does not', async () => {
+    const from = 'Werkstatt Huber <service@huber.example>';
+    const m1 = await add(makeEml({ subject: 'Kostenvoranschlag Kupplung', body: 'Anbei der Kostenvoranschlag.', from, messageId: '<kv-1@huber.example>' }), 'm1.eml');
+    const m2 = await add(
+      makeEml({ subject: 'AW: Kostenvoranschlag Kupplung', body: 'Passt, bitte machen.', from: 'Alex <alex@example.org>', messageId: '<kv-2@example.org>', headers: { 'In-Reply-To': '<kv-1@huber.example>', References: '<kv-1@huber.example>' } }),
+      'm2.eml',
+    );
+    const m3 = await add(
+      makeEml({ subject: 'AW: AW: Kostenvoranschlag Kupplung', body: 'Termin am Montag.', from, messageId: '<kv-3@huber.example>', headers: { 'In-Reply-To': '<kv-2@example.org>', References: '<kv-1@huber.example> <kv-2@example.org>' } }),
+      'm3.eml',
+    );
+    const id = await caseOf(m3);
+    expect(id).toBeTruthy();
+    expect(new Set([await caseOf(m1), await caseOf(m2)])).toEqual(new Set([id]));
+    expect((await getCase(ctx, actor, id!))!.title).toMatch(/Kostenvoranschlag Kupplung$/);
+
+    const lone = await add(makeEml({ subject: 'Foto vom Schaden', body: 'Siehe Anhang.', from: 'nachbar@example.net', messageId: '<foto-1@example.net>', attachment: { name: 'notiz.txt', content: 'Wasserfleck an der Decke' } }), 'lone.eml');
+    await settle();
+    expect(await caseOf(lone)).toBeUndefined();
+  });
+
+  it('user decisions win: a removed member stays out, a renamed case keeps its name', async () => {
+    const id = (await caseOf(invoice))!;
+    const res = await api().request(`/api/cases/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Handyvertrag', status: 'waiting' }) });
+    expect(res.status).toBe(200);
+    const third = await add(['Telekom Deutschland GmbH', 'Preisanpassung zum 01.02.2027', 'Vertragsnummer: MM-2024-991'].join('\n'), 'preis.txt');
+    expect(await caseOf(third)).toBe(id);
+    let c = (await getCase(ctx, actor, id))!;
+    expect([c.title, c.status, c.statusSource, c.members]).toEqual(['Handyvertrag', 'waiting', 'user', 3]);
+
+    expect((await api().request(`/api/cases/${id}/members/${third}`, { method: 'DELETE' })).status).toBe(200);
+    await runPipeline(ctx, actor.tenantId, third, true);
+    expect(await caseOf(third)).toBeUndefined();
+    c = (await getCase(ctx, actor, id))!;
+    expect(c.members).toBe(2);
+  });
+
+  it('a link the user draws between two loose documents creates a case', async () => {
+    const a = await add('Kaufvertrag Gebrauchtwagen VW Golf, Kaufpreis 12.500 €', 'kauf.txt');
+    const b = await add('Zulassungsbescheinigung Teil II, VW Golf', 'zulassung.txt');
+    expect(await caseOf(a)).toBeUndefined();
+    const res = await api().request('/api/edges', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ src: a, dst: b, kind: 'related' }) });
+    expect(res.status).toBe(201);
+    const id = await caseOf(a);
+    expect(id).toBeTruthy();
+    expect(await caseOf(b)).toBe(id);
+    expect((await listCases(ctx, actor)).some((x) => x.id === id && x.members === 2)).toBe(true);
+  });
+
+  it('a machine case dissolves when the link that formed it is rejected', async () => {
+    const x = await add(['Allianz Versicherungs-AG', 'Schadenmeldung', 'Policennummer: AS-883-221'].join('\n'), 'schaden.txt');
+    const y = await add(['Allianz Versicherungs-AG', 'Regulierung', 'Policennummer: AS-883-221'].join('\n'), 'regulierung.txt');
+    const id = await caseOf(y);
+    expect(id).toBeTruthy();
+    const edge = await ctx.db.selectFrom('edge').select('id').where('kind', '=', 'related').where((eb) => eb.or([eb.and([eb('src', '=', x), eb('dst', '=', y)]), eb.and([eb('src', '=', y), eb('dst', '=', x)])])).executeTakeFirstOrThrow();
+    await api().request(`/api/review/edges/${edge.id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ verdict: 'rejected' }) });
+    await runPipeline(ctx, actor.tenantId, y, true);
+    expect((await listCases(ctx, actor)).some((c) => c.id === id)).toBe(false);
+  });
+});

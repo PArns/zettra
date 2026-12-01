@@ -19,6 +19,7 @@ import { json, newId, vectorLiteral, withTenant, type Tx } from '../db/db.js';
 import { ingestInTx } from '../services/ingest.js';
 import { applyEnrichment } from './apply.js';
 import { applyGraph } from './graph.js';
+import { assignCases } from '../services/cases.js';
 import { linkNotesForEvent } from './meetings.js';
 import { upsertEvents } from '../connectors/calendar.js';
 import { classifyDomain } from '../services/domains.js';
@@ -268,6 +269,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
       ...(found.occurredAt ? { occurredAt: found.occurredAt } : {}),
     });
     await applyGraph(tx, actor, nodeId, enrichOrigin, fullText);
+    await assignCases(tx, actor, nodeId);
     await tx.updateTable('node').set({ status: 'ready', error: null, updated_at: new Date() }).where('id', '=', nodeId).execute();
   });
   outcome.steps.push({ step: 'apply', status: 'succeeded' });
@@ -552,6 +554,7 @@ async function runEventSteps(
     }
     await classifyDomain(tx, actor, nodeId, text);
     const linked = await linkNotesForEvent(tx, actor, nodeId);
+    await assignCases(tx, actor, nodeId);
     await tx.updateTable('node').set({ status: 'ready', error: null, updated_at: new Date() }).where('id', '=', nodeId).execute();
     outcome.steps.push({ step: 'event', status: 'succeeded', note: `${attendees.length} Teilnehmer, ${linked} Notizen verknüpft` });
   });

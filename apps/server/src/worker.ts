@@ -2,6 +2,15 @@ import { mkdir, readdir, readFile, rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Actor, AppContext } from './context.js';
 import { withTenant } from './db/db.js';
+import { rebuildCases } from './services/cases.js';
+
+async function firstActor(ctx: AppContext, tenantId: string): Promise<Actor> {
+  return withTenant(ctx.db, tenantId, async (tx) => {
+    const user = await tx.selectFrom('app_user').select('id').orderBy('created_at').limit(1).executeTakeFirstOrThrow();
+    const space = await tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirstOrThrow();
+    return { tenantId, userId: user.id, spaceId: space.id };
+  });
+}
 import { runPipeline } from './pipeline/pipeline.js';
 import { PIPELINE_QUEUE, type PipelineJob } from './queue.js';
 import { ingest } from './services/ingest.js';
@@ -22,6 +31,13 @@ export async function startWorker(ctx: AppContext, actor: Actor): Promise<() => 
   const syncTimer = minutes > 0 ? setInterval(() => void enqueueAllSyncs(ctx, actor).catch((e) => console.error('[sync]', e)), minutes * 60_000) : undefined;
   if (minutes > 0) void enqueueAllSyncs(ctx, actor).catch((e) => console.error('[sync]', e));
   void enqueueUnscanned(ctx).catch((e) => console.error('[security]', e));
+  // Cases for content that existed before cases did (cheap when nothing is missing).
+  void (async () => {
+    for (const t of await ctx.db.selectFrom('tenant').select('id').execute()) {
+      const n = await rebuildCases(ctx, { ...actor, tenantId: t.id, ...(t.id === actor.tenantId ? {} : await firstActor(ctx, t.id)) });
+      if (n) console.log(`[cases] assembled ${n} case(s) for tenant ${t.id}`);
+    }
+  })().catch((e) => console.error('[cases]', e));
   const stopFolder = ctx.config.INBOX_DIR ? startFolderWatcher(ctx, actor, ctx.config.INBOX_DIR) : () => {};
   const stopWatcher = () => {
     stopFolder();

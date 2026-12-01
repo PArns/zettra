@@ -8,6 +8,7 @@ import type { Actor, AppContext } from './context.js';
 import { json, newId, withTenant } from './db/db.js';
 import { ask } from './services/ask.js';
 import { upcomingEvents } from './connectors/calendar.js';
+import { getCase, listCases } from './services/cases.js';
 import { domainIdForKey, inDomainSql, listDomains, setDomain } from './services/domains.js';
 import { ingest } from './services/ingest.js';
 import { attention, contracts, ledger, openTasks, updateTask } from './services/jarvis.js';
@@ -324,6 +325,34 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
         ).rows,
       );
       return text(rows.map((r) => ({ id: r.id, type: r.type, title: r.title, date: r.occurred_at.toISOString(), summary: r.summary?.slice(0, 300) ?? null })));
+    },
+  );
+
+  server.registerTool(
+    'cases',
+    {
+      title: 'Cases (Vorgänge)',
+      description: 'Matters that assembled themselves from mail threads, attachments, reference numbers and meetings: status, members, open tasks, next due date.',
+      inputSchema: { status: z.enum(['open', 'waiting', 'closed']).optional(), domain: domainArg },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ status, domain }) => {
+      const d = await domainId(domain);
+      return text(await listCases(ctx, actor, { ...(status ? { status } : {}), ...(d ? { domainId: d } : {}) }));
+    },
+  );
+
+  server.registerTool(
+    'get_case',
+    {
+      title: 'Read a case',
+      description: 'A case as a timeline of its documents, mails and events, with tasks and the people/organisations involved.',
+      inputSchema: { id: z.string().uuid() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ id }) => {
+      const c = await getCase(ctx, actor, id);
+      return c ? text(c) : { ...text('case not found'), isError: true };
     },
   );
 

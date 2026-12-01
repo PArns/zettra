@@ -1,4 +1,5 @@
 import { calendarView } from '../services/calendar-view.js';
+import { assignCases, CASE_EDGES, createCase, getCase, listCases, rebuildCases, setCaseMember, updateCase } from '../services/cases.js';
 import { messages } from '../i18n.js';
 import { setMailClass } from '../services/mail.js';
 import { thumbnail } from '../services/thumbs.js';
@@ -660,7 +661,45 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
   app.post('/api/edges', async (c) => {
     const input = parse(z.object({ src: uuid, dst: uuid, kind: z.enum(EDGE_KINDS) }), await c.req.json());
-    return c.json({ id: await addEdge(ctx, actor, input.src, input.dst, input.kind) }, 201);
+    const id = await addEdge(ctx, actor, input.src, input.dst, input.kind);
+    // A link the user draws can join two matters into one case.
+    if ((CASE_EDGES as readonly string[]).includes(input.kind)) await withTenant(ctx.db, actor.tenantId, (tx) => assignCases(tx, actor, input.src));
+    return c.json({ id }, 201);
+  });
+
+  // ---- Cases (Vorgänge) --------------------------------------------------------------------
+  const caseStatus = z.enum(['open', 'waiting', 'closed']);
+  app.get('/api/cases', async (c) => {
+    const q = parse(z.object({ status: caseStatus.optional(), domain: z.string().max(60).optional() }), c.req.query());
+    const domainId = await domainOf(q.domain);
+    return c.json(await listCases(ctx, actor, { ...(q.status ? { status: q.status } : {}), ...(domainId ? { domainId } : {}) }));
+  });
+  app.post('/api/cases', async (c) => {
+    const input = parse(z.object({ title: z.string().min(1).max(200), nodeIds: z.array(uuid).max(200).default([]) }), await c.req.json());
+    return c.json({ id: await createCase(ctx, actor, input.title, input.nodeIds) }, 201);
+  });
+  app.post('/api/cases/rebuild', async (c) => c.json({ cases: await rebuildCases(ctx, actor) }));
+  app.get('/api/cases/:id', async (c) => {
+    const r = await getCase(ctx, actor, parse(uuid, c.req.param('id')));
+    if (!r) throw new HttpError(404, 'case not found');
+    return c.json(r);
+  });
+  app.patch('/api/cases/:id', async (c) => {
+    const input = parse(z.object({ title: z.string().min(1).max(200).optional(), status: caseStatus.nullable().optional() }), await c.req.json());
+    const ok = await updateCase(ctx, actor, parse(uuid, c.req.param('id')), {
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.status !== undefined ? { status: input.status } : {}),
+    });
+    if (!ok) throw new HttpError(404, 'case not found');
+    return c.json({ ok: true });
+  });
+  app.put('/api/cases/:id/members/:nodeId', async (c) => {
+    if (!(await setCaseMember(ctx, actor, parse(uuid, c.req.param('id')), parse(uuid, c.req.param('nodeId')), true))) throw new HttpError(404, 'not found');
+    return c.json({ ok: true });
+  });
+  app.delete('/api/cases/:id/members/:nodeId', async (c) => {
+    if (!(await setCaseMember(ctx, actor, parse(uuid, c.req.param('id')), parse(uuid, c.req.param('nodeId')), false))) throw new HttpError(404, 'not found');
+    return c.json({ ok: true });
   });
 
   // ---- Review (automatic first, correct later) -------------------------------------------
