@@ -3,7 +3,8 @@ import { TrendingUp } from 'lucide-react';
 import { api, type QualityRow } from '../api';
 import { PageHeader } from '../components/ui';
 import { useT } from '../i18n';
-import { confidenceLabel, edgeLabel, fieldLabel } from '../lib/format';
+import { Link } from 'react-router-dom';
+import { confidenceLabel, edgeLabel, fieldLabel, originLabel } from '../lib/format';
 
 function Table({ rows, label }: { rows: QualityRow[]; label: (task: string) => string }) {
   const t = useT();
@@ -16,7 +17,7 @@ function Table({ rows, label }: { rows: QualityRow[]; label: (task: string) => s
         <tr>
           <th>{t('insights.columns.task')}</th>
           <th>{t('insights.columns.source')}</th>
-          <th>{t('insights.columns.precision')}</th>
+          <th title={t('insights.formula')}>{t('insights.columns.precision')}</th>
           <th>{t('insights.columns.confirmed')}</th>
           <th>{t('insights.columns.corrected')}</th>
           <th>{t('insights.columns.rejected')}</th>
@@ -27,7 +28,7 @@ function Table({ rows, label }: { rows: QualityRow[]; label: (task: string) => s
         {rows.map((r) => (
           <tr key={`${r.task}-${r.origin}`}>
             <td>{label(r.task)}</td>
-            <td className="muted">{r.origin}</td>
+            <td className="muted">{originLabel(r.origin)}</td>
             <td>
               {r.precision === null ? (
                 <span className="faint">—</span>
@@ -58,10 +59,21 @@ export function Insights() {
   const t = useT();
   const q = useQuery({ queryKey: ['quality'], queryFn: api.quality, refetchInterval: 10_000 });
   const max = Math.max(1, ...(q.data?.weekly ?? []).map((w) => w.correct + w.wrong));
+  // Until something was confirmed or corrected, the tables are all zeros: show one clear empty state.
+  const rows = [...(q.data?.links ?? []), ...(q.data?.fields ?? []), ...(q.data?.agents ?? [])];
+  const hasFeedback = (q.data?.weekly.length ?? 0) > 0 || rows.some((r) => r.confirmed + r.corrected + r.rejected > 0);
   return (
     <div className="page wide">
       <PageHeader kicker={t('nav.sectionZia')} icon={TrendingUp} title={t('insights.title')} lead={t('insights.lead')} />
-      {q.data && (
+      {q.data && !hasFeedback && (
+        <div className="panel soon-panel">
+          <p className="muted">{t('insights.noFeedback')}</p>
+          <Link to="/review" className="btn primary">
+            {t('insights.toReview')}
+          </Link>
+        </div>
+      )}
+      {q.data && hasFeedback && (
         <>
           <h2>{t('insights.weekly')}</h2>
           <div className="panel">

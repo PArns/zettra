@@ -248,7 +248,7 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
                 <td>
                   <BudgetInput value={tn.budgetUsd} onSave={(v) => tenant.mutate({ id: tn.id, patch: { budgetUsd: v } })} />
                   <OwnerReset token={token} tenantId={tn.id} />
-                  <SeedButton token={token} tenantId={tn.id} onDone={refresh} />
+                  <SeedButton token={token} tenantId={tn.id} tenantName={tn.name} onDone={refresh} />
                 </td>
                 <td>
                   <select
@@ -303,7 +303,7 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
         <tbody>
           {Object.entries(o.system.models).map(([role, m]) => (
             <tr key={role}>
-              <td className="muted">{role}</td>
+              <td className="muted">{lookup(`zia.system.roles.${role}`) ?? role}</td>
               <td>{m.configured ? `${m.model} · ${m.url}` : t('admin.system.notConnected')}</td>
             </tr>
           ))}
@@ -324,7 +324,7 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
           )}
           <tr>
             <td className="muted">{t('admin.system.jobs')}</td>
-            <td>{o.system.jobs.map((j) => `${j.name}/${j.state}: ${j.n}`).join(' · ') || '—'}</td>
+            <td>{o.system.jobs.map((j) => `${lookup(`admin.system.jobNames.${j.name}`) ?? j.name} · ${lookup(`admin.system.jobStates.${j.state}`) ?? j.state}: ${j.n}`).join(' · ') || '—'}</td>
           </tr>
         </tbody>
       </table>
@@ -334,21 +334,24 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
   );
 }
 
+/** A budget in USD that saves on Enter or when the field loses focus; empty means no limit. */
 function BudgetInput({ value, onSave }: { value: number | null; onSave: (v: number | null) => void }) {
   const t = useT();
   const [v, setV] = useState(value === null ? '' : String(value));
+  const save = () => {
+    const next = v.trim() === '' ? null : Math.max(0, Number(v.replace(',', '.')));
+    if (next !== value && !(next !== null && Number.isNaN(next))) onSave(next);
+  };
   return (
     <form
-      style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}
+      className="budget-input"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave(v.trim() === '' ? null : Math.max(0, Number(v.replace(',', '.'))));
+        save();
       }}
     >
-      $<input className="field" style={{ width: 80, height: 32 }} value={v} onChange={(e) => setV(e.target.value)} placeholder="∞" inputMode="decimal" aria-label={t('admin.tenants.budget')} />
-      <button className="btn" type="submit" style={{ height: 32 }}>
-        {t('common.ok')}
-      </button>
+      <span aria-hidden="true">$</span>
+      <input className="field" value={v} onChange={(e) => setV(e.target.value)} onBlur={save} placeholder="∞" inputMode="decimal" aria-label={t('admin.tenants.budget')} title={t('admin.budgetSaveHint')} />
     </form>
   );
 }
@@ -382,7 +385,7 @@ function GoogleSettings({ token, o, onSaved }: { token: string; o: AdminOverview
       <div className="prop">
         <div className="prop-key">{t('admin.google.clientId')}</div>
         <div className="prop-value">
-          <input className="field" style={{ flex: 1 }} value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="…apps.googleusercontent.com" />
+          <input className="field" style={{ flex: 1 }} value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="….apps.googleusercontent.com" aria-label={t('admin.google.clientId')} />
         </div>
       </div>
       <div className="prop">
@@ -438,7 +441,7 @@ function OwnerReset({ token, tenantId }: { token: string; tenantId: string }) {
 }
 
 /** Demo data for a tenant (runs once per tenant). */
-function SeedButton({ token, tenantId, onDone }: { token: string; tenantId: string; onDone: () => void }) {
+function SeedButton({ token, tenantId, tenantName, onDone }: { token: string; tenantId: string; tenantName: string; onDone: () => void }) {
   const t = useT();
   const toast = useToast();
   const seed = useMutation({
@@ -450,7 +453,7 @@ function SeedButton({ token, tenantId, onDone }: { token: string; tenantId: stri
     onError: (e) => toast(t('common.error', { message: (e as Error).message })),
   });
   return (
-    <button type="button" className="btn sm" style={{ marginTop: 4 }} disabled={seed.isPending} onClick={() => seed.mutate()}>
+    <button type="button" className="btn sm" style={{ marginTop: 4 }} disabled={seed.isPending} onClick={() => window.confirm(t('admin.tenants.seedConfirm', { name: tenantName })) && seed.mutate()}>
       {seed.isPending ? t('admin.tenants.seeding') : t('admin.tenants.seed')}
     </button>
   );

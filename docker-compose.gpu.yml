@@ -39,12 +39,27 @@ services:
     volumes:
       - hf-cache:/home/ubuntu/.cache/huggingface
 
+  # diarize:        # speaker diarization + speaker embeddings (voices never leave the host)
+  #   SPEC-GAP: no verified off-the-shelf image speaks Zettra's contract yet. Any HTTP service works
+  #   that answers POST /diarize (multipart field "file", optional "model") with
+  #     { "segments": [{ "start": 0.0, "end": 4.2, "speaker": "SPEAKER_00" }, …],
+  #       "embeddings": { "SPEAKER_00": [0.01, …], … } }
+  #   — one L2-normalised speaker embedding per label (ECAPA-TDNN / WeSpeaker style, any dimension,
+  #   but the same model for every recording: voiceprints are compared by cosine). A thin wrapper
+  #   around pyannote (segmentation + clustering) and an ECAPA/WeSpeaker embedding model fits.
+  #   image: <your diarization wrapper>
+  #   restart: unless-stopped
+  #   <<: *gpu
+  #   volumes:
+  #     - hf-cache:/root/.cache/huggingface
+
   zettra:
     environment:
       LLM_URL: http://ollama:11434/v1
       EMBED_URL: http://ollama:11434/v1
       OCR_URL: http://ocr:8000/v1
       ASR_URL: http://asr:8000/v1
+      # DIARIZE_URL: http://diarize:8000
 
 volumes:
   ollama:

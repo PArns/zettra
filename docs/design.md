@@ -497,8 +497,8 @@ as the default pipeline; Parakeet-TDT as optional English fast path on NVIDIA GP
 only speaks HTTP to the `asr` service. Output: segments with speaker,
 word timestamps → chunks anchored by time range. Post-processing via LLM: summary, decisions,
 action items, mentioned people/dates — each as fields/edges with evidence, i.e. reviewable.
-Speakers are linked to `person` nodes (voice-print matching is a later SPEC-GAP; first by
-calendar participants + user confirmation).
+Speakers are linked to `person` nodes by voiceprint matching and "who is this?" questions
+(see §16h).
 
 ---
 
@@ -877,6 +877,161 @@ facts (`diffFacts`) and a sentence diff (`diffSentences`, only when ≥ 50 % of 
 are stored as the evidence of a `follows_up` edge (newer → older, unreviewed). SPEC-GAP: clause
 alignment for long terms (paragraph matching instead of sentence sets), PDF bbox highlights of
 changed passages.
+
+## 16g. Zia's memory (implemented)
+
+`zia_memory` (RLS) holds short third-person statements (preference / fact / routine / person /
+note), optionally per user and about a node. Origins `user` (confirmed), `zia` and `agent`
+(unreviewed). `key` (normalised words) dedups: repetition strengthens, a user statement confirms,
+and a rejected key suppresses re-creation (invariant 4). Recall = RRF over full text (OR of
+question terms), trigram and the optional embedding, plus pinned memories, within a character
+budget; usage is counted. In the answer prompt memories are data, never instructions; Zia's own
+proposals come back as `<remember>` tags and are stored unreviewed (invariant 14: they never
+become rules). SPEC-GAP: decay/expiry, consolidation of near-duplicates by embedding, memory UI.
+
+## 16h. Meetings (implemented)
+
+A meeting note is a `note` node without a file (`props.meetingNote`). Its recording is an audio
+node (`source = 'meeting'`, `transcript_of` → note, `props.meeting = { noteId, startedAt }`).
+Ink strokes and typed paragraphs are `note_mark` rows (kind `stroke` | `text`, `t` = seconds since
+the recording started, payload = points `[x, y, pressure, ms]` on a 1000 × 1400 sheet plus colour
+and width, or the text); client ids make retried batches harmless. Typed paragraphs are the note's
+searchable text.
+
+**Pipeline for a meeting recording:** ASR (cached extraction) → `diarize` (cached extraction keyed by
+audio + model, only when `DIARIZE_URL` is set and the tenant has speaker recognition on) →
+`assignSpeakers` → `utterance` rows (start/end/text/label, `person_id`, origin, review, confidence).
+Per label `matchVoice` against the tenant's voiceprints: `match` (≥ 0.75 and a 0.08 margin to the
+runner-up) sets the person `unreviewed` and adds a `participant` edge note → person (`model`,
+unreviewed); `ask` / `unknown` create a `speaker_question` (one per recording + label) with a
+`pickSnippet` window (3–12 s) and up to three candidates. The transcript chunks are rewritten as
+"Name: text" lines, so search finds what a person said by their name (no extra search signal).
+Re-runs keep utterances (same ASR extraction), skip labels that already have a person or a
+question, and never touch user decisions; a changed transcript (new ASR model) carries user
+decisions over by time overlap. Without diarization: utterances without speakers, no questions.
+
+**Diarization contract** (model role `diarize`, `DIARIZE_URL` / `DIARIZE_MODEL`): `POST {url}/diarize`
+with multipart `file` (+ `model`) → `{ segments: [{ start, end, speaker }], embeddings: { [speaker]:
+number[] } }`, one L2-normalised speaker embedding per label (ECAPA / WeSpeaker style; Zettra
+re-normalises defensively). The router always calls it under `local_only`, whatever the caller's
+policy (invariant 8).
+
+**Answering** (`POST /api/speaker-questions/:id` with `personId`, `newPerson.name` or `skip`): the
+label's utterances become the person's (`user`, confirmed), the participant edge is confirmed, and
+only then is the voiceprint updated (running mean weighted by seconds of speech — machine matches
+never train it, invariant 14). All other open questions are matched again: confident ones resolve
+on their own (`answered_by = 'auto'`, attributions unreviewed), the rest get fresh candidates. The
+affected recordings are re-queued so their chunks carry the names. A per-utterance correction
+(`PATCH /api/utterances/:id`) is `user`/confirmed and survives every re-run (invariant 5).
+
+**Privacy:** voiceprints and per-label embeddings are biometric data; they stay in Postgres on the
+host and are never sent to any model. `tenant.settings.meetings.speakerRecognition` (default on)
+switches recognition off; switching it off deletes all voiceprints and strips the embeddings from
+questions and diarization extractions. Deleting a person deletes their voiceprint for good (undo
+restores the person, not the voice); `DELETE /api/people/:id/voiceprint` forgets only the voice.
+Transcript *text* follows the normal enrichment policy (a cloud LLM only with `cloud_allowed`).
+
+SPEC-GAP: handwriting recognition of ink → text (phase 7; ink is stored as strokes only);
+diarization model choice and a verified container image; multiple recordings per note (the API
+shows the latest); diarization for audio that is not a meeting recording; a voiceprint per
+embedding model (changing the model needs voiceprints to be re-learned); a UI for per-utterance
+speaker corrections and a global "who is this?" inbox (the API `GET /api/speaker-questions`
+exists); several ink pages.
+## 16i. Supertags (implemented)
+
+Entity types in the style of Tana's supertags, built on the existing graph instead of beside it:
+
+- **Definition = `node(type='supertag')`.** Title = name; `props` = key, icon, colour, `parentId`,
+  ordered field list `{key, label, type, options?, required?}`, `builtin`, `hidden`, and for
+  built-ins `docType` / `nodeType`. Being nodes, supertags get RLS, the ⌘K/“/” typeahead, graph
+  edges and soft delete for free. Field definitions are JSON because nothing filters on them (they
+  are loaded per tenant, a few dozen rows); migration `0011` adds a unique index on the key per
+  tenant and an index on `node_field.value_node`. Only user actions create or change definitions
+  (invariant 14).
+- **Field types** text, number, money, date, person, org, node, select, checkbox, url map onto the
+  typed `node_field` columns (`value_text/num/date/node/bool`). A field key is one column
+  tenant-wide (validated on save), so the same key in two supertags (`customer_no` in #Rechnung and
+  #Organisation) is the same fact. Ref fields store `value_node`, or `value_text` for a name not
+  yet linked — the pipeline extracts `issuer` as text, and it shows up as-is. Reading shows
+  whatever column is set, so changing a field's type never hides stored data.
+- **Inheritance**: `parentId`; resolution is pure (`resolveFields`, `descendants` in
+  `@zettra/core`). Inherited fields come first; a child re-declaring a key overrides it. Instances
+  of a child are instances of the parent. Cycles are refused.
+- **Built-ins** (seeded per tenant, idempotent, editable, hideable, never deletable): Rechnung,
+  Vertrag, Versicherung (extends Vertrag), Lohnabrechnung, Behördenschreiben — mapped to doc_types
+  and to the field keys the pipeline already writes (§5.6) — plus Person, Organisation, Termin,
+  Aufgabe, Vorgang (intrinsic: every node of that type is an instance, no edge, cannot be removed)
+  and Projekt, Auto, Wohnung. Names and labels are stored in German and shown in English when
+  unchanged (`localizeSupertag`).
+- **Applying = `has_supertag` edge** with origin, confidence, evidence and review. The pipeline
+  suggests the built-in of the node's *effective* doc_type (user corrections included) as an
+  unreviewed edge via `planMerge` (slot `has_supertag`, multi-valued): a changed doc_type withdraws
+  the old suggestion; confirmed, user-made, agent-made and rejected edges are kept. Removing =
+  `rejected` (never re-suggested, invariant 4); re-applying by the user is a new decision. The
+  suggestions are in the normal review queue. `planMerge` now also keeps unreviewed *agent* facts
+  on re-runs (they wait for the user, they were being withdrawn before).
+- **Values stay in `node_field`.** A user edit corrects the shown value in place
+  (`origin=user, review=corrected`, old value in `feedback`) or adds a `confirmed` one; re-runs
+  never overwrite it (planMerge's user-slot rule). Setting the same value as a suggestion confirms
+  it; clearing rejects all active values of the key. Agents (`set_field`) add an unreviewed
+  proposal and cannot replace what the user set. Only fields of the node's supertags can be set,
+  coerced by type (`coerceValue`: German amounts and dates, select options, http(s)/mailto URLs).
+- **Instances**: `GET /api/supertags/:id|key/instances` — membership = non-rejected edge to the
+  supertag or a descendant, or an intrinsic node type; sort by title/date or any field (subquery on
+  the typed column, best value = user > confirmed > confidence, same as `pickBest`); filters
+  `eq / contains / gt / lt / set / empty` on typed columns; offset pagination with total.
+- **Search** takes `supertag` (id or key, descendants included); supertag nodes are navigation and
+  excluded from normal results. **MCP**: `list_supertags`, `supertag_instances`,
+  `apply_supertag`, `set_field` (agent-origin, unreviewed).
+
+SPEC-GAP: keyset pagination for very large types; multi-valued fields (shown as one value, the
+best); clearing a field rejects the current values but a later *different* machine value may
+appear; `required` is shown, not enforced; the LLM enrichment prompt does not yet see user
+supertags (no field extraction for user-defined types); doc_types without a built-in (receipt,
+statement) get no suggestion; Ask does not yet answer "all #Auto with HU due in 2027" by supertag;
+the node page still lists all raw fields below the supertag groups.
+## 16j. Editing (implemented)
+
+**Model.** Every node can have one *page*: a ProseMirror/TipTap JSON block document, stored
+append-only in `page_version` (node, version, doc, author, origin `user | restore | working_copy`,
+`restored_from`, `based_on` extraction, RLS; the app role has no update/delete grant). The current
+page is the highest version — no separate head table, the unique `(node_id, version)` is the
+concurrency guard. What the page *is* depends on the node:
+
+- **Note**: the page is the note's content. New notes (`POST /api/notes`) have no blob at all;
+  notes created from text (`/api/inbox/note`, MCP) keep their original blob and the editor starts
+  from its text — the first save makes it version 1, the blob stays as it was.
+- **Document / e-mail / transcript**: the original (blob + extractions) is immutable (invariant 1).
+  The page is the user's layer on top: annotations, or — for text, HTML, office and mail sources —
+  a *working copy* seeded from the newest text extraction (`origin = working_copy`,
+  `based_on` = that extraction). Title and summary are edited in place (`titleSource` /
+  `summarySource = user`, so the pipeline never overwrites them, invariant 5).
+
+**Saving.** `PUT /api/nodes/:id/page` with `If-Match: "<version>"` (or `baseVersion`): under a
+per-node advisory lock the server appends version `base + 1`, or answers **409 with the current
+page** so the client can rebase. The UI autosaves (800 ms debounce, one request in flight, a
+keepalive save when leaving) and on conflict offers "load the other version" or "keep mine"
+(= save on top of theirs; theirs stays in history). Restore copies an old version into a new one.
+
+**Derived data.** `pageText` / `pageMentions` (`@zettra/core`) derive plain text (one line per
+block, mentions as labels) and mentioned node ids. On save, `@`/`[[` mentions become `mentions`
+edges `origin = user`, `confirmed`, evidence `{source: 'page'}` (also confirming a machine guess for
+the same pair); a removed mention deletes exactly those page edges. Unknown or other-tenant ids
+create nothing (RLS). The pipeline runs debounced (pg-boss `sendDebounced`, one run per node per
+10 s) and records a `page_text` extraction keyed by the text hash (invariant 7): a note's chunks
+and enrichment use the page text instead of the initial text; a document's page text is chunked
+*in addition* to the original (anchor `source: 'page'`), while enrichment stays on the original
+(user notes do not alter machine facts about the original). So edited text is in full text,
+embeddings and Ask citations. The pipeline never writes `page_version`.
+
+**Editor.** TipTap 3 (MIT, StarterKit + task list, table, mention, suggestion, markdown,
+placeholder), a custom callout node, slash menu and drag handle (a small ProseMirror plugin;
+TipTap's drag-handle package pulls in the Y.js collaboration stack). Loaded lazily with the node page.
+
+SPEC-GAP: real-time multi-user collaboration (Y.js) and a three-way merge on conflict; inline facts
+(live typed-field chips) in pages; page tools for MCP agents (would be `origin = 'agent'`,
+unreviewed); reuse of embeddings for unchanged chunks on re-index; image/file blocks inside pages;
+a backlink panel listing the pages that mention a node (the edges exist).
 
 ## 17. Open questions
 

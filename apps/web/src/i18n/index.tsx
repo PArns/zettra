@@ -26,6 +26,11 @@ function detectLocale(): Locale {
   } catch {
     /* storage blocked */
   }
+  return browserLocale();
+}
+
+/** The browser's language, used when the user has not chosen one. */
+export function browserLocale(): Locale {
   const nav = typeof navigator !== 'undefined' ? navigator.language : 'en';
   return nav.toLowerCase().startsWith('de') ? 'de' : 'en';
 }

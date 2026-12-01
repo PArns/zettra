@@ -39,7 +39,7 @@ function startFake(): Promise<string> {
             tags: [{ name: 'mobilfunk', confidence: 0.8 }],
             fields: [{ key: 'notice_period', valueText: '1 Monat', confidence: 0.9 }],
           })
-        : prompt.includes('You answer questions')
+        : prompt.includes('You are Zia')
           ? 'Die Kündigungsfrist beträgt einen Monat [1].'
           : 'OK';
       res.writeHead(200, { 'content-type': 'application/json' });

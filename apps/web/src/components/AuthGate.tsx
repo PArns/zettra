@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, LogOut, UserPlus, X } from 'lucide-react';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { KeyRound, LogOut, UserPlus, UserRound, X } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, api, type AuthStatus } from '../api';
 import { formatDate } from '../lib/format';
-import { useT } from '../i18n';
-import { Ambient, Brand, LanguageSwitch, useToast } from './ui';
+import { browserLocale, useI18n, useT } from '../i18n';
+import { Ambient, Brand, LanguageSwitch, Portal, Track, useDialog, useToast } from './ui';
 
 /**
  * Shows first-run setup or the sign-in screen until there is a session; renders the app after.
@@ -17,6 +17,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const status = useQuery({ queryKey: ['auth'], queryFn: api.authStatus, staleTime: 60_000, retry: false });
   const navigate = useNavigate();
   useLocation(); // re-evaluate the /accept check on navigation
+
+  // The user's saved language wins once signed in; null means "follow the browser".
+  const { locale, setLocale } = useI18n();
+  const saved = status.data?.user?.locale;
+  useEffect(() => {
+    if (saved && saved !== locale) setLocale(saved);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved]);
 
   useEffect(() => {
     const onUnauthorized = () => void qc.invalidateQueries({ queryKey: ['auth'] });
@@ -241,7 +249,7 @@ export function AccountRow() {
       <button type="button" className="icon-btn" aria-label={t('auth.logout')} title={t('auth.logout')} onClick={() => void signOut()}>
         <LogOut />
       </button>
-      {open && <AccountDialog isOwner={user.role === 'owner'} onClose={() => setOpen(false)} />}
+      {open && <AccountDialog user={user} onClose={() => setOpen(false)} />}
     </div>
   );
 }
@@ -263,16 +271,18 @@ function People() {
   }, () => undefined, 'user');
   const reset = async (id: string, who: string) => setLink({ email: who, ...(await api.resetLink(id)) });
   return (
-    <div className="auth-form people">
-      <div className="ob-group">
-        <UserPlus size={13} /> {t('auth.people')}
-      </div>
+    <section className="acct-section people">
+      <h3 className="acct-head">
+        <UserPlus /> {t('auth.people')}
+      </h3>
       <ul className="people-list">
         {people.data?.users.map((u) => (
           <li key={u.id}>
             <span className="avatar" aria-hidden="true">{(u.displayName || u.email || '?').slice(0, 1).toUpperCase()}</span>
             <span className="people-name">
-              {u.displayName || u.email} {u.isYou && <span className="faint">({t('auth.you')})</span>}
+              <span>
+                {u.displayName || u.email} {u.isYou && <span className="faint">({t('auth.you')})</span>}
+              </span>
               <span className="faint">
                 {u.email} · {t(`auth.roles.${u.role === 'owner' ? 'owner' : 'member'}`)} · {u.lastLoginAt ? t('auth.lastLogin', { time: formatDate(u.lastLoginAt) }) : t('auth.neverLoggedIn')}
               </span>
@@ -317,13 +327,18 @@ function People() {
           {t('auth.invite')}
         </button>
       </form>
-    </div>
+    </section>
   );
 }
 
-function AccountDialog({ isOwner, onClose }: { isOwner: boolean; onClose: () => void }) {
+/** The account: profile (name, language), security (password) and, for owners, the people. */
+function AccountDialog({ user, onClose }: { user: NonNullable<AuthStatus['user']>; onClose: () => void }) {
   const t = useT();
   const toast = useToast();
+  const qc = useQueryClient();
+  const { setLocale } = useI18n();
+  const [name, setName] = useState(user.displayName);
+  const [lang, setLang] = useState<'de' | 'en' | null>(user.locale ?? null);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const pw = useSubmit(() => api.changePassword(current, next), () => {
@@ -331,35 +346,96 @@ function AccountDialog({ isOwner, onClose }: { isOwner: boolean; onClose: () => 
     setCurrent('');
     setNext('');
   }, 'password');
+  const saveProfile = async (patch: { displayName?: string; locale?: 'de' | 'en' | null }) => {
+    try {
+      await api.updateProfile(patch);
+      toast(t('auth.saved'));
+      void qc.invalidateQueries({ queryKey: ['auth'] });
+    } catch (e) {
+      toast(t('common.error', { message: (e as Error).message }));
+    }
+  };
+  const pickLang = (next: 'de' | 'en' | null) => {
+    setLang(next);
+    setLocale(next ?? browserLocale());
+    void saveProfile({ locale: next });
+  };
+  const ref = useRef<HTMLDivElement>(null);
+  useDialog(ref, onClose);
   return (
-    <div className="onboarding-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="onboarding glass auth-card" role="dialog" aria-modal="true" aria-labelledby="acct-title">
-        <div className="ob-top">
-          <h2 id="acct-title">{t('auth.account')}</h2>
-          <button type="button" className="icon-btn" aria-label={t('auth.close')} onClick={onClose}>
-            <X />
-          </button>
-        </div>
-        <form className="form-grid auth-form" onSubmit={pw.submit}>
-          <div className="ob-group">
-            <KeyRound size={13} /> {t('auth.changePassword')}
+    <Portal>
+      <div className="onboarding-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
+        <div ref={ref} tabIndex={-1} className="onboarding glass auth-card account-dialog" role="dialog" aria-modal="true" aria-labelledby="acct-title">
+          <div className="ob-top">
+            <h2 id="acct-title">{t('auth.account')}</h2>
+            <button type="button" className="icon-btn" aria-label={t('auth.close')} title={t('auth.close')} onClick={onClose}>
+              <X />
+            </button>
           </div>
-          <label>
-            {t('auth.currentPassword')}
-            <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />
-          </label>
-          <label>
-            {t('auth.newPassword')}
-            <input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" minLength={10} required />
-            <span className="faint">{t('auth.passwordHint')}</span>
-          </label>
-          {pw.error && <div className="auth-error" role="alert">{pw.error}</div>}
-          <button className="btn" type="submit" disabled={pw.busy}>
-            {t('auth.save')}
-          </button>
-        </form>
-        {isOwner && <People />}
+
+          <section className="acct-section">
+            <h3 className="acct-head">
+              <UserRound /> {t('auth.profile')}
+            </h3>
+            <form
+              className="acct-row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (name.trim() && name.trim() !== user.displayName) void saveProfile({ displayName: name.trim() });
+              }}
+            >
+              <label className="acct-label" htmlFor="acct-name">
+                {t('auth.name')}
+              </label>
+              <div className="acct-control">
+                <input id="acct-name" className="field" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
+                <button className="btn" type="submit" disabled={!name.trim() || name.trim() === user.displayName}>
+                  {t('auth.save')}
+                </button>
+              </div>
+            </form>
+            <div className="acct-row">
+              <span className="acct-label">{t('common.language')}</span>
+              <div className="acct-control">
+                <Track className="segmented" role="group" aria-label={t('common.language')}>
+                  <button type="button" className={lang === null ? 'on' : ''} aria-pressed={lang === null} onClick={() => pickLang(null)}>
+                    {t('auth.languageBrowser')}
+                  </button>
+                  <button type="button" className={lang === 'de' ? 'on' : ''} aria-pressed={lang === 'de'} onClick={() => pickLang('de')} lang="de">
+                    Deutsch
+                  </button>
+                  <button type="button" className={lang === 'en' ? 'on' : ''} aria-pressed={lang === 'en'} onClick={() => pickLang('en')} lang="en">
+                    English
+                  </button>
+                </Track>
+              </div>
+            </div>
+          </section>
+
+          <section className="acct-section">
+            <h3 className="acct-head">
+              <KeyRound /> {t('auth.security')}
+            </h3>
+            <form className="form-grid auth-form" onSubmit={pw.submit}>
+              <label>
+                {t('auth.currentPassword')}
+                <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />
+              </label>
+              <label>
+                {t('auth.newPassword')}
+                <input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" minLength={10} required />
+                <span className="faint">{t('auth.passwordHint')}</span>
+              </label>
+              {pw.error && <div className="auth-error" role="alert">{pw.error}</div>}
+              <button className="btn" type="submit" disabled={pw.busy}>
+                {t('auth.changePassword')}
+              </button>
+            </form>
+          </section>
+
+          {user.role === 'owner' && <People />}
+        </div>
       </div>
-    </div>
+    </Portal>
   );
 }

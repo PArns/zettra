@@ -329,6 +329,12 @@ export async function listCases(ctx: AppContext, actor: Actor, opts: { status?: 
   return opts.status ? out.filter((c) => c.status === opts.status) : out;
 }
 
+/** A pay task's amount for its own column; only while the title is the generated one that ends with it. */
+function payAmount(kind: string | null, props: Record<string, unknown>): number | null {
+  const amount = (props.titleParams as { amount?: unknown } | undefined)?.amount;
+  return kind === 'pay' && !props.userEdited && typeof amount === 'number' ? amount : null;
+}
+
 export async function getCase(ctx: AppContext, actor: Actor, id: string, locale: Locale = 'de') {
   const summary = (await listCases(ctx, actor)).find((c) => c.id === id);
   if (!summary) return undefined;
@@ -373,7 +379,15 @@ export async function getCase(ctx: AppContext, actor: Actor, id: string, locale:
         mailClass: t.mail_class,
         thumb: t.thumb,
       })),
-      tasks: tasks.map((t) => ({ id: t.id, title: taskTitle(t.title, t.props, locale), taskKind: t.kind ?? 'todo', due: t.due?.toISOString().slice(0, 10) ?? null, done: t.done, nodeId: t.node_id })),
+      tasks: tasks.map((t) => ({
+        id: t.id,
+        title: taskTitle(t.title, t.props, locale),
+        taskKind: t.kind ?? 'todo',
+        due: t.due?.toISOString().slice(0, 10) ?? null,
+        done: t.done,
+        nodeId: t.node_id,
+        amount: payAmount(t.kind, t.props),
+      })),
       parties,
     };
   });

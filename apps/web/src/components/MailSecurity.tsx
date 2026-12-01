@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Download, MailWarning, ShieldAlert, ShieldCheck, ShieldOff, ShieldQuestion } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type MailClass, type NodeDetail, type NodeSummary, type SecurityInfo } from '../api';
 import { useT, type MessageKey } from '../i18n';
-import { useToast } from './ui';
+import { reasonLabel } from '../lib/format';
+import { Portal, useDialog, useToast } from './ui';
 
 const CLASS_LABEL: Record<MailClass, MessageKey> = { spam: 'mail.class.spam', bulk: 'mail.class.bulk', normal: 'mail.class.normal' };
 const SEC_LABEL: Record<string, MessageKey> = {
@@ -48,7 +49,7 @@ export function MailClassPanel({ d }: { d: NodeDetail }) {
   const [remember, setRemember] = useState(false);
   const cls = d.node.mail_class ?? 'normal';
   const field = d.fields.find((f) => f.key === 'mail_class');
-  const reasons = (field?.evidence ?? []).map((e) => e.reason).filter(Boolean);
+  const reasons = (field?.evidence ?? []).map((e) => e.reason).filter((r): r is string => !!r).map(reasonLabel);
   const sender = d.edges.find((e) => e.kind === 'sender' && e.direction === 'out');
   const props = d.node.props as { droppedAttachments?: number; droppedReason?: string };
   const set = useMutation({
@@ -178,31 +179,30 @@ export function DownloadLink({ id, quarantined }: { id: string; quarantined: boo
 function ReleaseDialog({ virus, onCancel, onConfirm, busy }: { virus: string | null; onCancel: () => void; onConfirm: () => void; busy: boolean }) {
   const t = useT();
   const [ack, setAck] = useState(false);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && onCancel();
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onCancel]);
+  const ref = useRef<HTMLDivElement>(null);
+  useDialog(ref, onCancel);
   return (
-    <div className="palette-backdrop" onMouseDown={onCancel}>
-      <div className="confirm-dialog panel" role="alertdialog" aria-modal="true" aria-labelledby="rel-title" onMouseDown={(e) => e.stopPropagation()}>
-        <h3 id="rel-title" className="confirm-title">
-          <ShieldAlert /> {t('security.confirmTitle')}
-        </h3>
-        {virus && <p className="sec-virus big">{t('security.virus', { name: virus })}</p>}
-        <p>{virus ? t('security.confirmInfected') : t('security.confirmText')}</p>
-        <label className="toggle">
-          <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} autoFocus /> {t('security.ack')}
-        </label>
-        <div className="confirm-actions">
-          <button type="button" className="btn" onClick={onCancel}>
-            {t('common.cancel')}
-          </button>
-          <button type="button" className="btn danger solid" disabled={!ack || busy} onClick={onConfirm}>
-            {t('security.releaseConfirm')}
-          </button>
+    <Portal>
+      <div className="palette-backdrop" onMouseDown={onCancel}>
+        <div ref={ref} className="confirm-dialog panel" role="alertdialog" aria-modal="true" aria-labelledby="rel-title" onMouseDown={(e) => e.stopPropagation()}>
+          <h3 id="rel-title" className="confirm-title">
+            <ShieldAlert /> {t('security.confirmTitle')}
+          </h3>
+          {virus && <p className="sec-virus big">{t('security.virus', { name: virus })}</p>}
+          <p>{virus ? t('security.confirmInfected') : t('security.confirmText')}</p>
+          <label className="toggle">
+            <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} autoFocus /> {t('security.ack')}
+          </label>
+          <div className="confirm-actions">
+            <button type="button" className="btn" onClick={onCancel}>
+              {t('common.cancel')}
+            </button>
+            <button type="button" className="btn danger solid" disabled={!ack || busy} onClick={onConfirm}>
+              {t('security.releaseConfirm')}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </Portal>
   );
 }

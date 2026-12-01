@@ -2,6 +2,9 @@ import { sql } from 'kysely';
 import type { Tx } from '../db/db.js';
 
 /** Compact facts for rich result cards (search, ⌘K, lists): one query for a page of ids. */
+/** Edge kinds that classify a node rather than connect it — not counted as connections anywhere. */
+export const NOT_CONNECTIONS = ['in_domain', 'tagged_with', 'about_topic', 'has_supertag'];
+
 export interface NodeMeta {
   from: { id: string; type: string; title: string | null } | null;
   amount: number | null;
@@ -33,8 +36,9 @@ export async function nodeMeta(tx: Tx, ids: string[]): Promise<Map<string, NodeM
            (select f.value_num from node_field f where f.node_id = n.id and f.key = 'amount_gross' and f.review <> 'rejected' order by f.confidence desc limit 1) as amount,
            (select f.value_date from node_field f where f.node_id = n.id and f.key in ('due_date', 'response_deadline', 'cancel_by') and f.review <> 'rejected' order by f.value_date limit 1) as due,
            d.props->>'key' as domain_key, d.title as domain_title, k.id as case_id, k.title as case_title,
-           (select count(*)::int from edge e where (e.src = n.id or e.dst = n.id) and e.review <> 'rejected'
-              and e.kind not in ('in_domain', 'tagged_with', 'about_topic')) as connections
+           (select count(*)::int from edge e join node o on o.id = case when e.src = n.id then e.dst else e.src end and o.deleted_at is null
+              where (e.src = n.id or e.dst = n.id) and e.review <> 'rejected'
+              and e.kind <> all(${NOT_CONNECTIONS}::text[])) as connections
     from node n
     left join lateral (
       select o.id, o.type, o.title from edge e join node o on o.id = e.dst and o.deleted_at is null

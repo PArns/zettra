@@ -3,6 +3,7 @@ import {
   Briefcase,
   Calendar,
   Check,
+  ChevronDown,
   ChevronRight,
   Clock,
   Hash,
@@ -20,20 +21,26 @@ import {
   Trash,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { domainColor, useDomain } from '../components/domain';
+import { domainStyle, useDomain } from '../components/domain';
 import { api, type EdgeView, type Field, type NodeDetail } from '../api';
 import { useDropActions } from '../components/drop';
 import { GraphMap } from '../components/GraphMap';
+import { Breadcrumb } from '../components/Breadcrumb';
 import { LinkPicker } from '../components/LinkPicker';
+import { useDeleteNode } from '../components/useDeleteNode';
 import { NewCaseButton } from '../components/cases';
 import { VersionPanels } from '../components/VersionDiff';
+import { SummaryEditor } from '../components/editor/SummaryEditor';
 import { canPreview, DownloadLink, MailClassPanel, SecurityBanner } from '../components/MailSecurity';
-import { iconFor, NodeIcon, PageSkeleton, StatusPill, useToast } from '../components/ui';
+import { DocumentViewer } from '../components/viewer/DocumentViewer';
+import { iconFor, MoreMenu, NodeIcon, PageSkeleton, StatusPill, TitleField, Track, useToast } from '../components/ui';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
 import { useT } from '../i18n';
-import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, relativeTime, typeLabel } from '../lib/format';
+import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, originLabel, reasonLabel, relativeTime, typeLabel } from '../lib/format';
+import { NodeSupertags } from '../supertags/NodeSupertags';
+import { stApi } from '../supertags/api';
 
 type Tab = 'content' | 'links' | 'debug';
 
@@ -66,25 +73,26 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
   const isEntity = ['topic', 'tag', 'person', 'org', 'domain', 'task'].includes(d.node.type);
   const TypeIcon = iconFor(d.node.type, d.node.content_kind ?? null);
 
+  const del = useDeleteNode({ returnTo: '/inbox' });
+  // Pipeline details are for operators (or everyone when login is off), or with ?debug.
+  const [params] = useSearchParams();
+  const auth = useQuery({ queryKey: ['auth'], queryFn: api.authStatus, staleTime: 60_000, retry: false });
+  const isOperator = !auth.data?.authEnabled || !!auth.data?.user?.superadmin || params.has('debug');
+  // The summary is only worth a card when it is not just the start of the raw text again.
+  const flat = (x: string) => x.replace(/\s+/g, ' ').trim();
+  const realSummary = !!d.node.summary && !flat(d.pages.map((pg) => pg.text).join(' ')).startsWith(flat(d.node.summary).slice(0, 60));
   return (
     <div className={`page wide node-page drop-target ${drop.over ? 'drop-over page-drop' : ''}`} {...drop.props}>
-      <div className="breadcrumb">
-        <Link to="/inbox">{t('nav.inbox')}</Link>
-        <ChevronRight size={14} />
-        <span>{typeLabel(d.node.type)}</span>
-      </div>
+      <Breadcrumb title={d.node.title ?? t('common.untitled')} fallback={{ label: t('nav.inbox'), to: '/inbox' }} />
       <header className="page-head">
-        <span className="page-icon">
-          <TypeIcon />
-        </span>
-        <div className="page-head-text">
+        <div className="page-head-row">
+          <span className="page-icon">
+            <TypeIcon />
+          </span>
           <TitleEditor key={d.node.id} id={d.node.id} title={d.node.title ?? ''} />
         </div>
       </header>
       <div className="node-actions">
-        <button type="button" className="btn ghost" onClick={() => fileInput.current?.click()}>
-          <Paperclip /> {t('node.attach')}
-        </button>
         <input
           ref={fileInput}
           type="file"
@@ -96,19 +104,22 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
             e.target.value = '';
           }}
         />
-        <button type="button" className="btn ghost" onClick={() => setLinking(true)}>
-          <Link2 /> {t('node.linkTo')}
-        </button>
-        <button type="button" className="btn ghost" onClick={() => navigate(`/map?n=${d.node.id}`)}>
-          <Network /> {t('node.openMap')}
-        </button>
         <button type="button" className="btn ghost" onClick={() => navigate(`/?ask=${encodeURIComponent(t('dnd.askQuestion', { title: d.node.title ?? '' }))}`)}>
           <Sparkles /> {t('node.askZia')}
+        </button>
+        <button type="button" className="btn ghost" onClick={() => setLinking(true)}>
+          <Link2 /> {t('node.linkTo')}
         </button>
         {!d.edges.some((e) => e.kind === 'in_case' && e.direction === 'out' && e.review !== 'rejected') && !isEntity && (
           <NewCaseButton nodeIds={[d.node.id]} className="btn ghost" />
         )}
-        <span className="node-drop-hint">{t('node.dropHint')}</span>
+        <MoreMenu
+          items={[
+            { icon: Paperclip, label: t('node.attach'), onSelect: () => fileInput.current?.click() },
+            { icon: Network, label: t('node.openMap'), onSelect: () => navigate(`/map?n=${d.node.id}`) },
+            { icon: Trash, label: t('node.delete'), danger: true, onSelect: () => del.mutate(d.node.id) },
+          ]}
+        />
       </div>
       {linking && <LinkPicker source={target} onClose={() => setLinking(false)} />}
       <CaseBanner d={d} />
@@ -116,30 +127,34 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
       <SecurityBanner d={d} />
       {d.node.type === 'event' && <EventPanel d={d} />}
       {d.node.type === 'email' && d.node.mail_class !== undefined && <MailClassPanel d={d} />}
-      <Properties d={d} />
-      {d.node.summary && !isEntity && (
-        <div className="summary-box">
-          <Sparkles size={16} />
-          <div>{d.node.summary}</div>
-        </div>
-      )}
+      {isEntity && <Properties d={d} />}
 
-      <div className="tabs" role="tablist">
+      <Track className="tabs" role="tablist">
         {!isEntity && (
           <button role="tab" aria-selected={tab === 'content'} className={`tab ${tab === 'content' ? 'active' : ''}`} onClick={() => setTab('content')}>
             {t('node.tabs.content')}
           </button>
         )}
         <button role="tab" aria-selected={tab === 'links' || isEntity} className={`tab ${tab === 'links' || isEntity ? 'active' : ''}`} onClick={() => setTab('links')}>
-          {t('node.tabs.links')} <span className="faint tabular">{d.edges.length}</span>
+          {t('node.tabs.links')} <span className="faint tabular">{d.connections ?? d.edges.length}</span>
         </button>
-        {!isEntity && (
+        {!isEntity && isOperator && (
           <button role="tab" aria-selected={tab === 'debug'} className={`tab ${tab === 'debug' ? 'active' : ''}`} onClick={() => setTab('debug')}>
             {t('node.tabs.debug')}
           </button>
         )}
-      </div>
-      {isEntity || tab === 'links' ? <Connections edges={d.edges} rootId={d.node.id} /> : tab === 'content' ? <Content d={d} /> : <Debug d={d} />}
+      </Track>
+      {isEntity || tab === 'links' ? (
+        <Connections edges={d.edges} rootId={d.node.id} />
+      ) : tab === 'debug' && isOperator ? (
+        <Debug d={d} />
+      ) : (
+        <>
+          <Properties d={d} />
+          {(realSummary || PAGE_TYPES.includes(d.node.type)) && <SummaryEditor id={d.node.id} summary={realSummary ? (d.node.summary ?? '') : ''} />}
+          <Content d={d} />
+        </>
+      )}
     </div>
   );
 }
@@ -154,14 +169,13 @@ function TitleEditor({ id, title }: { id: string; title: string }) {
     onSuccess: () => qc.invalidateQueries(),
   });
   return (
-    <input
-      className="title-input"
+    <TitleField
       value={value}
       placeholder={t('common.untitled')}
-      aria-label={t('inbox.columns.title')}
-      onChange={(e) => setValue(e.target.value)}
-      onBlur={() => value !== title && save.mutate()}
-      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+      label={t('inbox.columns.title')}
+      onChange={setValue}
+      onCommit={() => value !== title && save.mutate()}
+      onEscape={() => setValue(title)}
     />
   );
 }
@@ -193,6 +207,8 @@ function Properties({ d }: { d: NodeDetail }) {
       void refresh();
     },
   });
+  // Touch screens show a field's actions after a tap on the row.
+  const [openField, setOpenField] = useState<string | null>(null);
   const fieldReview = useMutation({
     mutationFn: ({ id, verdict, value }: { id: string; verdict: 'confirmed' | 'rejected' | 'corrected'; value?: { text?: string; num?: number; date?: string } }) =>
       api.reviewField(id, verdict, value),
@@ -200,6 +216,7 @@ function Properties({ d }: { d: NodeDetail }) {
     onError: (e) => toast((e as Error).message),
   });
 
+  const stTags = useQuery({ queryKey: ['node-supertags', d.node.id], queryFn: () => stApi.ofNode(d.node.id), enabled: d.node.type !== 'supertag' });
   const topics = d.edges.filter((e) => e.kind === 'about_topic' && e.direction === 'out');
   const tags = d.edges.filter((e) => e.kind === 'tagged_with' && e.direction === 'out');
   const people = d.edges.filter((e) => (e.kind === 'sender' || e.kind === 'recipient') && e.direction === 'out');
@@ -212,8 +229,60 @@ function Properties({ d }: { d: NodeDetail }) {
     fieldReview.mutate({ id: f.id, verdict: 'corrected', value });
   };
 
+  const fieldRow = (f: Field) => (
+    <div className={`prop ${openField === f.id ? 'open' : ''}`} key={f.id} onClick={() => setOpenField(f.id)}>
+      <div className="prop-key" title={f.key}>
+        <span className={`dot ${f.review}`} /> {fieldLabel(f.key)}
+      </div>
+      <div className="prop-value" title={`${originLabel(f.origin)} · ${confidenceLabel(f.confidence)}${f.evidence?.[0]?.quote ? ` · ${t('common.quote', { text: f.evidence[0].quote })}` : ''}`}>
+        <span style={f.review === 'rejected' ? { textDecoration: 'line-through', opacity: 0.5 } : undefined}>{fieldValue(f)}</span>
+        {f.review === 'unreviewed' && <span className="faint" style={{ fontSize: 12 }}>{confidenceLabel(f.confidence)}</span>}
+        {f.review === 'corrected' && <span className="faint" style={{ fontSize: 12 }}>{t('node.corrected')}</span>}
+        <span className="actions">
+          {f.review === 'unreviewed' && (
+            <>
+              <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => fieldReview.mutate({ id: f.id, verdict: 'confirmed' })}>
+                <Check />
+              </button>
+              <button className="icon-btn no" title={t('common.wrong')} aria-label={t('common.wrong')} onClick={() => fieldReview.mutate({ id: f.id, verdict: 'rejected' })}>
+                <X />
+              </button>
+            </>
+          )}
+          <button className="icon-btn" title={t('node.correct')} aria-label={t('node.correct')} onClick={() => correct(f)}>
+            <Pencil />
+          </button>
+        </span>
+      </div>
+    </div>
+  );
+  // A key an applied supertag shows (with its review) is not repeated in the grid; only a
+  // differing unreviewed candidate for it stays, so it can still be decided.
+  const shownBy = new Map<string, string | null>();
+  for (const st of stTags.data ?? []) for (const f of st.fields) if (!shownBy.has(f.key)) shownBy.set(f.key, f.value?.fieldId ?? null);
+  const gridFields = d.fields.filter((f) => !shownBy.has(f.key) || (f.review === 'unreviewed' && f.id !== shownBy.get(f.key)));
+  // Fields that only repeat a value shown above (Betrag / Pro Monat / Wiederkehrend) fold away.
+  const seen = new Set<string>();
+  const primary: Field[] = [];
+  const repeats: Field[] = [];
+  for (const f of gridFields) {
+    const v = `${fieldValue(f)}`;
+    if (f.review !== 'rejected' && seen.has(v)) repeats.push(f);
+    else {
+      seen.add(v);
+      primary.push(f);
+    }
+  }
+  // "Alle n Felder bestätigen" counts exactly the unreviewed values on screen: grid rows and supertag rows.
+  const unreviewed = [
+    ...new Set([
+      ...gridFields.filter((f) => f.review === 'unreviewed').map((f) => f.id),
+      ...(stTags.data ?? []).flatMap((st) => st.fields.filter((f) => f.value?.review === 'unreviewed').map((f) => f.value!.fieldId)),
+    ]),
+  ];
+
   const pill = (e: EdgeView, cls: string) => (
-    <span key={e.id} className={`pill ${cls} ${e.review}`} title={`${e.origin} · ${confidenceLabel(e.confidence)} · ${e.review}`}>
+    <span key={e.id} className={`pill ${cls} ${e.review}`} title={`${originLabel(e.origin)} · ${confidenceLabel(e.confidence)} · ${e.review}`}>
       <Link to={`/n/${e.other_id}`}>{e.other_title}</Link>
       {e.review === 'unreviewed' && (
         <>
@@ -231,14 +300,17 @@ function Properties({ d }: { d: NodeDetail }) {
   return (
     <div className="props">
       <DomainRow d={d} />
+      <NodeSupertags nodeId={d.node.id} nodeType={d.node.type} />
       {d.fields.some((f) => f.key === 'iban' && f.review !== 'rejected') && (
         <div className="prop">
           <div className="prop-key">
             <QrCode /> {t('node.props.pay')}
           </div>
           <div className="prop-value">
-            <details>
-              <summary>{t('node.props.showGiro')}</summary>
+            <details className="giro">
+              <summary>
+                {t('node.props.showGiro')} <ChevronDown />
+              </summary>
               <img src={`/api/nodes/${d.node.id}/girocode.svg`} alt="GiroCode" className="girocode" />
             </details>
           </div>
@@ -290,60 +362,54 @@ function Properties({ d }: { d: NodeDetail }) {
           <div className="prop-value">{people.map((e) => pill(e, 'person'))}</div>
         </div>
       )}
-      {d.fields.map((f) => (
-        <div className="prop" key={f.id}>
-          <div className="prop-key" title={f.key}>
-            <span className={`dot ${f.review}`} /> {fieldLabel(f.key)}
-          </div>
-          <div className="prop-value" title={`${f.origin} · ${confidenceLabel(f.confidence)}${f.evidence?.[0]?.quote ? ` · ${t('common.quote', { text: f.evidence[0].quote })}` : ''}`}>
-            <span style={f.review === 'rejected' ? { textDecoration: 'line-through', opacity: 0.5 } : undefined}>{fieldValue(f)}</span>
-            {f.review === 'unreviewed' && <span className="faint" style={{ fontSize: 12 }}>{confidenceLabel(f.confidence)}</span>}
-            {f.review === 'corrected' && <span className="faint" style={{ fontSize: 12 }}>{t('node.corrected')}</span>}
-            <span className="actions">
-              {f.review === 'unreviewed' && (
-                <>
-                  <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => fieldReview.mutate({ id: f.id, verdict: 'confirmed' })}>
-                    <Check />
-                  </button>
-                  <button className="icon-btn no" title={t('common.wrong')} aria-label={t('common.wrong')} onClick={() => fieldReview.mutate({ id: f.id, verdict: 'rejected' })}>
-                    <X />
-                  </button>
-                </>
-              )}
-              <button className="icon-btn" title={t('node.correct')} aria-label={t('node.correct')} onClick={() => correct(f)}>
-                <Pencil />
-              </button>
-            </span>
+      {unreviewed.length > 1 && (
+        <div className="prop">
+          <div className="prop-key" />
+          <div className="prop-value">
+            <button type="button" className="btn sm" onClick={() => unreviewed.forEach((id) => fieldReview.mutate({ id, verdict: 'confirmed' }))}>
+              <Check /> {t('node.confirmAllFields', { count: unreviewed.length })}
+            </button>
           </div>
         </div>
-      ))}
+      )}
+      <div className="props fields-grid">{primary.map(fieldRow)}</div>
+      {repeats.length > 0 && (
+        <details className="more-fields">
+          <summary>
+            {t('node.moreFields', { count: repeats.length })} <ChevronDown />
+          </summary>
+          <div className="props fields-grid">{repeats.map(fieldRow)}</div>
+        </details>
+      )}
     </div>
   );
 }
 
+// The block editor (TipTap) is loaded on first use, not with the app shell.
+const PageEditor = lazy(() => import('../components/editor/PageEditor').then((m) => ({ default: m.PageEditor })));
+
+/** Types with a user page next to their original (design doc §16j); a note's page is its content. */
+const PAGE_TYPES = ['document', 'email', 'transcript'];
+
 function Content({ d }: { d: NodeDetail }) {
+  const page =
+    d.node.type === 'note' ? (
+      <PageEditor key={d.node.id} nodeId={d.node.id} mode="note" />
+    ) : PAGE_TYPES.includes(d.node.type) ? (
+      <PageEditor key={d.node.id} nodeId={d.node.id} mode="document" workingCopy={['text', 'html', 'office', 'email'].includes(d.node.content_kind ?? '')} />
+    ) : null;
+  return (
+    <>
+      {page && <Suspense fallback={<div className="ed-loading faint">…</div>}>{page}</Suspense>}
+      {d.node.type !== 'note' && <OriginalContent d={d} />}
+    </>
+  );
+}
+
+function OriginalContent({ d }: { d: NodeDetail }) {
   const t = useT();
   const [params] = useSearchParams();
   const hl = params.get('hl');
-  const url = `/api/nodes/${d.node.id}/file`;
-  const mime = d.node.mime ?? '';
-  // Unscanned, suspicious, released and quarantined files are offered as downloads only.
-  const preview = d.node.blob_sha256 && !canPreview(d.node) ? (
-    <div className="download-only">
-      <DownloadLink id={d.node.id} quarantined={d.node.security === 'quarantined'} />
-      <span className="faint">{t('security.noPreview')}</span>
-    </div>
-  ) : d.node.blob_sha256 ? (
-    mime === 'application/pdf' ? (
-      <iframe src={url} title={t('node.original')} />
-    ) : mime.startsWith('image/') ? (
-      <img src={url} alt={t('node.original')} />
-    ) : mime.startsWith('audio/') ? (
-      <audio controls src={url} style={{ width: '100%' }} />
-    ) : mime.startsWith('video/') ? (
-      <video controls src={url} style={{ width: '100%' }} />
-    ) : null
-  ) : null;
   const text = (
     <div>
       {d.pages.length === 0 && <div className="empty">{t('node.noText')}</div>}
@@ -357,13 +423,8 @@ function Content({ d }: { d: NodeDetail }) {
       ))}
     </div>
   );
-  if (!preview) return text;
-  return (
-    <div className="split">
-      <div className="preview">{preview}</div>
-      {text}
-    </div>
-  );
+  // The viewer keeps risky files download-only (canPreview) and lays out the original next to the text.
+  return <DocumentViewer d={d} hl={hl} text={text} />;
 }
 
 function Connections({ edges, rootId }: { edges: EdgeView[]; rootId: string }) {
@@ -384,14 +445,14 @@ function Connections({ edges, rootId }: { edges: EdgeView[]; rootId: string }) {
     }
   };
   const toggle = (
-    <div className="segmented view-toggle" role="group" aria-label={t('node.tabs.links')}>
+    <Track className="segmented view-toggle" role="group" aria-label={t('node.tabs.links')}>
       <button type="button" className={view === 'map' ? 'on' : ''} aria-pressed={view === 'map'} onClick={() => pickView('map')}>
         <Network size={13} /> {t('node.viewMap')}
       </button>
       <button type="button" className={view === 'list' ? 'on' : ''} aria-pressed={view === 'list'} onClick={() => pickView('list')}>
         <List size={13} /> {t('node.viewList')}
       </button>
-    </div>
+    </Track>
   );
   const qc = useQueryClient();
   const review = useMutation({
@@ -437,8 +498,8 @@ function Connections({ edges, rootId }: { edges: EdgeView[]; rootId: string }) {
                 </Link>
                 <span className={`dot ${e.review}`} title={e.review} />
                 <span className="row-meta">
-                  {e.evidence?.[0]?.reason ? `${e.evidence[0].reason}${e.evidence[0].quote ? ` ${t('common.quote', { text: e.evidence[0].quote })}` : ''} · ` : ''}
-                  {e.origin === 'agent' ? t('node.agent', { name: e.evidence?.[0]?.agent ?? '' }) : e.origin} · {confidenceLabel(e.confidence)}
+                  {e.evidence?.[0]?.reason ? `${reasonLabel(e.evidence[0].reason)}${e.evidence[0].quote ? ` ${t('common.quote', { text: e.evidence[0].quote })}` : ''} · ` : ''}
+                  {e.origin === 'agent' ? t('node.agent', { name: e.evidence?.[0]?.agent ?? '' }) : originLabel(e.origin)} · {confidenceLabel(e.confidence)}
                 </span>
                 <ReviewButtons
                   review={e.review}
@@ -466,20 +527,14 @@ function Debug({ d }: { d: NodeDetail }) {
       void qc.invalidateQueries();
     },
   });
-  const del = useMutation({
-    mutationFn: () => api.deleteNode(d.node.id),
-    onSuccess: () => {
-      void qc.invalidateQueries();
-      navigate('/inbox');
-    },
-  });
+  const del = useDeleteNode({ returnTo: '/inbox' });
   return (
     <div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
         <button className="btn" onClick={() => reprocess.mutate()}>
           <RefreshCw /> {t('node.reprocess')}
         </button>
-        <button className="btn danger" onClick={() => window.confirm(t('node.confirmDelete')) && del.mutate()}>
+        <button className="btn danger" onClick={() => del.mutate(d.node.id)}>
           <Trash /> {t('node.delete')}
         </button>
       </div>
@@ -531,7 +586,7 @@ function DomainRow({ d }: { d: NodeDetail }) {
     },
   });
   if (!DOMAIN_TYPES.includes(d.node.type) || domains.length === 0) return null;
-  const reason = current?.evidence?.map((e) => e.reason).filter(Boolean).join(' · ');
+  const reason = current?.evidence?.map((e) => e.reason).filter((r): r is string => !!r).map(reasonLabel).join(' · ');
   return (
     <div className="prop">
       <div className="prop-key">
@@ -543,7 +598,7 @@ function DomainRow({ d }: { d: NodeDetail }) {
             // Optimistic: the clicked domain lights up at once; an error falls back to the server state.
             const on = set.isPending ? set.variables === dm.key : current?.other_id === dm.id;
             return (
-              <button key={dm.key} className={on ? 'on' : ''} style={on ? { background: domainColor(dm.key), color: '#fff' } : undefined} onClick={() => set.mutate(dm.key)}>
+              <button key={dm.key} className={`domain-btn ${on ? 'on' : ''}`} aria-pressed={on} style={domainStyle(dm.key)} onClick={() => set.mutate(dm.key)}>
                 {dm.title}
               </button>
             );
@@ -652,7 +707,7 @@ function EventPanel({ d }: { d: NodeDetail }) {
               {n.other_title}
             </Link>
             <span className="row-meta">
-              {n.origin === 'user' ? t('node.event.linkedByYou') : t('node.event.auto', { reasons: n.evidence?.map((x) => x.reason).join(' · ') ?? '' })}
+              {n.origin === 'user' ? t('node.event.linkedByYou') : t('node.event.auto', { reasons: n.evidence?.map((x) => reasonLabel(x.reason ?? '')).join(' · ') ?? '' })}
             </span>
             {n.review === 'unreviewed' && <ReviewButtonsInline id={n.id} />}
           </div>

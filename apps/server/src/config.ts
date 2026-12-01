@@ -48,6 +48,9 @@ const schema = z.object({
   OCR_MODEL: z.string().default('PaddlePaddle/PaddleOCR-VL'),
   ASR_URL: optionalUrl,
   ASR_MODEL: z.string().default('Systran/faster-whisper-large-v3'),
+  /** Speaker diarization + speaker embeddings (POST {url}/diarize). Always local: voices are biometric data. */
+  DIARIZE_URL: optionalUrl,
+  DIARIZE_MODEL: z.string().default('speaker-diarization'),
   MODEL_API_KEY: z.string().default('local'),
 
   // Opt-in cloud LLM (Claude). Used only when ZETTRA_AI_POLICY=cloud_allowed and no local LLM is set.

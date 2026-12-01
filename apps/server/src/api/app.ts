@@ -1,6 +1,22 @@
 import { calendarView } from '../services/calendar-view.js';
+import { caseCandidates, dismissCandidate, suggestForCase, suggestForTitle } from '../services/case-suggest.js';
+import { listMemories, recall, remember, setReview, updateMemory } from '../services/memory.js';
 import { assignCases, CASE_EDGES, createCase, getCase, listCases, rebuildCases, setCaseMember, updateCase } from '../services/cases.js';
 import { messages } from '../i18n.js';
+import {
+  addMarks,
+  addRecording,
+  answerQuestion,
+  correctUtterance,
+  createMeeting,
+  deleteMarks,
+  deleteVoiceprint,
+  getMeeting,
+  listQuestions,
+  meetingSettings,
+  personStatements,
+  setSpeakerRecognition,
+} from '../services/meetings.js';
 import { setMailClass } from '../services/mail.js';
 import { thumbnail } from '../services/thumbs.js';
 import {
@@ -12,6 +28,7 @@ import {
   linkInfo,
   listPeople,
   redeemLink,
+  updateProfile,
   login,
   logout,
   MIN_PASSWORD,
@@ -21,11 +38,13 @@ import {
   setupRequired,
   type SessionUser,
 } from '../services/auth.js';
-import { builtinTitle, EDGE_KINDS, MAIL_CLASSES, resolveLocale, type Locale } from '@zettra/core';
+import { builtinTitle, EDGE_KINDS, FIELD_TYPES, KEY_RE, fmtDay, guessMemoryKind, MAIL_CLASSES, resolveLocale, type Locale } from '@zettra/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import { registerPageRoutes } from './pages.js';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
@@ -36,6 +55,7 @@ import { ingest, reprocess } from '../services/ingest.js';
 import {
   addEdge,
   deleteNode,
+  restoreNode,
   getNode,
   listNodes,
   listTopics,
@@ -47,6 +67,20 @@ import {
   updateNode,
 } from '../services/nodes.js';
 import { search, suggest } from '../services/search.js';
+import {
+  applySupertag,
+  clearField,
+  createSupertag,
+  deleteSupertag,
+  getSupertag,
+  listSupertags,
+  nodeSupertags,
+  removeSupertag,
+  setField,
+  supertagInstances,
+  SupertagError,
+  updateSupertag,
+} from '../services/supertags.js';
 import { handleMcp } from '../mcp.js';
 import { createAdminApi } from './admin.js';
 import { accountInput, createAccount, deleteAccount, domainMode, listAccounts, updateAccount } from '../connectors/accounts.js';
@@ -72,8 +106,8 @@ import { attention, brief, cancellationDraft, contracts, giroCodeSvg, ledger, op
 const uuid = z.string().uuid();
 
 /** The language for generated text: the app's explicit choice, else the browser's. */
-const loc = (c: { req: { header: (name: string) => string | undefined } }): Locale =>
-  resolveLocale(c.req.header('x-zettra-locale'), c.req.header('accept-language'));
+const loc = (c: { req: { header: (name: string) => string | undefined }; get?: (k: 'user') => SessionUser | undefined }): Locale =>
+  resolveLocale(c.req.header('x-zettra-locale'), c.get?.('user')?.locale, c.req.header('accept-language'));
 
 class HttpError extends Error {
   constructor(
@@ -88,6 +122,16 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const r = schema.safeParse(value);
   if (!r.success) throw new HttpError(400, r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
   return r.data;
+}
+
+/** One `bytes=` range (multi-range requests get the whole file, which RFC 9110 allows). */
+export function byteRange(header: string | undefined, size: number): { start: number; end: number } | 'unsatisfiable' | undefined {
+  const m = header ? /^bytes=(\d*)-(\d*)$/.exec(header.trim()) : null;
+  if (!m || (!m[1] && !m[2])) return undefined;
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  if (start > end || start >= size) return 'unsatisfiable';
+  return { start, end };
 }
 
 /** Content types a browser could execute; served as downloads in a sandbox only. */
@@ -137,7 +181,8 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   };
 
   app.onError((err, c) => {
-    if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
+    if (err instanceof HttpError || err instanceof SupertagError) return c.json({ error: err.message }, err.status);
+    if (err instanceof HTTPException) return err.getResponse();
     console.error('[api]', err);
     return c.json({ error: 'internal error' }, 500);
   });
@@ -173,7 +218,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({
       authEnabled: authOn,
       setupRequired: authOn ? await setupRequired(ctx) : false,
-      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin } : null,
+      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin, locale: user.locale } : null,
     });
   });
 
@@ -207,6 +252,18 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const token = getCookie(c, SESSION_COOKIE);
     if (token) await logout(ctx, token);
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
+    return c.json({ ok: true });
+  });
+
+  /** The signed-in person's settings (name, language). */
+  app.patch('/api/account/profile', async (c) => {
+    const user = c.get('user');
+    if (!user) throw new HttpError(404, 'login is disabled');
+    const input = parse(z.object({ displayName: z.string().max(80).optional(), locale: z.enum(['de', 'en']).nullable().optional() }), await c.req.json());
+    await updateProfile(ctx, user.actor, {
+      ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
+      ...(input.locale !== undefined ? { locale: input.locale } : {}),
+    });
     return c.json({ ok: true });
   });
 
@@ -384,6 +441,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       z.object({
         name: z.string().min(1).max(80).optional(),
         domain: z.string().max(60).nullable().optional(),
+        domains: z.array(z.string().max(60)).max(10).optional(),
         domainMode: domainMode.optional(),
         enabled: z.boolean().optional(),
         password: z.string().min(1).max(500).optional(),
@@ -394,13 +452,14 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const ok = await updateAccount(ctx, actor, id, {
       ...(patch.name ? { name: patch.name } : {}),
       ...(patch.domain !== undefined ? { domain: patch.domain } : {}),
+      ...(patch.domains !== undefined ? { domains: patch.domains } : {}),
       ...(patch.domainMode ? { domainMode: patch.domainMode } : {}),
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
       ...(patch.password ? { password: patch.password } : {}),
       ...(patch.folders ? { config: { folders: patch.folders } } : {}),
     });
     if (!ok) throw new HttpError(404, 'account not found');
-    const reclassified = patch.domain !== undefined || patch.domainMode ? (await reclassifyAfterAccountChange(ctx, actor)).reclassified : 0;
+    const reclassified = patch.domain !== undefined || patch.domains !== undefined || patch.domainMode ? (await reclassifyAfterAccountChange(ctx, actor)).reclassified : 0;
     return c.json({ ok: true, reclassified });
   });
   app.delete('/api/accounts/:id', async (c) => {
@@ -543,6 +602,8 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json(r, 201);
   });
 
+  registerPageRoutes(app, ctx, actor);
+
   // ---- Nodes -----------------------------------------------------------------------------
   app.get('/api/nodes', async (c) => {
     const q = parse(
@@ -618,6 +679,10 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     if (!(await deleteNode(ctx, actor, id))) throw new HttpError(404, 'node not found');
     return c.json({ ok: true });
   });
+  app.post('/api/nodes/:id/restore', async (c) => {
+    if (!(await restoreNode(ctx, actor, parse(uuid, c.req.param('id'))))) throw new HttpError(404, 'nothing to restore');
+    return c.json({ ok: true });
+  });
 
   app.post('/api/nodes/:id/reprocess', async (c) => {
     const id = parse(uuid, c.req.param('id'));
@@ -638,14 +703,20 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const mime = risky ? 'application/octet-stream' : (node.mime ?? 'application/octet-stream');
     const active = risky || ACTIVE_CONTENT.test(mime);
     const name = encodeURIComponent(node.original_name ?? 'file');
-    return c.body(new Uint8Array(bytes), 200, {
+    const headers = {
       'content-type': risky ? 'application/octet-stream' : active ? 'text/plain; charset=utf-8' : mime,
       'content-disposition': `${active ? 'attachment' : 'inline'}; filename*=UTF-8''${name}`,
       'x-content-type-options': 'nosniff',
       // Sandbox everything except formats the browser renders natively (its PDF viewer needs plugins).
       ...(/^(application\/pdf|image\/(png|jpe?g|gif|webp|avif)|audio\/|video\/)/i.test(mime) ? {} : { 'content-security-policy': 'sandbox' }),
       'cache-control': 'private, max-age=31536000, immutable',
-    });
+      'accept-ranges': 'bytes',
+    };
+    // Single byte ranges, so audio/video can seek (speaker snippets play as #t=start,end).
+    const range = byteRange(c.req.header('range'), bytes.length);
+    if (range === 'unsatisfiable') return c.body(null, 416, { 'content-range': `bytes */${bytes.length}` });
+    if (range) return c.body(new Uint8Array(bytes.subarray(range.start, range.end + 1)), 206, { ...headers, 'content-range': `bytes ${range.start}-${range.end}/${bytes.length}` });
+    return c.body(new Uint8Array(bytes), 200, headers);
   });
 
   app.get('/api/nodes/:id/thumb', async (c) => {
@@ -723,6 +794,42 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({ id }, 201);
   });
 
+  // ---- Zia's memory --------------------------------------------------------------------------
+  const memoryKind = z.enum(['preference', 'fact', 'routine', 'person', 'note']);
+  app.get('/api/memory', async (c) => {
+    const q = parse(z.object({ q: z.string().max(300).optional(), review: z.enum(['unreviewed', 'confirmed']).optional(), forgotten: z.enum(['1', 'true']).optional() }), c.req.query());
+    if (q.q) return c.json(await recall(ctx, actor, q.q, { limit: 30, budget: 20_000 }));
+    return c.json(await listMemories(ctx, actor, { ...(q.review ? { review: q.review } : {}), ...(q.forgotten ? { includeForgotten: true } : {}) }));
+  });
+  app.post('/api/memory', async (c) => {
+    const input = parse(z.object({ text: z.string().min(3).max(500), kind: memoryKind.optional(), subjectId: uuid.optional(), personal: z.boolean().optional() }), await c.req.json());
+    const r = await remember(ctx, actor, {
+      text: input.text,
+      kind: input.kind ?? guessMemoryKind(input.text),
+      origin: 'user',
+      ...(input.subjectId ? { subjectId: input.subjectId } : {}),
+      ...(input.personal ? { personal: true } : {}),
+    });
+    return c.json(r, r.status === 'created' ? 201 : 200);
+  });
+  app.patch('/api/memory/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ text: z.string().min(3).max(500).optional(), kind: memoryKind.optional(), pinned: z.boolean().optional(), review: z.enum(['confirmed', 'rejected']).optional() }), await c.req.json());
+    if (input.review && !(await setReview(ctx, actor, id, input.review))) throw new HttpError(404, 'memory not found');
+    const { review: _r, ...patch } = input;
+    if (Object.keys(patch).length) {
+      const m = await updateMemory(ctx, actor, id, patch);
+      if (!m) throw new HttpError(404, 'memory not found');
+      return c.json(m);
+    }
+    return c.json({ ok: true });
+  });
+  /** Forget: kept as rejected, so Zia never learns it again (invariant 4). */
+  app.delete('/api/memory/:id', async (c) => {
+    if (!(await setReview(ctx, actor, parse(uuid, c.req.param('id')), 'rejected'))) throw new HttpError(404, 'memory not found');
+    return c.json({ ok: true });
+  });
+
   // ---- Cases (Vorgänge) --------------------------------------------------------------------
   const caseStatus = z.enum(['open', 'waiting', 'closed']);
   app.get('/api/cases', async (c) => {
@@ -735,6 +842,17 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({ id: await createCase(ctx, actor, input.title, input.nodeIds) }, 201);
   });
   app.post('/api/cases/rebuild', async (c) => c.json({ cases: await rebuildCases(ctx, actor) }));
+  // Suggestions (nothing is written until the user accepts).
+  app.get('/api/cases/suggest', async (c) => {
+    const q = parse(z.object({ title: z.string().min(2).max(200) }), c.req.query());
+    return c.json(await suggestForTitle(ctx, actor, q.title));
+  });
+  app.get('/api/cases/candidates', async (c) => c.json(await caseCandidates(ctx, actor)));
+  app.post('/api/cases/candidates/:key/dismiss', async (c) => {
+    await dismissCandidate(ctx, actor, parse(z.string().regex(/^[0-9a-f]{16}$/), c.req.param('key')));
+    return c.json({ ok: true });
+  });
+  app.get('/api/cases/:id/suggestions', async (c) => c.json(await suggestForCase(ctx, actor, parse(uuid, c.req.param('id')))));
   app.get('/api/cases/:id', async (c) => {
     const r = await getCase(ctx, actor, parse(uuid, c.req.param('id')), loc(c));
     if (!r) throw new HttpError(404, 'case not found');
@@ -755,6 +873,88 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
   app.delete('/api/cases/:id/members/:nodeId', async (c) => {
     if (!(await setCaseMember(ctx, actor, parse(uuid, c.req.param('id')), parse(uuid, c.req.param('nodeId')), false))) throw new HttpError(404, 'not found');
+    return c.json({ ok: true });
+  });
+
+  // ---- Supertags (entity types, design doc §16i) -------------------------------------------
+  const fieldDef = z.object({
+    key: z.string().regex(KEY_RE),
+    label: z.string().min(1).max(80),
+    type: z.enum(FIELD_TYPES),
+    options: z.array(z.string().min(1).max(80)).max(50).optional(),
+    required: z.boolean().optional(),
+  });
+  const definition = z.object({
+    name: z.string().min(1).max(80),
+    key: z.string().regex(KEY_RE).optional(),
+    icon: z.string().max(16).nullable().optional(),
+    color: z.string().max(20).nullable().optional(),
+    parentId: uuid.nullable().optional(),
+    fields: z.array(fieldDef).max(60).optional(),
+    hidden: z.boolean().optional(),
+  });
+  app.get('/api/supertags', async (c) => c.json(await listSupertags(ctx, actor, loc(c), { includeHidden: c.req.query('hidden') === '1' })));
+  app.post('/api/supertags', async (c) => {
+    const { hidden: _h, ...input } = parse(definition, await c.req.json());
+    return c.json({ id: await createSupertag(ctx, actor, input) }, 201);
+  });
+  app.get('/api/supertags/:id', async (c) => {
+    const d = await getSupertag(ctx, actor, c.req.param('id'), loc(c));
+    if (!d) throw new HttpError(404, 'supertag not found');
+    return c.json(d);
+  });
+  app.patch('/api/supertags/:id', async (c) => {
+    const { key: _k, ...patch } = parse(definition.partial(), await c.req.json());
+    await updateSupertag(ctx, actor, parse(uuid, c.req.param('id')), patch);
+    return c.json({ ok: true });
+  });
+  app.delete('/api/supertags/:id', async (c) => {
+    await deleteSupertag(ctx, actor, parse(uuid, c.req.param('id')));
+    return c.json({ ok: true });
+  });
+  app.get('/api/supertags/:id/instances', async (c) => {
+    const q = parse(
+      z.object({
+        sort: z.string().max(40).optional(),
+        dir: z.enum(['asc', 'desc']).optional(),
+        q: z.string().max(200).optional(),
+        filter: z.string().max(4000).optional(),
+        limit: z.coerce.number().int().min(1).max(200).optional(),
+        offset: z.coerce.number().int().min(0).optional(),
+      }),
+      c.req.query(),
+    );
+    const filters = q.filter
+      ? parse(z.array(z.object({ key: z.string().regex(KEY_RE), op: z.enum(['eq', 'contains', 'gt', 'lt', 'empty', 'set']), value: z.unknown().optional() })).max(10), (() => {
+          try {
+            return JSON.parse(q.filter!);
+          } catch {
+            throw new HttpError(400, 'filter: invalid JSON');
+          }
+        })())
+      : [];
+    const r = await supertagInstances(ctx, actor, c.req.param('id'), { ...q, filters }, loc(c));
+    if (!r) throw new HttpError(404, 'supertag not found');
+    return c.json(r);
+  });
+  app.get('/api/nodes/:id/supertags', async (c) => {
+    const r = await nodeSupertags(ctx, actor, parse(uuid, c.req.param('id')), loc(c));
+    if (!r) throw new HttpError(404, 'node not found');
+    return c.json(r);
+  });
+  app.put('/api/nodes/:id/supertags/:supertagId', async (c) =>
+    c.json({ status: await applySupertag(ctx, actor, parse(uuid, c.req.param('id')), parse(uuid, c.req.param('supertagId')), { origin: 'user' }) }),
+  );
+  app.delete('/api/nodes/:id/supertags/:supertagId', async (c) => {
+    await removeSupertag(ctx, actor, parse(uuid, c.req.param('id')), parse(uuid, c.req.param('supertagId')));
+    return c.json({ ok: true });
+  });
+  app.put('/api/nodes/:id/fields/:key', async (c) => {
+    const input = parse(z.object({ value: z.unknown() }), await c.req.json());
+    return c.json({ status: await setField(ctx, actor, parse(uuid, c.req.param('id')), parse(z.string().regex(KEY_RE), c.req.param('key')), input.value, { origin: 'user' }) });
+  });
+  app.delete('/api/nodes/:id/fields/:key', async (c) => {
+    await clearField(ctx, actor, parse(uuid, c.req.param('id')), parse(z.string().regex(KEY_RE), c.req.param('key')));
     return c.json({ ok: true });
   });
 
@@ -799,6 +999,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
         domain: z.string().max(60).optional(),
         mailClass: z.enum(MAIL_CLASSES).optional(),
         includeSpam: z.enum(['1', 'true']).optional(),
+        supertag: z.string().max(60).optional(),
       }),
       c.req.query(),
     );
@@ -808,6 +1009,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
         q: q.q,
         ...(q.mailClass ? { mailClass: q.mailClass } : {}),
         ...(q.includeSpam ? { includeSpam: true } : {}),
+        ...(q.supertag ? { supertag: q.supertag } : {}),
         ...(domainId ? { domainId } : {}),
         ...(q.type ? { types: q.type.split(',') } : {}),
         ...(q.limit ? { limit: q.limit } : {}),
@@ -820,6 +1022,90 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   app.get('/api/topics', async (c) => {
     const l = loc(c);
     return c.json((await listTopics(ctx, actor)).map((t) => ({ ...t, title: builtinTitle(t.key, t.title, l) ?? t.title })));
+  });
+
+  // ---- Meetings ----------------------------------------------------------------------------
+  app.post('/api/meetings', async (c) => {
+    const input = parse(z.object({ title: z.string().min(1).max(300).optional(), eventId: uuid.optional() }), await c.req.json().catch(() => ({})));
+    const title = input.title ?? messages(loc(c)).meetingOn(fmtDay(new Date().toISOString(), loc(c)));
+    const r = await createMeeting(ctx, actor, { title, ...(input.eventId ? { eventId: input.eventId } : {}) });
+    if (!r) throw new HttpError(404, 'event not found');
+    return c.json(r, 201);
+  });
+  app.post('/api/meetings/:noteId/recording', async (c) => {
+    const noteId = parse(uuid, c.req.param('noteId'));
+    const body = await c.req.parseBody();
+    const file = body.file;
+    if (!file || typeof file === 'string') throw new HttpError(400, 'no audio in field "file"');
+    if (file.size > ctx.config.MAX_UPLOAD_MB * 1024 * 1024) throw new HttpError(413, `recording exceeds ${ctx.config.MAX_UPLOAD_MB} MB`);
+    const startedAt = parse(z.iso.datetime({ offset: true }), typeof body.started_at === 'string' ? body.started_at : undefined);
+    const r = await addRecording(ctx, actor, noteId, { bytes: new Uint8Array(await file.arrayBuffer()), filename: file.name || 'recording.webm', ...(file.type ? { mime: file.type } : {}), startedAt });
+    if (!r) throw new HttpError(404, 'meeting note not found');
+    return c.json(r, 201);
+  });
+  const point = z.tuple([z.number(), z.number(), z.number().min(0).max(1), z.number().min(0)]); // x, y, pressure, ms since stroke start
+  const markSchema = z.discriminatedUnion('kind', [
+    z.object({
+      id: uuid.optional(),
+      kind: z.literal('stroke'),
+      t: z.number().min(0).max(86_400),
+      page: z.number().int().min(1).max(1000).optional(),
+      payload: z.object({ points: z.array(point).min(1).max(5000), color: z.string().regex(/^#[0-9a-fA-F]{3,8}$/), width: z.number().min(0.1).max(100), tool: z.enum(['pen', 'highlighter']).optional() }),
+    }),
+    z.object({
+      id: uuid.optional(),
+      kind: z.literal('text'),
+      t: z.number().min(0).max(86_400),
+      page: z.number().int().min(1).max(1000).optional(),
+      payload: z.object({ text: z.string().min(1).max(20_000) }),
+    }),
+  ]);
+  app.post('/api/meetings/:noteId/marks', async (c) => {
+    const noteId = parse(uuid, c.req.param('noteId'));
+    const input = parse(z.object({ marks: z.array(markSchema).max(500) }), await c.req.json());
+    const r = await addMarks(ctx, actor, noteId, input.marks);
+    if (!r) throw new HttpError(404, 'meeting note not found');
+    return c.json(r, 201);
+  });
+  app.delete('/api/meetings/:noteId/marks', async (c) => {
+    const input = parse(z.object({ ids: z.array(uuid).min(1).max(500) }), await c.req.json());
+    return c.json({ deleted: await deleteMarks(ctx, actor, parse(uuid, c.req.param('noteId')), input.ids) });
+  });
+  app.get('/api/meetings/:noteId', async (c) => {
+    const m = await getMeeting(ctx, actor, parse(uuid, c.req.param('noteId')));
+    if (!m) throw new HttpError(404, 'meeting note not found');
+    return c.json(m);
+  });
+  app.get('/api/speaker-questions', async (c) => c.json(await listQuestions(ctx, actor)));
+  app.post('/api/speaker-questions/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const answer = parse(
+      z.union([z.object({ personId: uuid }), z.object({ newPerson: z.object({ name: z.string().trim().min(1).max(200) }) }), z.object({ skip: z.literal(true) })]),
+      await c.req.json(),
+    );
+    const r = await answerQuestion(ctx, actor, id, answer);
+    if (r === 'not_found') throw new HttpError(404, 'no open question');
+    if (r === 'bad_person') throw new HttpError(400, 'unknown person');
+    return c.json(r);
+  });
+  app.patch('/api/utterances/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ personId: uuid.nullable() }), await c.req.json());
+    const r = await correctUtterance(ctx, actor, id, input.personId);
+    if (r === 'not_found') throw new HttpError(404, 'utterance not found');
+    if (r === 'bad_person') throw new HttpError(400, 'unknown person');
+    return c.json({ ok: true });
+  });
+  app.get('/api/people/:id/statements', async (c) => {
+    const limit = parse(z.coerce.number().int().min(1).max(1000).default(200), c.req.query('limit'));
+    return c.json(await personStatements(ctx, actor, parse(uuid, c.req.param('id')), limit));
+  });
+  app.delete('/api/people/:id/voiceprint', async (c) => c.json({ deleted: await deleteVoiceprint(ctx, actor, parse(uuid, c.req.param('id'))) }));
+  app.get('/api/settings/meetings', async (c) => c.json(await meetingSettings(ctx, actor)));
+  app.put('/api/settings/meetings', async (c) => {
+    const input = parse(z.object({ speakerRecognition: z.boolean() }), await c.req.json());
+    await setSpeakerRecognition(ctx, actor, input.speakerRecognition);
+    return c.json(await meetingSettings(ctx, actor));
   });
 
   // ---- Debug -----------------------------------------------------------------------------

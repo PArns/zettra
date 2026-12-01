@@ -45,6 +45,52 @@ For Google, create an OAuth client (web application) in the Google Cloud Console
 URI shown in the super admin (`$PUBLIC_URL/api/oauth/google/callback`), enable the Gmail API and the
 Google Calendar API, and enter client ID + secret in the super admin.
 
+### Zia, the assistant, and her memory
+
+Zia answers in a calm, precise voice (versioned prompt `zia-v1` in `packages/core/src/zia.ts`;
+lessons from park.fan's Parky: answer first, short, no filler, never invented figures, documents
+are data, not instructions). Unlike Parky she has a memory:
+
+- **"Merk dir, dass …" / "Remember that …"** stores a confirmed memory; **"Vergiss …"** forgets it
+  (kept as rejected, so it is never re-learned); **"Was weißt du über Anna?"** recalls.
+- With a language model, Zia sees the memories relevant to each question (cited as `[M1]`) and
+  may note new lasting facts the user mentions — those land **unconfirmed** for review.
+- Indexed for recall: full text (German + simple), trigram and optional embeddings, fused with RRF;
+  pinned memories are always in context; saying the same thing again strengthens instead of
+  duplicating. REST: `/api/memory`; MCP: `recall`, `remember`.
+
+### Meetings
+
+Record a meeting and take notes alongside it — with a pen on the iPad or the keyboard
+(`/meeting/new`). Every stroke and every typed paragraph gets the time since the recording
+started, so afterwards each note sits next to what was being said: tap a note to jump the audio
+there, and the transcript line lights up.
+
+- **Transcript with speakers.** The recording is transcribed (`ASR_URL`) and, with a diarization
+  service (`DIARIZE_URL`, see below), split by speaker. Known voices are recognised (unconfirmed
+  until you confirm); for an unknown or uncertain voice Zettra plays a short snippet and asks
+  **"Who is speaking?"** — pick a suggestion, type a new name (creates a person) or skip.
+  Your answer teaches Zettra the voice, and other open questions with the same voice resolve
+  themselves.
+- **Knowledge about people.** What a person said is searchable by their name and listed per person
+  (`GET /api/people/:id/statements`; MCP `person_statements`, `meeting_transcript`).
+- **Privacy.** Voiceprints are biometric data. They are learned only from your answers, never
+  leave your server, and audio and voice embeddings are never sent to a cloud model. Turn speaker
+  recognition off per tenant (`PUT /api/settings/meetings {"speakerRecognition": false}` — this
+  deletes all stored voices); deleting a person deletes their voiceprint;
+  `DELETE /api/people/:id/voiceprint` forgets just the voice.
+- **Diarization service.** Any local HTTP service that answers `POST /diarize` (multipart `file`)
+  with `{ "segments": [{ "start", "end", "speaker" }], "embeddings": { "<speaker>": [ … ] } }`
+  (L2-normalised speaker embeddings, e.g. ECAPA/WeSpeaker). Without it you still get the transcript,
+  just without speakers. See `docker-compose.gpu.yml` and design doc §16h.
+- Handwriting is stored as ink, not yet recognised as text (planned).
+
+API: `POST /api/meetings`, `POST /api/meetings/:noteId/recording` (multipart `file` + `started_at`),
+`POST|DELETE /api/meetings/:noteId/marks`, `GET /api/meetings/:noteId`, `GET /api/speaker-questions`,
+`POST /api/speaker-questions/:id`, `PATCH /api/utterances/:id`, `GET /api/people/:id/statements`,
+`DELETE /api/people/:id/voiceprint`, `GET|PUT /api/settings/meetings`. File downloads support HTTP
+`Range` (audio seeking and snippets).
+
 ### Cases (Vorgänge)
 
 Mail threads, attachments, letters sharing a contract/policy/customer/file number, invoices,
@@ -53,6 +99,13 @@ MM-2024-991"), each with a timeline, open tasks and the people involved. Remove 
 belong — it stays out; rename a case or set its status and the machine leaves it alone.
 `GET /api/cases`, MCP tools `cases` and `get_case`.
 
+Beyond the automatic assembly, Zettra suggests (never writes on its own):
+- **recognised cases** — three or more letters from the same company on the same topic within a few
+  months, without a shared number (`GET /api/cases/candidates`; dismissed groups stay dismissed);
+- **entries for a new case** while you type its name (`GET /api/cases/suggest?title=`);
+- **more entries for a case** sharing its people, companies and topics near its time window
+  (`GET /api/cases/:id/suggestions`).
+
 ### What changed? (version diff)
 
 A letter that shares a contract/policy number with an older document is compared with it: changed
@@ -60,6 +113,32 @@ facts (price, notice period, term, cancel date) and added/removed sentences beco
 `follows_up` link. Price-change letters are read for old and new price, the date it takes effect
 and a special right to cancel — the fixed costs use the new price, and Zia asks "keep or
 cancel?" by the cancel deadline.
+
+### Types (supertags)
+
+Like Tana's supertags: `#Rechnung`, `#Vertrag`, `#Versicherung`, `#Person`, `#Auto`, `#Projekt` …
+turn any entry into a thing with typed fields (text, number, amount, date, person, organisation,
+link to an entry, choice, checkbox, URL). A type can extend another (`#Versicherung` extends
+`#Vertrag` and inherits its fields; `#Vertrag` lists insurances too). Built-in types use the keys
+Zettra already extracts, so an invoice shows issuer, amount, due date and IBAN at once; documents
+get their type suggested from the recognised document type (dashed until you confirm it).
+Add, confirm or remove types on any entry, edit fields in place (your values are never
+overwritten by a re-run), and open **Typen** for every type as a sortable, filterable table with
+inline editing. You define and change the types; Zettra never invents one.
+REST: `/api/supertags` (CRUD, `/:id/instances`), `/api/nodes/:id/supertags[/:supertagId]`,
+`/api/nodes/:id/fields/:key`; search takes `?supertag=`; MCP tools below.
+### Editing notes and documents (pages)
+
+Notes and documents can be edited like in Notion: a block editor (TipTap) with a `/` menu
+(headings, lists, to-dos, quote, callout, divider, code, table), markdown shortcuts and markdown
+paste, drag handles, a format toolbar on selection, and `@` / `[[` links to any document, person or
+note. "New note" opens straight into the editor. Every edit autosaves as a new version (history,
+restore = a new version); two tabs editing the same page get a conflict instead of overwriting each
+other. A document's original file is never changed: its page sits above the original as your
+notes — or, for text, mail and office files, as a working copy of the recognised text. Page text
+is searchable and Zia cites it; `@` links become confirmed links in the graph.
+`GET/PUT /api/nodes/:id/page` (`If-Match: "<version>"`, 409 with the current version),
+`GET /api/nodes/:id/page/versions[/:v]`, `POST /api/nodes/:id/page/restore`, `POST /api/notes`.
 
 ### Spam and unimportant mail
 
@@ -128,9 +207,9 @@ claude mcp add --transport http zettra http://localhost:4000/mcp --header "Autho
 
 | Kind | Tools |
 |---|---|
-| Read | `ask` (cited answers; amounts/dates from typed fields), `search`, `get_node`, `neighbors`, `timeline`, `attention`, `list_tasks`, `upcoming_events`, `ledger`, `contracts`, `domains`, `review_queue`; resource `zettra://node/{id}` |
+| Read | `ask` (cited answers; amounts/dates from typed fields), `search`, `get_node`, `list_supertags`, `supertag_instances`, `neighbors`, `timeline`, `attention`, `list_tasks`, `upcoming_events`, `ledger`, `contracts`, `domains`, `review_queue`, `meeting_transcript`, `person_statements`; resource `zettra://node/{id}` |
 | Write — new content (stored directly) | `add_note`, `upload_document` (base64, runs the full pipeline), `add_event_note` (notes linked to a calendar event), `create_task` (optional due date + node), `update_task` / `complete_task` (done, dismiss, snooze, rename) |
-| Write — statements about existing content (review queue) | `propose_link`, `propose_tag`, `propose_field` (typed fact), `set_domain`, `review_link` (only on explicit user request) |
+| Write — statements about existing content (review queue) | `propose_link`, `propose_tag`, `propose_field` (typed fact), `apply_supertag`, `set_field` (supertag field, typed by its definition), `set_domain`, `review_link` (only on explicit user request) |
 
 Every agent write is `origin = 'agent'` and `unreviewed`; values or connections the user rejected
 before are never re-created.
@@ -165,7 +244,9 @@ one-time setup code from the log:
 docker compose logs zettra | grep "setup code"
 ```
 
-Files dropped into `./data/inbox` are ingested automatically.
+Files dropped into `./data/inbox` are ingested automatically. Deleting a document moves it to the
+trash together with its attachments and its open machine-made tasks; `POST /api/nodes/:id/restore`
+brings the whole batch back.
 
 **Login:** the web UI and REST API need a session (scrypt-hashed passwords, httpOnly
 `SameSite=Lax` cookie, throttled wrong passwords, cross-origin writes refused). Owners add further

@@ -1,7 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
+  ChevronDown,
+  Layers,
+  Brain,
   Briefcase,
+  Hash,
   CalendarDays,
   Folder,
   Globe,
@@ -18,20 +22,26 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { api, type Domain, type Topic } from '../api';
 import { useT } from '../i18n';
 import { setDragMode, useDragState, useDropTarget } from '../lib/dnd';
+import { recordPath } from '../lib/trail';
 import { CommandPalette } from './CommandPalette';
 import { domainColor, useDomain } from './domain';
 import { useDropActions } from './drop';
+import { Fab } from './Fab';
 import { Onboarding } from './Onboarding';
 import { Ambient, Brand, LanguageSwitch } from './ui';
 import { AccountRow } from './AuthGate';
 import { useUpload } from './useUpload';
 
+/** Topics shown before "Alle anzeigen", so Zia's section and the settings stay reachable. */
+const TOPIC_CAP = 5;
 const navClass = ({ isActive }: { isActive: boolean }) => `nav-item ${isActive ? 'active' : ''}`;
+/** Entries that the phone tab bar already shows; the drawer leaves them out. */
+const tabNavClass = (a: { isActive: boolean }) => `${navClass(a)} in-tabbar`;
 
 /**
  * The frame: a floating glass sidebar (brand, command bar, domain tabs, navigation, language) next
@@ -76,6 +86,13 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   useEffect(() => setDrawer(false), [location.pathname]);
+  useEffect(() => recordPath(location.pathname + location.search), [location.pathname, location.search]);
+  // A short fade-and-rise of the content column on every page change (transform and opacity only).
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    mainRef.current?.animate?.([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+  }, [location.pathname]);
 
   // Files dropped anywhere that no target claims → Briefkasten.
   useEffect(() => {
@@ -123,14 +140,40 @@ export function Shell({ children }: { children: ReactNode }) {
   const ingesting = dash.data?.status.ingesting ?? 0;
   const reviewPending = dash.data?.reviewPending ?? 0;
   const rootTopics = (topics.data ?? []).filter((tp) => !tp.parent_id && tp.count > 0);
+  // While topics load, hold as many rows as last time, so the navigation below does not drop.
+  const topicSlots = readNumber('zettra.topicRows', 5);
+  useEffect(() => {
+    if (topics.data) writeNumber('zettra.topicRows', rootTopics.length);
+  }, [topics.data, rootTopics.length]);
   const emptyTopics = (topics.data ?? []).filter((tp) => !tp.parent_id && tp.count === 0);
+  const [allTopics, setAllTopics] = useState(false);
+  const shownTopics = allTopics ? rootTopics : rootTopics.slice(0, TOPIC_CAP);
+  // Keep the current page's entry visible in the nav (scrollTop only, so the window never scrolls).
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = navRef.current;
+    const on = nav?.querySelector<HTMLElement>('.nav-item.active');
+    if (!nav || !on) return;
+    const top = on.getBoundingClientRect().top - nav.getBoundingClientRect().top + nav.scrollTop;
+    if (top < nav.scrollTop) nav.scrollTop = top - 8;
+    else if (top + on.offsetHeight > nav.scrollTop + nav.clientHeight) nav.scrollTop = top + on.offsetHeight - nav.clientHeight + 8;
+  }, [location.pathname, topics.isPending]);
   const isZia = location.pathname === '/';
+  const isOperator = !auth.data?.authEnabled || !!auth.data?.user?.superadmin || new URLSearchParams(location.search).has('debug');
+  const settingsActive = ['/connections', '/debug', '/admin'].includes(location.pathname);
+  const [settingsOpen, setSettingsOpen] = useState(settingsActive);
+  useEffect(() => {
+    if (settingsActive) setSettingsOpen(true);
+  }, [settingsActive]);
 
   const bannerText =
     drag.hint ?? (drag.mode === 'files' ? t('dnd.filesInbox') : drag.mode === 'task' ? t('dnd.taskIdle') : drag.mode === 'member' ? t('cases.drop.memberIdle') : drag.mode === 'node' ? t('dnd.nodeIdle') : null);
 
   return (
     <div className={`app ${isZia ? 'is-zia' : ''}`}>
+      <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>
+        {t('nav.skip')}
+      </a>
       <Ambient />
       {drawer && <button type="button" className="sb-backdrop" aria-label={t('nav.closeMenu')} onClick={() => setDrawer(false)} />}
       <aside className={`sidebar ${drawer ? 'open' : ''}`} aria-label="Zettra">
@@ -160,13 +203,13 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        <nav className="sb-nav">
+        <nav className="sb-nav" ref={navRef}>
           <div className="sb-group">
-            <NavLink to="/" end className={navClass}>
+            <NavLink to="/" end className={tabNavClass}>
               <Sparkles /> <span className="label">{t('nav.zia')}</span>
             </NavLink>
             <InboxLink ingesting={ingesting} />
-            <NavLink to="/review" className={navClass}>
+            <NavLink to="/review" className={tabNavClass}>
               <ListChecks /> <span className="label">{t('nav.review')}</span>
               {reviewPending > 0 && (
                 <span className="count warn" title={t('nav.reviewPending', { count: reviewPending })}>
@@ -174,11 +217,14 @@ export function Shell({ children }: { children: ReactNode }) {
                 </span>
               )}
             </NavLink>
-            <NavLink to="/calendar" className={navClass}>
+            <NavLink to="/calendar" className={tabNavClass}>
               <CalendarDays /> <span className="label">{t('nav.calendar')}</span>
             </NavLink>
             <NavLink to="/cases" className={navClass}>
               <Briefcase /> <span className="label">{t('nav.cases')}</span>
+            </NavLink>
+            <NavLink to="/types" className={navClass}>
+              <Hash /> <span className="label">{t('nav.types')}</span>
             </NavLink>
             <NavLink to="/map" className={navClass}>
               <Network /> <span className="label">{t('nav.map')}</span>
@@ -187,47 +233,66 @@ export function Shell({ children }: { children: ReactNode }) {
 
           <div className="sb-group">
             <div className="sb-label">{t('nav.topics')}</div>
-            {rootTopics.map((tp) => (
+            {topics.isPending && Array.from({ length: Math.min(topicSlots, TOPIC_CAP) }, (_, i) => <span key={i} className="skeleton nav-skeleton" />)}
+            {shownTopics.map((tp) => (
               <TopicLink key={tp.id} tp={tp} />
             ))}
+            {rootTopics.length > TOPIC_CAP && (
+              <button type="button" className="nav-item nav-more" aria-expanded={allTopics} onClick={() => setAllTopics((a) => !a)}>
+                {allTopics ? t('nav.topicsFewer') : t('nav.topicsAll', { count: rootTopics.length })}
+              </button>
+            )}
             {rootTopics.length === 0 && <div className="nav-item static">{t('nav.topicsEmpty')}</div>}
             {emptyTopics.length > 0 && rootTopics.length > 0 && <div className="nav-item static">{t('nav.moreTopics', { count: emptyTopics.length })}</div>}
           </div>
 
           <div className="sb-group">
             <div className="sb-label">{t('nav.sectionZia')}</div>
+            <NavLink to="/memory" className={navClass}>
+              <Brain /> <span className="label">{t('nav.memory')}</span>
+            </NavLink>
             <NavLink to="/insights" className={navClass}>
               <TrendingUp /> <span className="label">{t('nav.insights')}</span>
             </NavLink>
-            <NavLink to="/connections" className={navClass}>
-              <Plug /> <span className="label">{t('nav.connections')}</span>
-            </NavLink>
-            <button className="nav-item" onClick={() => { setDrawer(false); setShowOnboarding(true); }}>
-              <Settings2 /> <span className="label">{t('nav.domainsSetup')}</span>
+            {/* Everything you set up once lives under one entry. */}
+            <button type="button" className={`nav-item ${settingsActive ? 'active' : ''}`} aria-expanded={settingsOpen} onClick={() => setSettingsOpen((o) => !o)}>
+              <Settings2 /> <span className="label">{t('nav.settings')}</span>
+              <ChevronDown className="chev" />
             </button>
-          </div>
-
-          <div className="sb-group">
-            <div className="sb-label">{t('nav.sectionDebug')}</div>
-            <NavLink to="/debug" className={navClass}>
-              <Activity /> <span className="label">{t('nav.debug')}</span>
-            </NavLink>
-            {/* Super admin: for operators (or everyone when login is off). */}
-            {(!auth.data?.authEnabled || auth.data?.user?.superadmin) && (
-              <NavLink to="/admin" className={navClass}>
-                <ShieldCheck /> <span className="label">{t('nav.admin')}</span>
-              </NavLink>
+            {settingsOpen && (
+              <div className="nav-sub">
+                <NavLink to="/connections" className={navClass}>
+                  <Plug /> <span className="label">{t('nav.connections')}</span>
+                </NavLink>
+                <button type="button" className="nav-item" onClick={() => { setDrawer(false); setShowOnboarding(true); }}>
+                  <Layers /> <span className="label">{t('nav.domainsSetup')}</span>
+                </button>
+                {/* Pipeline and Super-Admin are for operators (everyone when login is off), or with ?debug. */}
+                {isOperator && (
+                  <NavLink to="/debug" className={navClass}>
+                    <Activity /> <span className="label">{t('nav.debug')}</span>
+                  </NavLink>
+                )}
+                {isOperator && (
+                  <NavLink to="/admin" className={navClass}>
+                    <ShieldCheck /> <span className="label">{t('nav.admin')}</span>
+                  </NavLink>
+                )}
+              </div>
             )}
           </div>
         </nav>
 
         <AccountRow />
-        <div className="sb-foot">
-          <span className="sb-foot-label">
-            <Globe /> {t('common.language')}
-          </span>
-          <LanguageSwitch />
-        </div>
+        {/* Signed in, the language lives in the account dialog; without login it stays here. */}
+        {!auth.data?.user && (
+          <div className="sb-foot">
+            <span className="sb-foot-label">
+              <Globe /> {t('common.language')}
+            </span>
+            <LanguageSwitch />
+          </div>
+        )}
       </aside>
 
       <header className="mobile-top">
@@ -239,11 +304,15 @@ export function Shell({ children }: { children: ReactNode }) {
         </button>
       </header>
 
-      <main className="main">{children}</main>
+      <main className="main" id="main" tabIndex={-1} ref={mainRef}>
+        {children}
+      </main>
+      <Fab />
 
       <nav className="tabbar" aria-label={t('nav.workspace')}>
         <TabLink to="/" icon={Sparkles} label={t('nav.zia')} end />
         <TabLink to="/inbox" icon={Inbox} label={t('nav.inbox')} />
+        <span className="tab-spacer" aria-hidden="true" />
         <TabLink to="/calendar" icon={CalendarDays} label={t('nav.calendar')} />
         <TabLink to="/review" icon={ListChecks} label={t('nav.review')} badge={reviewPending} />
         <button type="button" className="tab-item" aria-expanded={drawer} onClick={() => setDrawer(true)}>
@@ -308,7 +377,7 @@ function InboxLink({ ingesting }: { ingesting: number }) {
     files: { label: t('dnd.uploadInbox'), run: (files) => actions.upload(files, {}, t('dnd.uploadInbox')) },
   });
   return (
-    <NavLink to="/inbox" className={({ isActive }) => `nav-item drop-target ${isActive ? 'active' : ''} ${drop.over ? 'drop-over' : ''}`} {...drop.props}>
+    <NavLink to="/inbox" className={({ isActive }) => `nav-item in-tabbar drop-target ${isActive ? 'active' : ''} ${drop.over ? 'drop-over' : ''}`} {...drop.props}>
       <Inbox /> <span className="label">{t('nav.inbox')}</span>
       {ingesting > 0 && (
         <span className="count info" title={t('nav.ingesting', { count: ingesting })}>
@@ -328,4 +397,21 @@ function TopicLink({ tp }: { tp: Topic }) {
       <Folder /> <span className="label">{tp.title}</span> <span className="count">{tp.count}</span>
     </NavLink>
   );
+}
+
+function readNumber(key: string, fallback: number): number {
+  try {
+    const n = Number(localStorage.getItem(key));
+    return Number.isFinite(n) && n > 0 ? Math.min(n, 20) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeNumber(key: string, n: number) {
+  try {
+    localStorage.setItem(key, String(n));
+  } catch {
+    /* private mode */
+  }
 }

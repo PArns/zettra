@@ -1,6 +1,10 @@
 import {
-  ASK_PROMPT_VERSION,
-  buildAskPrompt,
+  buildZiaPrompt,
+  extractRememberTags,
+  guessMemoryKind,
+  parseMemoryCommand,
+  toMemoryText,
+  ZIA_PROMPT_VERSION,
   extractiveAnswer,
   parseQuestion,
   questionTerms,
@@ -16,6 +20,7 @@ import { newId, withTenant } from '../db/db.js';
 import { inDomainSql } from './domains.js';
 import { contracts, ledger, openTasks } from './assistant.js';
 import { search } from './search.js';
+import { forgetByText, listMemories, recall, remember } from './memory.js';
 import { formats, messages } from '../i18n.js';
 
 export interface Citation {
@@ -32,8 +37,11 @@ export interface AskResult {
   intent: QuestionIntent['kind'];
   answer: string;
   citations: Citation[];
-  /** facts = answered from typed fields (SQL); llm / extractive = from document passages. */
-  mode: 'facts' | 'llm' | 'extractive' | 'none';
+  /** facts = answered from typed fields (SQL); llm / extractive = from document passages; memory = Zia's memory. */
+  mode: 'facts' | 'llm' | 'extractive' | 'none' | 'memory';
+  /** Memories Zia used for the answer, and the ones she noted from it (unreviewed). */
+  memories?: Array<{ id: string; text: string; review: string }>;
+  noted?: Array<{ id: string; text: string }>;
   model?: string;
   privacy?: string;
 }
@@ -47,6 +55,25 @@ export interface AskResult {
 export async function ask(ctx: AppContext, actor: Actor, question: string, domainId?: string, locale: Locale = 'de'): Promise<AskResult> {
   const m = messages(locale);
   const { money: eur, day: dmy } = formats(locale);
+  // ---- Zia's memory: "merk dir …", "vergiss …", "was weißt du über …" ----------------------------
+  const command = parseMemoryCommand(question);
+  if (command) {
+    const baseM = { question, intent: 'retrieval' as const, citations: [], mode: 'memory' as const };
+    if (command.kind === 'remember') {
+      const text = toMemoryText(command.text);
+      const r = await remember(ctx, actor, { text, kind: guessMemoryKind(command.text), origin: 'user', evidence: { question } });
+      return { ...baseM, answer: r.status === 'strengthened' ? m.alreadyKnew(r.memory!.text) : m.remembered(r.memory?.text ?? text), memories: r.memory ? [{ id: r.memory.id, text: r.memory.text, review: r.memory.review }] : [] };
+    }
+    if (command.kind === 'forget') {
+      const f = await forgetByText(ctx, actor, command.text);
+      return { ...baseM, answer: f ? m.forgot(f.text) : m.nothingToForget(), memories: f ? [{ id: f.id, text: f.text, review: 'rejected' }] : [] };
+    }
+    const found = command.about ? await recall(ctx, actor, command.about, { limit: 10, budget: 3000 }) : (await listMemories(ctx, actor)).slice(0, 15);
+    if (!found.length) return { ...baseM, answer: m.recallNone(), memories: [] };
+    const lines = found.map((x) => `• ${x.text}${x.review === 'confirmed' ? '' : ` ${m.unconfirmed()}`}`);
+    return { ...baseM, answer: `${m.recallIntro(command.about)}\n${lines.join('\n')}`, memories: found.map((x) => ({ id: x.id, text: x.text, review: x.review })) };
+  }
+
   const intent = parseQuestion(question);
   const base = { question, intent: intent.kind };
 
@@ -183,18 +210,34 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
 
   if (ctx.router.llmAvailable(policy)) {
     try {
-      const raw = await ctx.router.chatText(buildAskPrompt(question, sources), {
-        purpose: 'ask',
-        policy,
-        tenantId: actor.tenantId,
-        promptVersion: ASK_PROMPT_VERSION,
-        report: (r: ModelCallReport) => logRun(ctx, actor, r),
-      });
-      const { answer, used } = validateCitations(raw, sources.map((s) => s.n));
+      // What Zia remembers about the user, relevant to this question (memories stay local unless
+      // the policy allows cloud models anyway — they are part of this tenant's data).
+      const memories = await recall(ctx, actor, question, { limit: 8, budget: 1500 });
+      const raw = await ctx.router.chatText(
+        buildZiaPrompt(question, sources, memories.map((x, i) => ({ n: i + 1, text: x.text, kind: x.kind, review: x.review })), new Date().toISOString().slice(0, 10)),
+        {
+          purpose: 'ask',
+          policy,
+          tenantId: actor.tenantId,
+          promptVersion: ZIA_PROMPT_VERSION,
+          report: (r: ModelCallReport) => logRun(ctx, actor, r),
+        },
+      );
+      // Zia may note something worth remembering; it lands unreviewed (never a rule on its own).
+      const { answer: withoutTags, memories: proposed } = extractRememberTags(raw);
+      const usedMemories = memories.filter((_x, i) => withoutTags.includes(`[M${i + 1}]`));
+      const { answer, used } = validateCitations(withoutTags.replace(/\s*\[M\d+(?:\s*,\s*M\d+)*\]/g, ''), sources.map((s) => s.n));
+      const noted: Array<{ id: string; text: string }> = [];
+      for (const p of proposed) {
+        const r = await remember(ctx, actor, { text: p.text, kind: p.kind, origin: 'zia', evidence: { question } });
+        if (r.status === 'created' && r.memory) noted.push({ id: r.memory.id, text: r.memory.text });
+      }
       if (answer) {
         const llm = ctx.router.describeLlm();
         return {
           ...base,
+          ...(usedMemories.length ? { memories: usedMemories.map((x) => ({ id: x.id, text: x.text, review: x.review })) } : {}),
+          ...(noted.length ? { noted } : {}),
           answer,
           citations: toCitations(used, (n) => sources.find((s) => s.n === n)!.text.slice(0, 240)),
           mode: 'llm',

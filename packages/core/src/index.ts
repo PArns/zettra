@@ -19,3 +19,7 @@ export * from './security.js';
 export * from './mail-class.js';
 export * from './locale.js';
 export * from './change.js';
+export * from './zia.js';
+export * from './speakers.js';
+export * from './supertag.js';
+export * from './page.js';

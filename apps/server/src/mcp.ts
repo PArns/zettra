@@ -9,11 +9,14 @@ import { json, newId, withTenant } from './db/db.js';
 import { ask } from './services/ask.js';
 import { upcomingEvents } from './connectors/calendar.js';
 import { getCase, listCases } from './services/cases.js';
+import { recall, remember } from './services/memory.js';
 import { domainIdForKey, inDomainSql, listDomains, setDomain } from './services/domains.js';
 import { ingest } from './services/ingest.js';
 import { attention, contracts, ledger, openTasks, updateTask } from './services/assistant.js';
 import { getNode, neighbors, reviewEdge, reviewQueue } from './services/nodes.js';
 import { search } from './services/search.js';
+import { getMeeting, personStatements } from './services/meetings.js';
+import { applySupertag, listSupertags, setField, supertagInstances, SupertagError } from './services/supertags.js';
 
 /**
  * MCP server (design doc §10): agents use Zettra as memory. Reads are direct; writes made by
@@ -27,9 +30,10 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
       instructions:
         "Zettra is the user's personal document graph (letters, invoices, contracts, e-mails, notes) with tasks, deadlines, " +
         'fixed costs and life domains (privat/arbeit/verein). Prefer `ask` for questions — it answers with citations. ' +
-        'Use `search` + `get_node` to read sources, `timeline` for "what happened when", `upcoming_events` for the calendar. ' +
+        'Use `recall` for what Zia knows about the user, `search` + `get_node` to read sources, `timeline` for "what happened when", `upcoming_events` for the calendar. ' +
         'You may write: new content (`add_note`, `upload_document`, `add_event_note`, `create_task`) is stored directly; ' +
-        'statements about existing content (`propose_link`, `propose_tag`, `propose_field`) are queued for the user to review. ' +
+        'statements about existing content (`propose_link`, `propose_tag`, `propose_field`, `apply_supertag`, `set_field`) are queued for the user to review. ' +
+        'Supertags are the user\'s entity types (#Rechnung, #Vertrag, #Auto …): `list_supertags` shows them with their fields, `supertag_instances` lists their nodes as a table. ' +
         'Never invent amounts or dates — answer those from `ask`, `ledger` or `get_node` fields.',
     },
   );
@@ -96,6 +100,39 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
       annotations: { readOnlyHint: true },
     },
     async ({ id, depth }) => text(await neighbors(ctx, actor, id, depth ?? 1)),
+  );
+
+  server.registerTool(
+    'meeting_transcript',
+    {
+      title: 'Meeting transcript',
+      description: 'Transcript of a recorded meeting note: who said what (speaker names where known; unconfirmed attributions are marked), plus the typed notes with the time they were written.',
+      inputSchema: { noteId: z.string().uuid() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ noteId }) => {
+      const m = await getMeeting(ctx, actor, noteId);
+      if (!m) return { ...text('meeting note not found'), isError: true };
+      return text({
+        note: m.note,
+        event: m.event,
+        recording: m.recording,
+        transcript: m.utterances.map((u) => ({ start: u.start, end: u.end, speaker: u.personName ?? u.label, confirmed: u.review === 'confirmed', text: u.text })),
+        notes: m.marks.filter((x) => x.kind === 'text').map((x) => ({ t: x.t, text: (x.payload as { text: string }).text })),
+        openSpeakerQuestions: m.questions.length,
+      });
+    },
+  );
+
+  server.registerTool(
+    'person_statements',
+    {
+      title: 'What a person said',
+      description: "Statements a person made in recorded meetings, newest meeting first, with the meeting note and time in the recording.",
+      inputSchema: { personId: z.string().uuid(), limit: z.number().int().min(1).max(500).optional() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ personId, limit }) => text(await personStatements(ctx, actor, personId, limit ?? 100)),
   );
 
   server.registerTool(
@@ -356,6 +393,32 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
+  server.registerTool(
+    'recall',
+    {
+      title: 'Recall from Zia\'s memory',
+      description: "What Zia remembers about the user (preferences, routines, people, facts), most relevant first. Unconfirmed memories are marked.",
+      inputSchema: { query: z.string().min(1).max(300) },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ query }) => text((await recall(ctx, actor, query, { limit: 15, budget: 6000 })).map((x) => ({ id: x.id, kind: x.kind, text: x.text, review: x.review }))),
+  );
+
+  server.registerTool(
+    'remember',
+    {
+      title: 'Remember something about the user',
+      description:
+        'Store a short, lasting statement about the user (third person, e.g. "Pays rent on the 1st"). It is queued as unconfirmed; ' +
+        'something the user told Zia to forget is not stored again. Never store secrets or health data.',
+      inputSchema: { text: z.string().min(6).max(300), kind: z.enum(['preference', 'fact', 'routine', 'person', 'note']).optional(), agent: z.string().max(60).optional() },
+    },
+    async ({ text: body, kind, agent }) => {
+      const r = await remember(ctx, actor, { text: body, kind: kind ?? 'note', origin: 'agent', evidence: { agent: agent ?? 'mcp-agent' } });
+      return text({ status: r.status, ...(r.memory ? { id: r.memory.id } : {}) });
+    },
+  );
+
   // ---- additional write tools ------------------------------------------------------------
 
   server.registerTool(
@@ -527,6 +590,97 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
         return 'proposed';
       });
       return result ? text(result) : { ...text('node not found'), isError: true };
+    },
+  );
+
+  // ---- supertags (entity types) ------------------------------------------------------------
+  const failed = (err: unknown) => {
+    if (err instanceof SupertagError) return { ...text(err.message), isError: true };
+    throw err;
+  };
+
+  server.registerTool(
+    'list_supertags',
+    {
+      title: 'List supertags',
+      description: "The user's entity types (supertags) with their fields (key, label, type) and instance counts. Supertags can extend another one.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () =>
+      text(
+        (await listSupertags(ctx, actor, 'en')).map((d) => ({
+          id: d.id,
+          key: d.key,
+          name: d.name,
+          extends: d.parentId,
+          count: d.count,
+          fields: d.allFields.map((f) => ({ key: f.key, label: f.label, type: f.type, ...(f.options ? { options: f.options } : {}) })),
+        })),
+      ),
+  );
+
+  server.registerTool(
+    'supertag_instances',
+    {
+      title: 'Supertag instances',
+      description: 'All nodes with a supertag (including supertags extending it) and their field values, sortable and filterable on typed fields.',
+      inputSchema: {
+        supertag: z.string().min(1).max(60).describe('Supertag id or key, e.g. "invoice"'),
+        sort: z.string().max(40).optional().describe('Field key, "title" or "occurred_at"'),
+        dir: z.enum(['asc', 'desc']).optional(),
+        filters: z.array(z.object({ key: z.string(), op: z.enum(['eq', 'contains', 'gt', 'lt', 'empty', 'set']), value: z.unknown().optional() })).max(10).optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+        offset: z.number().int().min(0).optional(),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ supertag, ...q }) => {
+      try {
+        const r = await supertagInstances(ctx, actor, supertag, q, 'en');
+        if (!r) return { ...text('supertag not found'), isError: true };
+        return text({
+          supertag: r.supertag,
+          total: r.total,
+          rows: r.rows.map((row) => ({ id: row.node.id, type: row.node.type, title: row.node.title, ...Object.fromEntries(Object.entries(row.values).map(([k, v]) => [k, v?.value ?? null])) })),
+        });
+      } catch (err) {
+        return failed(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'apply_supertag',
+    {
+      title: 'Propose a supertag',
+      description: 'Suggest that a node is an instance of a supertag (e.g. this document is a #Vertrag). Queued for review; supertags the user removed before are not re-applied.',
+      inputSchema: { id: z.string().uuid(), supertag: z.string().min(1).max(60).describe('Supertag id or key'), reason: z.string().max(500).optional(), agent: z.string().max(60).optional() },
+    },
+    async ({ id, supertag, reason, agent }) => {
+      try {
+        return text(await applySupertag(ctx, actor, id, supertag, { origin: 'agent', ...(agent ? { agent } : {}), ...(reason ? { reason } : {}) }));
+      } catch (err) {
+        return failed(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'set_field',
+    {
+      title: 'Propose a supertag field value',
+      description:
+        "Suggest a value for a field of one of the node's supertags (see list_supertags for keys and types): text/number/money as number/date as YYYY-MM-DD/checkbox as boolean/" +
+        'person, org or node as {"id": uuid} or a name. Queued for review; never overwrites what the user set, values the user rejected are not re-created.',
+      inputSchema: { id: z.string().uuid(), key: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), value: z.unknown(), reason: z.string().max(500).optional(), agent: z.string().max(60).optional() },
+    },
+    async ({ id, key, value, reason, agent }) => {
+      try {
+        return text(await setField(ctx, actor, id, key, value, { origin: 'agent', ...(agent ? { agent } : {}), ...(reason ? { reason } : {}) }));
+      } catch (err) {
+        return failed(err);
+      }
     },
   );
 

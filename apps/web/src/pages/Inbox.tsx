@@ -1,16 +1,18 @@
 import { useQuery } from '@tanstack/react-query';
-import { Inbox as InboxIcon, Upload } from 'lucide-react';
+import { Inbox as InboxIcon, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, type MailClass } from '../api';
-import { NodeIcon, PageHeader, StatusPill } from '../components/ui';
+import { NodeIcon, PageHeader, StatusPill, Track, useLeaving } from '../components/ui';
+import { useDeleteNode } from '../components/useDeleteNode';
 import { useUpload } from '../components/useUpload';
 import { useT, type MessageKey } from '../i18n';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
 import { MailClassChip, SecurityChip } from '../components/MailSecurity';
 import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../components/ui';
-import { formatDate, relativeTime, typeLabel } from '../lib/format';
+import { formatDate, formatTime, relativeTime, sourceLabel, typeLabel } from '../lib/format';
+import { NewNoteButton } from '../components/editor/NewNote';
 import { CaseChip } from '../components/cases';
 
 const FILTERS: Array<[string, MessageKey]> = [
@@ -38,6 +40,10 @@ export function Inbox() {
   const [over, setOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const upload = useUpload();
+  const touch = typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches;
+  // Deleted rows slide away at once; undo (in the toast) or an error brings them back.
+  const { leaving, gone, remove, restore } = useLeaving();
+  const del = useDeleteNode({ onMutate: remove, onError: restore });
   const nodes = useQuery({
     queryKey: ['nodes', filter, cls],
     queryFn: () =>
@@ -49,9 +55,12 @@ export function Inbox() {
     refetchInterval: (q) => (q.state.data?.some((n) => n.status === 'ingesting') ? 1500 : 10000),
   });
 
+  // When every row says "vor 34 Minuten", the relative time tells nothing: show the real time.
+  const rows = nodes.data ?? [];
+  const sameReceived = rows.length > 1 && new Set(rows.map((n) => relativeTime(n.created_at))).size === 1;
   return (
     <div className="page wide">
-      <PageHeader icon={InboxIcon} kicker={t('nav.workspace')} title={t('inbox.title')} lead={t('inbox.lead')} />
+      <PageHeader icon={InboxIcon} kicker={t('nav.workspace')} title={t('inbox.title')} lead={t('inbox.lead')} actions={<NewNoteButton />} />
 
       <div
         className={`dropzone ${over ? 'over' : ''}`}
@@ -68,8 +77,7 @@ export function Inbox() {
         onDrop={() => setOver(false)}
       >
         <Upload />
-        <b>{upload.isPending ? t('inbox.uploading') : t('inbox.dropzone')}</b>
-        <small>{t('inbox.dropzoneHint')}</small>
+        <b>{upload.isPending ? t('inbox.uploading') : touch ? t('inbox.dropzoneTouch') : t('inbox.dropzone')}</b>
         <input
           ref={fileInput}
           type="file"
@@ -84,18 +92,18 @@ export function Inbox() {
       </div>
 
       <div className="inbox-filters">
-        <div className="tabs" role="tablist">
+        <Track className="tabs" role="tablist">
           {FILTERS.map(([key, label]) => (
             <button key={key} role="tab" aria-selected={filter === key} className={`tab ${filter === key ? 'active' : ''}`} onClick={() => setFilter(key)}>
               {t(label)}
             </button>
           ))}
-        </div>
-        <div className="segmented class-filter" role="group" aria-label={t('mail.filter.label')}>
+        </Track>
+        <Track className="segmented class-filter" role="group" aria-label={t('mail.filter.label')}>
           {CLASS_FILTERS.map(([key, label]) => (
             <ClassButton key={key} value={key} label={t(label)} count={counts.data?.[key]} on={cls === key} onPick={() => setCls(key)} />
           ))}
-        </div>
+        </Track>
       </div>
 
       <div className="table-wrap panel">
@@ -109,11 +117,14 @@ export function Inbox() {
                 <th>{t('inbox.columns.source')}</th>
                 <th>{t('inbox.columns.status')}</th>
                 <th>{t('inbox.columns.received')}</th>
+                <th className="col-actions">
+                  <span className="sr-only">{t('common.moreActions')}</span>
+                </th>
               </tr>
             </thead>
             <tbody>
-              {(nodes.data ?? []).map((n) => (
-                <tr key={n.id} className={`clickable ${n.mail_class === 'spam' || n.mail_class === 'bulk' ? 'dim' : ''} ${n.security === 'quarantined' ? 'quarantined' : ''}`} onClick={() => navigate(`/n/${n.id}`)} {...nodeDragProps({ id: n.id, type: n.type, title: n.title ?? n.original_name ?? null })}>
+              {(nodes.data ?? []).filter((n) => !gone.has(n.id)).map((n) => (
+                <tr key={n.id} className={`clickable ${leaving.has(n.id) ? 'leaving' : ''} ${n.mail_class === 'spam' || n.mail_class === 'bulk' ? 'dim' : ''} ${n.security === 'quarantined' ? 'quarantined' : ''}`} onClick={() => navigate(`/n/${n.id}`)} {...nodeDragProps({ id: n.id, type: n.type, title: n.title ?? n.original_name ?? null })}>
                   <td>
                     <span className="cell-title">
                       <NodeIcon type={n.type} kind={n.content_kind ?? null} />
@@ -123,13 +134,30 @@ export function Inbox() {
                       {n.case && <CaseChip id={n.case.id} title={n.case.title} />}
                     </span>
                   </td>
-                  <td className="muted">{typeLabel(n.type)}</td>
-                  <td className="muted">{formatDate(n.occurred_at)}</td>
-                  <td className="muted">{n.source}</td>
-                  <td title={n.error ?? undefined}>
-                    <StatusPill status={n.status} />
+                  <td className="muted c-type">{typeLabel(n.type)}</td>
+                  <td className="muted c-date">{formatDate(n.occurred_at)}</td>
+                  <td className="muted c-source">{n.source ? sourceLabel(n.source) : '—'}</td>
+                  {/* "Fertig" is the normal case: only other states get a badge. */}
+                  <td className="c-status" title={n.error ?? undefined}>
+                    {n.status !== 'ready' && n.status !== 'quarantined' && <StatusPill status={n.status} />}
                   </td>
-                  <td className="faint" style={{ whiteSpace: 'nowrap' }}>{relativeTime(n.created_at)}</td>
+                  <td className="faint c-received" style={{ whiteSpace: 'nowrap' }} title={`${formatDate(n.created_at)} ${formatTime(new Date(n.created_at))}`}>
+                    {sameReceived ? `${formatDate(n.created_at)} ${formatTime(new Date(n.created_at))}` : relativeTime(n.created_at)}
+                  </td>
+                  <td className="col-actions">
+                    <button
+                      type="button"
+                      className="icon-btn no row-action"
+                      aria-label={t('node.delete')}
+                      title={t('node.delete')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        del.mutate(n.id);
+                      }}
+                    >
+                      <Trash2 />
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -170,7 +198,10 @@ function ClassButton({ value, label, count, on, onPick }: { value: ClassFilter; 
   return (
     <button type="button" className={`${on ? 'on' : ''} ${mailClass ? 'drop-target' : ''} ${drop.over ? 'drop-over' : ''}`} aria-pressed={on} onClick={onPick} {...drop.props}>
       {label}
-      {count !== undefined && count > 0 && <span className="seg-count">{count}</span>}
+      {/* The count's space is always reserved, so the filter never changes width. */}
+      <span className={`seg-count ${count ? '' : 'is-empty'}`} aria-hidden={!count}>
+        {count ?? 0}
+      </span>
     </button>
   );
 }

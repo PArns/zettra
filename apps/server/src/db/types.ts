@@ -27,6 +27,7 @@ export interface AppUserTable {
   role: Generated<string>;
   created_at: DefaultTimestamp;
   last_login_at: Timestamp | null;
+  locale: string | null;
 }
 
 export interface CredentialTable {
@@ -61,6 +62,41 @@ export interface AuthTokenTable {
   created_at: DefaultTimestamp;
   expires_at: Timestamp;
   used_at: Timestamp | null;
+}
+
+export interface ZiaMemoryTable {
+  id: string;
+  tenant_id: string;
+  user_id: string | null;
+  kind: string;
+  text: string;
+  key: string;
+  subject_id: string | null;
+  origin: string;
+  review: Generated<string>;
+  pinned: Generated<boolean>;
+  confidence: Generated<number>;
+  evidence: JsonDefault;
+  use_count: Generated<number>;
+  last_used_at: Timestamp | null;
+  embedding: ColumnType<string | null, string | null | undefined, string | null>;
+  tsv: ColumnType<string, never, never>;
+  created_at: DefaultTimestamp;
+  updated_at: DefaultTimestamp;
+}
+
+export interface PageVersionTable {
+  id: string;
+  tenant_id: string;
+  node_id: string;
+  version: number;
+  doc: ColumnType<any, string, string>;
+  author_id: string | null;
+  origin: Generated<string>;
+  restored_from: number | null;
+  based_on: string | null;
+  chars: Generated<number>;
+  created_at: DefaultTimestamp;
 }
 
 export interface SpaceTable {
@@ -216,6 +252,62 @@ export interface AccountTable {
   created_at: DefaultTimestamp;
 }
 
+export interface UtteranceTable {
+  id: string;
+  tenant_id: string;
+  recording_id: string;
+  ord: number;
+  start_s: number;
+  end_s: number;
+  text: string;
+  speaker_label: string | null;
+  person_id: string | null;
+  origin: Generated<string>;
+  review: Generated<string>;
+  confidence: Generated<number>;
+  extraction_id: string | null;
+  created_at: DefaultTimestamp;
+  updated_at: DefaultTimestamp;
+}
+
+export interface VoiceprintTable {
+  person_id: string;
+  tenant_id: string;
+  embedding: number[];
+  samples: Generated<number>;
+  seconds: Generated<number>;
+  created_at: DefaultTimestamp;
+  updated_at: DefaultTimestamp;
+}
+
+export interface NoteMarkTable {
+  id: string;
+  tenant_id: string;
+  note_id: string;
+  kind: 'stroke' | 'text';
+  t: number;
+  page: Generated<number>;
+  payload: Json;
+  created_at: DefaultTimestamp;
+}
+
+export interface SpeakerQuestionTable {
+  id: string;
+  tenant_id: string;
+  recording_id: string;
+  speaker_label: string;
+  snippet_start: number;
+  snippet_end: number;
+  candidates: JsonDefault;
+  embedding: number[] | null;
+  seconds: Generated<number>;
+  status: Generated<'open' | 'answered' | 'skipped'>;
+  answer_person_id: string | null;
+  answered_by: 'user' | 'auto' | null;
+  created_at: DefaultTimestamp;
+  answered_at: Timestamp | null;
+}
+
 export interface DB {
   tenant: TenantTable;
   app_user: AppUserTable;
@@ -233,4 +325,10 @@ export interface DB {
   credential: CredentialTable;
   session: SessionTable;
   auth_token: AuthTokenTable;
+  zia_memory: ZiaMemoryTable;
+  utterance: UtteranceTable;
+  voiceprint: VoiceprintTable;
+  note_mark: NoteMarkTable;
+  speaker_question: SpeakerQuestionTable;
+  page_version: PageVersionTable;
 }

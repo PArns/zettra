@@ -3,6 +3,11 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    // lightningcss folds `backdrop-filter` + `-webkit-backdrop-filter` into the prefixed form only,
+    // so Chrome got no blur; esbuild keeps both declarations. `pnpm run check:css` guards it.
+    cssMinify: 'esbuild',
+  },
   server: {
     port: 5173,
     proxy: {
