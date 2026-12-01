@@ -67,6 +67,13 @@ MM-2024-991"), each with a timeline, open tasks and the people involved. Remove 
 belong — it stays out; rename a case or set its status and the machine leaves it alone.
 `GET /api/cases`, MCP tools `cases` and `get_case`.
 
+Beyond the automatic assembly, Zettra suggests (never writes on its own):
+- **recognised cases** — three or more letters from the same company on the same topic within a few
+  months, without a shared number (`GET /api/cases/candidates`; dismissed groups stay dismissed);
+- **entries for a new case** while you type its name (`GET /api/cases/suggest?title=`);
+- **more entries for a case** sharing its people, companies and topics near its time window
+  (`GET /api/cases/:id/suggestions`).
+
 ### What changed? (version diff)
 
 A letter that shares a contract/policy number with an older document is compared with it: changed
