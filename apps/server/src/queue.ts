@@ -1,0 +1,49 @@
+import { fromKysely, PgBoss } from 'pg-boss';
+import { sql } from 'kysely';
+import type { Db, Tx } from './db/db.js';
+
+export const PIPELINE_QUEUE = 'pipeline';
+
+export interface PipelineJob {
+  tenantId: string;
+  nodeId: string;
+  force?: boolean;
+}
+
+/**
+ * Postgres-backed job queue (pg-boss). Jobs are enqueued inside the same transaction as the data
+ * they refer to, so a node never exists without its pipeline job and vice versa.
+ */
+export class JobQueue {
+  readonly boss: PgBoss;
+
+  constructor(connectionString: string) {
+    this.boss = new PgBoss({ connectionString, schema: 'pgboss', max: 5 });
+    this.boss.on('error', (err) => console.error('[queue]', err));
+  }
+
+  async start(db: Db): Promise<void> {
+    await this.boss.start();
+    await this.boss.createQueue(PIPELINE_QUEUE, {
+      retryLimit: 3,
+      retryDelay: 20,
+      retryBackoff: true,
+      expireInSeconds: 3600,
+    }).catch((err: Error) => {
+      if (!/exists/i.test(err.message)) throw err;
+    });
+    // Tenant transactions run as `zettra_app`; let that role enqueue jobs.
+    await sql`grant usage on schema pgboss to zettra_app`.execute(db);
+    await sql`grant select, insert, update on all tables in schema pgboss to zettra_app`.execute(db);
+    await sql`grant usage, select on all sequences in schema pgboss to zettra_app`.execute(db);
+    await sql`grant execute on all functions in schema pgboss to zettra_app`.execute(db);
+  }
+
+  async stop(): Promise<void> {
+    await this.boss.stop({ graceful: true, timeout: 10_000 }).catch(() => {});
+  }
+
+  async enqueuePipeline(tx: Tx, job: PipelineJob): Promise<void> {
+    await this.boss.send(PIPELINE_QUEUE, job, { db: fromKysely(tx) });
+  }
+}

@@ -1,5 +1,7 @@
 node_modules/
-.env
-.venv/
-__pycache__/
 dist/
+.env
+data/
+*.log
+.DS_Store
+coverage/

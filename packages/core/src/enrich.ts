@@ -1,0 +1,111 @@
+/**
+ * Contract between the pipeline and an LLM enrichment call (structured output, design doc §9),
+ * plus the deterministic heuristic fallback that produces the same shape.
+ */
+
+import { z } from 'zod';
+import { extractDates, pickDeadlines, pickDocumentDate } from './dates.js';
+import { extractFields } from './fields.js';
+import { DEFAULT_TOPICS, DOC_TYPES, matchHints } from './taxonomy.js';
+
+export const enrichmentSchema = z.object({
+  docType: z.string().nullable(),
+  docTypeConfidence: z.number().min(0).max(1),
+  title: z.string().min(1).max(200).nullable(),
+  summary: z.string().max(2000).nullable(),
+  documentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  language: z.string().max(8).nullable(),
+  topics: z.array(z.object({ key: z.string(), confidence: z.number().min(0).max(1) })).max(5),
+  tags: z.array(z.object({ name: z.string().min(1).max(60), confidence: z.number().min(0).max(1) })).max(10),
+  fields: z
+    .array(
+      z.object({
+        key: z.string(),
+        valueText: z.string().optional(),
+        valueNum: z.number().optional(),
+        valueDate: z.string().optional(),
+        confidence: z.number().min(0).max(1),
+        quote: z.string().optional(),
+      }),
+    )
+    .max(30),
+});
+export type Enrichment = z.infer<typeof enrichmentSchema>;
+
+export const ENRICH_PROMPT_VERSION = 'enrich-v1';
+
+export function buildEnrichPrompt(input: { text: string; filename?: string; topicKeys: string[] }): string {
+  const docTypes = DOC_TYPES.map((d) => `${d.key} (${d.title}): fields ${d.fields.join(', ') || '-'}`).join('\n');
+  return [
+    'You classify a personal document for a document graph. Answer with JSON only.',
+    'Allowed docType values:',
+    docTypes,
+    `Allowed topic keys: ${input.topicKeys.join(', ')}`,
+    'Tags: short, lower-case keywords in the document language (company names, subjects). Max 8.',
+    'Dates as YYYY-MM-DD. Amounts as numbers. Confidence 0..1 must reflect real certainty.',
+    'Summary: 1-3 sentences in the document language.',
+    'Shape: {"docType","docTypeConfidence","title","summary","documentDate","language","topics":[{"key","confidence"}],"tags":[{"name","confidence"}],"fields":[{"key","valueText?","valueNum?","valueDate?","confidence","quote?"}]}',
+    input.filename ? `Filename: ${input.filename}` : '',
+    '--- DOCUMENT ---',
+    input.text.slice(0, 12000),
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** Model-free enrichment: keyword taxonomy + regex fields + date heuristics. */
+export function heuristicEnrichment(input: { text: string; filename?: string }): Enrichment {
+  const { text } = input;
+  const docType = matchHints(text, DOC_TYPES)[0];
+  const topics = matchHints(text, DEFAULT_TOPICS)
+    .slice(0, 3)
+    .map((t) => ({ key: t.key, confidence: t.confidence }));
+  const dates = extractDates(text);
+  const fields: Enrichment['fields'] = extractFields(text).map((f) => ({
+    key: f.key,
+    ...(f.valueText !== undefined ? { valueText: f.valueText } : {}),
+    ...(f.valueNum !== undefined ? { valueNum: f.valueNum } : {}),
+    ...(f.valueDate !== undefined ? { valueDate: f.valueDate } : {}),
+    confidence: f.confidence,
+    quote: f.evidence.quote,
+  }));
+  for (const d of pickDeadlines(dates).slice(0, 2)) {
+    const key = d.label?.startsWith('kündig') ? 'cancel_by' : 'due_date';
+    if (!fields.some((f) => f.key === key)) fields.push({ key, valueDate: d.date, confidence: 0.6, quote: d.raw });
+  }
+  const firstLine = text
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l.length >= 4 && l.length <= 120);
+  return {
+    docType: docType?.key ?? null,
+    docTypeConfidence: docType?.confidence ?? 0,
+    title: deriveTitle(input.filename, firstLine),
+    summary: text.length > 0 ? `${text.replace(/\s+/g, ' ').slice(0, 280).trim()}${text.length > 280 ? ' …' : ''}` : null,
+    documentDate: pickDocumentDate(dates) ?? null,
+    language: guessLanguage(text),
+    topics,
+    tags: [],
+    fields,
+  };
+}
+
+export function deriveTitle(filename: string | undefined, firstLine: string | undefined): string | null {
+  const fromFile = filename
+    ?.replace(/\.[a-z0-9]{1,5}$/i, '')
+    .replace(/[_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Scanner names like "scan_0001" or "IMG_2034" carry no meaning.
+  const meaningless = !fromFile || /^(scan|img|image|dsc|document|dokument|file|upload)[\s-]*\d*$/i.test(fromFile);
+  if (!meaningless) return fromFile!.slice(0, 200);
+  return firstLine?.slice(0, 200) ?? fromFile ?? null;
+}
+
+export function guessLanguage(text: string): string | null {
+  const sample = ` ${text.slice(0, 4000).toLowerCase()} `;
+  const de = [' der ', ' die ', ' und ', ' nicht ', ' mit ', ' für ', ' ist ', ' sie '].filter((w) => sample.includes(w)).length;
+  const en = [' the ', ' and ', ' not ', ' with ', ' for ', ' is ', ' you ', ' of '].filter((w) => sample.includes(w)).length;
+  if (de === 0 && en === 0) return null;
+  return de >= en ? 'de' : 'en';
+}

@@ -1,0 +1,36 @@
+{
+  "name": "@zettra/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "migrate": "tsx src/cli/migrate.ts",
+    "bench": "tsx src/cli/bench.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@zettra/core": "workspace:*",
+    "file-type": "^22.3.0",
+    "hono": "^4.13.23",
+    "kysely": "^0.29.9",
+    "mailparser": "^3.15.1",
+    "pdfjs-dist": "^6.5.438",
+    "pg": "^8.23.1",
+    "pg-boss": "^12.40.0",
+    "uuidv7": "^1.2.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/mailparser": "^3.9.0",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

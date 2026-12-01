@@ -1,0 +1,142 @@
+import { reciprocalRankFusion } from '@zettra/core';
+import { sql } from 'kysely';
+import type { Actor, AppContext } from '../context.js';
+import { vectorLiteral, withTenant } from '../db/db.js';
+
+export interface SearchParams {
+  q: string;
+  types?: string[];
+  limit?: number;
+}
+
+export interface SearchHit {
+  node: { id: string; type: string; title: string | null; summary: string | null; occurredAt: Date | null; status: string };
+  score: number;
+  ranks: Record<string, number>;
+  /** Snippet with «« »» around matched terms (rendered safely by the UI). */
+  snippet: string | null;
+  anchor: unknown;
+}
+
+export interface SearchResult {
+  hits: SearchHit[];
+  signals: string[];
+  tookMs: number;
+}
+
+/**
+ * Hybrid search (design doc §7.2): full-text over chunks, trigram over titles and — when an
+ * embedding model is configured — HNSW vector search, fused with Reciprocal Rank Fusion.
+ * No LLM in the hot path (invariant 10); the query embedding is a single small model call.
+ */
+export async function search(ctx: AppContext, actor: Actor, params: SearchParams): Promise<SearchResult> {
+  const started = Date.now();
+  const q = params.q.trim();
+  const limit = Math.min(params.limit ?? 20, 100);
+  if (!q) return { hits: [], signals: [], tookMs: 0 };
+
+  let queryVector: string | undefined;
+  if (ctx.router.available('embed')) {
+    try {
+      const [v] = await ctx.router.embed([q], { purpose: 'search', policy: 'local_only' });
+      if (v && v.length === ctx.config.EMBED_DIM) queryVector = vectorLiteral(v);
+    } catch (err) {
+      console.warn('[search] query embedding failed, continuing without vectors:', (err as Error).message);
+    }
+  }
+
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const tsq = sql`(websearch_to_tsquery('german', ${q}) || websearch_to_tsquery('simple', ${q}))`;
+
+    const fts = await sql<{ node_id: string; chunk_id: string; rank: number }>`
+      select c.node_id, c.id as chunk_id, ts_rank_cd(c.tsv, ${tsq}) as rank
+      from chunk c
+      join node n on n.id = c.node_id and n.deleted_at is null
+      where c.tsv @@ ${tsq}
+      order by rank desc
+      limit 200`.execute(tx);
+
+    // Exact substring hits on titles are strong; trigram look-alikes ("Finanzen" ≈ "Finanzamt")
+    // only help when nothing better exists, so they form a separate, weaker signal.
+    const pattern = '%' + q.replace(/[%_\\]/g, (m) => '\\' + m) + '%';
+    const titleRows = await sql<{ id: string; exact: boolean }>`
+      select n.id, n.title ilike ${pattern} as exact
+      from node n
+      where n.deleted_at is null
+        and n.title is not null
+        and (n.title ilike ${pattern} or ${q} <% n.title)
+      order by (n.title ilike ${pattern}) desc, word_similarity(${q}, n.title) desc, n.created_at desc
+      limit 50`.execute(tx);
+
+    const vector = queryVector
+      ? await sql<{ node_id: string; chunk_id: string }>`
+          select c.node_id, c.id as chunk_id
+          from chunk c
+          join node n on n.id = c.node_id and n.deleted_at is null
+          where c.embedding is not null
+          order by c.embedding <=> ${queryVector}::halfvec
+          limit 100`.execute(tx)
+      : undefined;
+
+    const lists: Record<string, Array<{ id: string }>> = {
+      fts: fts.rows.map((r) => ({ id: r.node_id })),
+      title: titleRows.rows.filter((r) => r.exact),
+      fuzzy: titleRows.rows.filter((r) => !r.exact),
+    };
+    if (vector) lists.vector = vector.rows.map((r) => ({ id: r.node_id }));
+    const fused = reciprocalRankFusion(lists, { weights: { title: 1.2, fuzzy: 0.4 } });
+
+    const bestChunk = new Map<string, string>();
+    for (const r of [...fts.rows, ...(vector?.rows ?? [])]) if (!bestChunk.has(r.node_id)) bestChunk.set(r.node_id, r.chunk_id);
+
+    const candidateIds = fused.slice(0, limit * 3).map((f) => f.id);
+    if (candidateIds.length === 0) return { hits: [], signals: Object.keys(lists), tookMs: Date.now() - started };
+
+    let nodesQuery = tx
+      .selectFrom('node')
+      .select(['id', 'type', 'title', 'summary', 'occurred_at', 'status'])
+      .where('id', 'in', candidateIds);
+    if (params.types?.length) nodesQuery = nodesQuery.where('type', 'in', params.types);
+    const nodes = new Map((await nodesQuery.execute()).map((n) => [n.id, n]));
+
+    const top = fused.filter((f) => nodes.has(f.id)).slice(0, limit);
+    const chunkIds = top.map((f) => bestChunk.get(f.id)).filter((x): x is string => !!x);
+    const snippets = chunkIds.length
+      ? await sql<{ id: string; snippet: string; anchor: unknown }>`
+          select c.id, c.anchor,
+                 ts_headline('german', c.text, ${tsq},
+                   'StartSel=««, StopSel=»», MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter= … ') as snippet
+          from chunk c where c.id = any(${chunkIds}::uuid[])`.execute(tx)
+      : { rows: [] };
+    const snippetByChunk = new Map(snippets.rows.map((s) => [s.id, s]));
+
+    const hits: SearchHit[] = top.map((f) => {
+      const n = nodes.get(f.id)!;
+      const chunk = snippetByChunk.get(bestChunk.get(f.id) ?? '');
+      return {
+        node: { id: n.id, type: n.type, title: n.title, summary: n.summary, occurredAt: n.occurred_at, status: n.status },
+        score: f.score,
+        ranks: f.ranks,
+        snippet: chunk?.snippet ?? n.summary,
+        anchor: chunk?.anchor ?? null,
+      };
+    });
+    return { hits, signals: Object.keys(lists), tookMs: Date.now() - started };
+  });
+}
+
+/** Typeahead over titles (nodes, topics, people, tags) — trigram only, < 30 ms budget. */
+export async function suggest(ctx: AppContext, actor: Actor, q: string, limit = 8) {
+  const term = q.trim();
+  if (!term) return [];
+  return withTenant(ctx.db, actor.tenantId, async (tx) =>
+    (
+      await sql<{ id: string; type: string; title: string }>`
+        select id, type, title from node
+        where deleted_at is null and title is not null
+          and (title ilike ${term.replace(/[%_\\]/g, (m) => '\\' + m) + '%'} or ${term} <% title)
+        order by (title ilike ${term + '%'}) desc, word_similarity(${term}, title) desc
+        limit ${limit}`.execute(tx)
+    ).rows,
+  );
+}
