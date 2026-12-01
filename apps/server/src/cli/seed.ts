@@ -92,6 +92,17 @@ const docs: Array<{ name: string; text: string; type?: 'note' }> = [
     ].join('\n'),
   },
   {
+    name: 'Telekom Preisanpassung.txt',
+    text: [
+      'Telekom Deutschland GmbH',
+      `Bonn, ${dmy(day(-3))}`,
+      'Preisanpassung Ihres Mobilfunktarifs',
+      'Vertragsnummer: MM-2024-991',
+      `Ihr monatlicher Grundpreis ändert sich ab dem ${dmy(day(40))} von 39,95 € auf 44,95 €.`,
+      `Sie haben ein Sonderkündigungsrecht: Sie können bis zum ${dmy(day(30))} kündigen.`,
+    ].join('\n'),
+  },
+  {
     name: 'Allianz KFZ.txt',
     text: [
       'Allianz Versicherungs-AG',

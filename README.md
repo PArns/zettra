@@ -53,6 +53,14 @@ MM-2024-991"), each with a timeline, open tasks and the people involved. Remove 
 belong — it stays out; rename a case or set its status and the machine leaves it alone.
 `GET /api/cases`, MCP tools `cases` and `get_case`.
 
+### What changed? (version diff)
+
+A letter that shares a contract/policy number with an older document is compared with it: changed
+facts (price, notice period, term, cancel date) and added/removed sentences become the evidence of a
+`follows_up` link. Price-change letters are read for old and new price, the date it takes effect
+and a special right to cancel — the fixed costs use the new price, and Jarvis asks "keep or
+cancel?" by the cancel deadline.
+
 ### Spam and unimportant mail
 
 Every e-mail is classified `spam`, `bulk` (newsletters, notifications, promotions) or `normal` from

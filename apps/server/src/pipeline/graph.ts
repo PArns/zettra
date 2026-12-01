@@ -4,6 +4,7 @@ import type { Actor } from '../context.js';
 import { json, newId, type Tx } from '../db/db.js';
 import { classifyDomain, DOMAIN_TYPES, listDomainsTx } from '../services/domains.js';
 import { linkMeetingForNode, NOTE_TYPES } from './meetings.js';
+import { linkVersions } from './versions.js';
 
 /** Field keys whose equal values connect documents ("same contract", "same file reference"). */
 const REFERENCE_KEYS: Record<string, string> = {
@@ -145,6 +146,9 @@ export async function applyGraph(tx: Tx, actor: Actor, nodeId: string, origin: '
       .execute();
   }
 
+  // A newer version of a contract/policy/terms: what changed against the previous one.
+  await linkVersions(tx, actor, nodeId);
+
   // Newsletters and notifications never create tasks.
   await applyTasks(tx, actor, nodeId, node.title, fields, fullText, origin, bulk);
   if (NOTE_TYPES.includes(node.type)) await linkMeetingForNode(tx, actor, nodeId);
@@ -213,6 +217,15 @@ async function applyTasks(
     ...(iso(f('response_deadline')?.value_date ?? null) ? { responseDeadline: iso(f('response_deadline')!.value_date)! } : {}),
     ...(iso(f('cancel_by')?.value_date ?? null) ? { cancelBy: iso(f('cancel_by')!.value_date)! } : {}),
     ...(iso(f('appointment')?.value_date ?? null) ? { appointment: iso(f('appointment')!.value_date)! } : {}),
+    ...(f('price_old')?.value_num && f('price_new')?.value_num
+      ? {
+          priceChange: {
+            from: Number(f('price_old')!.value_num),
+            to: Number(f('price_new')!.value_num),
+            ...(iso(f('price_effective')?.value_date ?? null) ? { effective: iso(f('price_effective')!.value_date)! } : {}),
+          },
+        }
+      : {}),
   });
 
   const existing = await tx

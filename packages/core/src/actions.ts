@@ -4,7 +4,7 @@ import { actionTitle, type ActionTitleParams } from './locale.js';
  * Paper-to-action (design doc §18 #2): which action does a document require from the user?
  */
 
-export type ActionKind = 'pay' | 'respond' | 'cancel_review' | 'sign' | 'appointment';
+export type ActionKind = 'pay' | 'respond' | 'cancel_review' | 'sign' | 'appointment' | 'price_change';
 
 export interface DetectedAction {
   kind: ActionKind;
@@ -28,6 +28,8 @@ export interface ActionInput {
   cancelBy?: string;
   /** Dates labelled with "Termin" etc. */
   appointment?: string;
+  /** A detected price change (old/new price, effective date). */
+  priceChange?: { from: number; to: number; effective?: string };
   today?: string;
 }
 
@@ -66,7 +68,13 @@ export function detectActions(input: ActionInput): DetectedAction[] {
     });
   }
 
-  if (input.cancelBy && input.cancelBy >= today) {
+  // A price change asks one question — keep or cancel — by the cancel deadline, else the effective date.
+  const change = input.priceChange;
+  if (change && change.from !== change.to) {
+    const due = (input.cancelBy && input.cancelBy >= today ? input.cancelBy : undefined) ?? change.effective;
+    out.push({ kind: 'price_change', ...titled('price_change', { from: change.from, to: change.to }), ...(due ? { due } : {}), confidence: 0.75 });
+  }
+  if (input.cancelBy && input.cancelBy >= today && !change) {
     out.push({ kind: 'cancel_review', ...titled('cancel_review'), due: input.cancelBy, confidence: 0.75 });
   }
 

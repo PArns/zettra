@@ -12,7 +12,8 @@ export interface RecurringAmount {
   quote: string;
 }
 
-const AMOUNT = String.raw`(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d+\.\d{2}|\d+)\s*(?:€|eur(?:o)?)?`;
+// Not part of a date or a longer number: "ab dem 01.02.2027" must not read as 1,02 €.
+const AMOUNT = String.raw`(?<![\d.,])(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d+\.\d{2}|\d+)(?![.,]?\d)\s*(?:€|eur(?:o)?)?`;
 
 const PATTERNS: Array<{ interval: Interval; label: string }> = [
   { interval: 'month', label: String.raw`monatlich(?:e[nrms]?)?|mtl\.?|pro\s+monat|im\s+monat|je\s+monat|/\s*monat|monatsbeitrag|grundgebühr|monatsmiete|miete` },
@@ -28,6 +29,12 @@ export function monthlyEquivalent(amount: number, interval: Interval): number {
 }
 
 /** Finds the most specific recurring amount ("Jahresbeitrag 684,20 €", "39,95 € / Monat"). */
+/** The billing interval a text talks about ("monatlich", "pro Quartal" …), if any. */
+export function detectInterval(text: string): Interval | undefined {
+  for (const p of PATTERNS) if (new RegExp(`(?<![\\p{L}])(${p.label})(?![\\p{L}])`, 'iu').test(text)) return p.interval;
+  return undefined;
+}
+
 export function extractRecurring(text: string): RecurringAmount | undefined {
   const candidates: Array<RecurringAmount & { index: number }> = [];
   for (const p of PATTERNS) {

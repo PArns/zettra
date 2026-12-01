@@ -864,6 +864,17 @@ out. Status: the user's choice, else `open` with open tasks or activity in the l
 `closed` after 90 quiet days, `waiting` in between. SPEC-GAP: case-level domain, LLM-proposed
 titles, splitting a case.
 
+## 16f. Version diff (implemented)
+
+`detectPriceChange` reads old/new price, effective date and a special termination right
+("Sonderkündigungsrecht … bis …") from the text; the new price becomes `monthly_cost`, the
+special-right date a `cancel_by`, and one `price_change` task asks keep-or-cancel. `linkVersions`
+compares a document with the most recent older document sharing a reference number: changed typed
+facts (`diffFacts`) and a sentence diff (`diffSentences`, only when ≥ 50 % of sentences are shared)
+are stored as the evidence of a `follows_up` edge (newer → older, unreviewed). SPEC-GAP: clause
+alignment for long terms (paragraph matching instead of sentence sets), PDF bbox highlights of
+changed passages.
+
 ## 17. Open questions
 
 - German handwriting: which model actually works? → needs an eval set from real pages (phase 7, but

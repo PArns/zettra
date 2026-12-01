@@ -8,7 +8,8 @@ import { extractDates, extractRelativeDue, pickDeadlines, pickDocumentDate } fro
 import { extractFields } from './fields.js';
 import { findAppointment } from './actions.js';
 import { formatPeriod, parseContractTerms } from './contract.js';
-import { detectIssuer, extractRecurring, monthlyEquivalent } from './money.js';
+import { detectInterval, detectIssuer, extractRecurring, monthlyEquivalent } from './money.js';
+import { detectPriceChange } from './change.js';
 import { DEFAULT_TOPICS, DOC_TYPES, matchHints } from './taxonomy.js';
 
 export const enrichmentSchema = z.object({
@@ -116,13 +117,29 @@ export function deterministicFacts(text: string, now: Date = new Date()): FieldO
   const out: FieldOut[] = [];
   const issuer = detectIssuer(text);
   if (issuer) out.push({ key: 'issuer', valueText: issuer, confidence: 0.7, quote: issuer });
-  const rec = extractRecurring(text);
+  // A price-change letter names both prices; the new one is what you pay from now on.
+  const change = detectPriceChange(text);
+  if (change) {
+    out.push({ key: 'price_old', valueNum: change.from, confidence: 0.75, quote: change.quote });
+    out.push({ key: 'price_new', valueNum: change.to, confidence: 0.75, quote: change.quote });
+    if (change.effective) out.push({ key: 'price_effective', valueDate: change.effective, confidence: 0.7, quote: change.quote });
+  }
+  const found = extractRecurring(text);
+  const interval = change && !found ? detectInterval(text) : undefined;
+  const rec =
+    found && change && Math.abs(found.amount - change.from) < 0.005
+      ? { ...found, amount: change.to, quote: change.quote }
+      : !found && change && interval
+        ? { amount: change.to, interval, quote: change.quote }
+        : found;
   if (rec) {
     out.push({ key: 'recurring_amount', valueNum: rec.amount, confidence: 0.6, quote: rec.quote });
     out.push({ key: 'recurring_interval', valueText: rec.interval, confidence: 0.6, quote: rec.quote });
     out.push({ key: 'monthly_cost', valueNum: monthlyEquivalent(rec.amount, rec.interval), confidence: 0.6, quote: rec.quote });
   }
   const terms = parseContractTerms(text, now);
+  // A special right to cancel after a price increase is a cancellation deadline of its own.
+  if (change?.specialCancelBy && !terms.cancelBy) terms.cancelBy = change.specialCancelBy;
   if (terms.start) out.push({ key: 'contract_start', valueDate: terms.start, confidence: 0.65 });
   if (terms.effectiveEnd ?? terms.end) out.push({ key: 'contract_end', valueDate: (terms.effectiveEnd ?? terms.end)!, confidence: 0.6 });
   if (terms.noticePeriod) out.push({ key: 'notice_period', valueText: formatPeriod(terms.noticePeriod), confidence: 0.7 });

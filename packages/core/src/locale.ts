@@ -30,7 +30,7 @@ export function fmtDay(isoDate: string, locale: Locale): string {
   return new Intl.DateTimeFormat(intlTag(locale), { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' }).format(d);
 }
 
-export type ActionTitleKind = 'pay' | 'respond' | 'cancel_review' | 'sign' | 'appointment';
+export type ActionTitleKind = 'pay' | 'respond' | 'cancel_review' | 'sign' | 'appointment' | 'price_change';
 
 export interface ActionTitleParams {
   /** Issuer or document title. */
@@ -38,6 +38,9 @@ export interface ActionTitleParams {
   /** Document title (for "respond", "sign", "appointment"). */
   subject?: string;
   amount?: number;
+  /** Price change: old and new price. */
+  from?: number;
+  to?: number;
 }
 
 export function actionTitle(kind: ActionTitleKind, p: ActionTitleParams, locale: Locale): string {
@@ -54,6 +57,8 @@ export function actionTitle(kind: ActionTitleKind, p: ActionTitleParams, locale:
         return `Sign “${subject}”`;
       case 'appointment':
         return `Appointment: ${subject}`;
+      case 'price_change':
+        return `${p.name}: price ${(p.to ?? 0) >= (p.from ?? 0) ? 'rises' : 'falls'} ${fmtMoney(p.from ?? 0, locale)} → ${fmtMoney(p.to ?? 0, locale)} – keep or cancel?`;
     }
   }
   switch (kind) {
@@ -67,6 +72,8 @@ export function actionTitle(kind: ActionTitleKind, p: ActionTitleParams, locale:
       return `„${subject}“ unterschreiben`;
     case 'appointment':
       return `Termin: ${subject}`;
+    case 'price_change':
+      return `${p.name}: Preis ${(p.to ?? 0) >= (p.from ?? 0) ? 'steigt' : 'sinkt'} ${fmtMoney(p.from ?? 0, locale)} → ${fmtMoney(p.to ?? 0, locale)} – behalten oder kündigen?`;
   }
 }
 
