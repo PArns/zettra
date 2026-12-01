@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import {
   buildEnrichPrompt,
   chunkPages,
+  deterministicFacts,
+  matchHints,
   DEFAULT_TOPICS,
   ENRICH_PROMPT_VERSION,
   enrichmentSchema,
@@ -14,6 +16,7 @@ import type { Actor, AppContext } from '../context.js';
 import { json, newId, vectorLiteral, withTenant, type Tx } from '../db/db.js';
 import { ingestInTx } from '../services/ingest.js';
 import { applyEnrichment } from './apply.js';
+import { applyGraph } from './graph.js';
 import { EXTRACT_VERSION, extractContent, identify, type ExtractResult } from './extract.js';
 
 const CHUNK_VERSION = 'chunk-v1';
@@ -136,8 +139,11 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
 
   // ---- enrich ---------------------------------------------------------------------------
   const fullText = pages.map((p) => p.text).join('\n\n');
-  const useLlm = ctx.router.available('llm') && fullText.trim().length > 0;
-  const enrichHash = hash(fullText, useLlm ? ctx.router.describe('llm').model ?? '' : 'heuristic');
+  // Privacy per fact: documents about local-only topics (health …) never reach a cloud model.
+  const sensitive = matchHints(fullText, DEFAULT_TOPICS).some((m) => ctx.config.LOCAL_ONLY_TOPICS.includes(m.key));
+  const llmPolicy: PrivacyPolicy = sensitive ? 'local_only' : ctx.router.defaultPolicy;
+  const useLlm = ctx.router.llmAvailable(llmPolicy) && fullText.trim().length > 0;
+  const enrichHash = hash(fullText, useLlm ? ctx.router.describeLlm().model ?? '' : 'heuristic');
   let enrichment: Enrichment | undefined;
   let enrichOrigin: 'model' | 'heuristic' = useLlm ? 'model' : 'heuristic';
   const cached = force
@@ -165,9 +171,13 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
       try {
         const raw = await ctx.router.chatJson(
           buildEnrichPrompt({ text: fullText, filename: node.original_name ?? undefined, topicKeys: DEFAULT_TOPICS.map((t) => t.key) }),
-          { purpose: 'enrich', policy, promptVersion: ENRICH_PROMPT_VERSION, report },
+          { purpose: 'enrich', policy: llmPolicy, promptVersion: ENRICH_PROMPT_VERSION, report },
         );
         enrichment = enrichmentSchema.parse(raw);
+        // Rules are reliable for some facts (issuer, recurring costs, contract terms) — fill gaps.
+        for (const fact of deterministicFacts(fullText)) {
+          if (!enrichment.fields.some((f) => f.key === fact.key)) enrichment.fields.push(fact);
+        }
       } catch (err) {
         // Invalid model output is never partially written; fall back to heuristics.
         llmError = (err as Error).message.slice(0, 500);
@@ -178,7 +188,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
     enrichExtractionId = await withTenant(ctx.db, tenantId, (tx) =>
       saveExtraction(tx, tenantId, nodeId, 'enrich', ENRICH_VERSION, enrichHash, {
         status: 'succeeded',
-        model: enrichOrigin === 'model' ? ctx.router.describe('llm').model ?? null : 'heuristic',
+        model: enrichOrigin === 'model' ? ctx.router.describeLlm().model ?? null : 'heuristic',
         error: llmError ?? null,
         output: { enrichment },
       }),
@@ -191,6 +201,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
       ...(extract?.title ? { fallbackTitle: extract.title } : {}),
       ...(extract?.occurredAt ? { occurredAt: extract.occurredAt } : {}),
     });
+    await applyGraph(tx, actor, nodeId, enrichOrigin, fullText);
     await tx.updateTable('node').set({ status: 'ready', error: null, updated_at: new Date() }).where('id', '=', nodeId).execute();
   });
   outcome.steps.push({ step: 'apply', status: 'succeeded' });

@@ -1,0 +1,234 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApi } from '../src/api/app.js';
+import type { Actor, AppContext } from '../src/context.js';
+import { runPipeline } from '../src/pipeline/pipeline.js';
+import { ask } from '../src/services/ask.js';
+import { applyLearning, chooseDomains, learningSuggestions, listDomains, setDomain } from '../src/services/domains.js';
+import { ingest } from '../src/services/ingest.js';
+import { attention, brief, contracts, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../src/services/jarvis.js';
+import { getNode } from '../src/services/nodes.js';
+import { makeEml, setupTestApp } from './helpers.js';
+
+const MCP_TOKEN = 'test-token-0123456789abcdef';
+let ctx: AppContext;
+let actor: Actor;
+let close: () => Promise<void>;
+
+const isoIn = (days: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d;
+};
+const dmy = (d: Date) => `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`;
+
+beforeAll(async () => {
+  ({ ctx, actor, close } = await setupTestApp('jarvis', { MCP_TOKEN }));
+});
+afterAll(async () => {
+  await close?.();
+});
+
+async function add(text: string, filename: string) {
+  const r = await ingest(ctx, actor, { bytes: new TextEncoder().encode(text), filename, source: 'upload' });
+  await runPipeline(ctx, actor.tenantId, r.nodeId);
+  return r.nodeId;
+}
+
+async function addEml(eml: Uint8Array, filename: string) {
+  const r = await ingest(ctx, actor, { bytes: eml, filename, source: 'upload' });
+  await runPipeline(ctx, actor.tenantId, r.nodeId);
+  return r.nodeId;
+}
+
+const edgesOf = async (id: string) => (await getNode(ctx, actor, id))!.edges;
+
+let invoiceId: string;
+let contractId: string;
+
+describe('paper-to-action, links and ledger', () => {
+  it('turns an invoice into a pay task with GiroCode', async () => {
+    const due = isoIn(5);
+    invoiceId = await add(
+      [
+        'Stadtwerke Musterstadt GmbH',
+        'Rechnung',
+        `Rechnungsdatum: ${dmy(isoIn(-3))}`,
+        'Kundennummer: KD-55512345',
+        'Vertragsnummer: SW-2026-77',
+        'Ihr Stromtarif: monatlich 84,00 €',
+        'Gesamtbetrag 84,00 €',
+        `Bitte zu zahlen bis ${dmy(due)}`,
+        'IBAN DE89 3704 0044 0532 0130 00',
+      ].join('\n'),
+      'strom.txt',
+    );
+    const tasks = await openTasks(ctx, actor);
+    const pay = tasks.find((t) => t.docId === invoiceId)!;
+    expect(pay.kind).toBe('pay');
+    expect(pay.title).toBe('Stadtwerke Musterstadt GmbH bezahlen: 84,00 €');
+    expect(pay.bucket).toBe('week');
+    expect(pay.canPay).toBe(true);
+    const svg = await giroCodeSvg(ctx, actor, invoiceId);
+    expect(svg).toContain('<svg');
+
+    const edges = await edgesOf(invoiceId);
+    expect(edges.find((e) => e.kind === 'sender')?.other_type).toBe('org');
+  });
+
+  it('links documents that share a contract number and computes the cancellation window', async () => {
+    contractId = await add(
+      [
+        'Stadtwerke Musterstadt GmbH',
+        'Vertragsbestätigung Strom',
+        'Vertragsnummer: SW-2026-77',
+        `Vertragsende: ${dmy(isoIn(120))}`,
+        'Kündigungsfrist 1 Monat',
+        'Grundgebühr monatlich 84,00 €',
+      ].join('\n'),
+      'vertrag.txt',
+    );
+    const edges = await edgesOf(contractId);
+    const related = edges.find((e) => e.kind === 'related')!;
+    expect(related.other_id).toBe(invoiceId);
+    expect(related.review).toBe('unreviewed');
+    // Same organisation node for both documents.
+    const orgA = (await edgesOf(invoiceId)).find((e) => e.kind === 'sender')!.other_id;
+    expect(edges.find((e) => e.kind === 'sender')!.other_id).toBe(orgA);
+
+    const radar = await contracts(ctx, actor);
+    const c = radar.find((x) => x.nodeId === contractId)!;
+    expect(c.notice).toBe('1 Monat');
+    expect(c.daysLeft).toBeGreaterThan(80);
+    const tasks = await openTasks(ctx, actor);
+    expect(tasks.some((t) => t.docId === contractId && t.kind === 'cancel_review')).toBe(true);
+  });
+
+  it('builds the ledger per provider (latest document wins)', async () => {
+    const l = await ledger(ctx, actor);
+    const sw = l.items.filter((i) => i.issuer === 'Stadtwerke Musterstadt GmbH');
+    expect(sw).toHaveLength(1);
+    expect(sw[0]!.monthly).toBe(84);
+    expect(l.monthlyTotal).toBeGreaterThanOrEqual(84);
+  });
+
+  it('keeps done and dismissed tasks across re-runs', async () => {
+    const pay = (await openTasks(ctx, actor)).find((t) => t.docId === invoiceId)!;
+    await updateTask(ctx, actor, pay.id, { done: true });
+    await runPipeline(ctx, actor.tenantId, invoiceId, true);
+    expect((await openTasks(ctx, actor)).some((t) => t.docId === invoiceId)).toBe(false);
+  });
+
+  it('answers fact questions from typed fields and others with citations', async () => {
+    const costs = await ask(ctx, actor, 'Was sind meine Fixkosten?');
+    expect(costs.mode).toBe('facts');
+    expect(costs.answer).toContain('84,00 €');
+    expect(costs.citations[0]!.nodeId).toBeDefined();
+
+    const todo = await ask(ctx, actor, 'Was muss ich erledigen?');
+    expect(todo.answer).toContain('kündigen oder behalten');
+
+    const rag = await ask(ctx, actor, 'Welche Kündigungsfrist hat der Stromvertrag?');
+    expect(rag.mode).toBe('extractive');
+    expect(rag.answer).toMatch(/Kündigungsfrist 1 Monat \[\d\]/);
+    expect(rag.citations[0]!.nodeId).toBe(contractId);
+  });
+
+  it('writes a spoken-style brief', async () => {
+    const b = await brief(ctx, actor);
+    expect(b.text).toMatch(/Heute ist/);
+    expect(b.text).toMatch(/Fixkosten/);
+  });
+});
+
+describe('domains learn from the graph', () => {
+  it('onboards domains and suggests learning signals', async () => {
+    const chosen = await chooseDomains(ctx, actor, ['privat', 'arbeit', 'verein'], ['Nebenjob']);
+    expect(chosen.map((d) => d.key).sort()).toEqual(['arbeit', 'nebenjob', 'privat', 'verein']);
+
+    await addEml(makeEml({ subject: 'Sprint Planning Q1', body: 'Hi, anbei die Agenda für das Projekt.', from: 'Anna Kollegin <anna@acme.de>', messageId: '<a1@acme.de>' }), 'a1.eml');
+    await addEml(makeEml({ subject: 'Re: Angebot Kunde Müller', body: 'Kannst du das Angebot prüfen?', from: 'Ben <ben@acme.de>', messageId: '<a2@acme.de>' }), 'a2.eml');
+    const suggestions = await learningSuggestions(ctx, actor);
+    expect(suggestions.find((s) => s.kind === 'email_domain' && s.ref === 'acme.de')?.count).toBeGreaterThanOrEqual(2);
+  });
+
+  it('turns a suggestion into a rule and re-classifies, then applies it to new mail', async () => {
+    await applyLearning(ctx, actor, [{ kind: 'email_domain', ref: 'acme.de', domain: 'arbeit' }]);
+    const fresh = await addEml(makeEml({ subject: 'Kurze Frage', body: 'Hast du Zeit morgen?', from: 'Carla <carla@acme.de>', messageId: '<a3@acme.de>' }), 'a3.eml');
+    const domainEdge = (await edgesOf(fresh)).find((e) => e.kind === 'in_domain')!;
+    expect(domainEdge.other_title).toBe('Arbeit');
+    const domains = await listDomains(ctx, actor);
+    expect(domains.find((d) => d.key === 'arbeit')!.count).toBeGreaterThanOrEqual(3);
+  });
+
+  it('propagates a user correction to related unreviewed nodes', async () => {
+    const club1 = await add('TSV Musterstadt e.V.\nEinladung zum Training am Dienstag.', 'tsv1.txt');
+    const club2 = await add('TSV Musterstadt e.V.\nNeue Trikots sind da.', 'tsv2.txt');
+    const r = await setDomain(ctx, actor, club1, 'verein');
+    expect(r).toBeDefined();
+    const club2Domain = (await edgesOf(club2)).find((e) => e.kind === 'in_domain' && e.review !== 'rejected')!;
+    expect(club2Domain.other_title).toBe('Verein');
+    expect(club2Domain.review).toBe('unreviewed');
+  });
+
+  it('filters the attention feed by domain', async () => {
+    const all = await attention(ctx, actor);
+    const work = await attention(ctx, actor, (await listDomains(ctx, actor)).find((d) => d.key === 'arbeit')!.id);
+    expect(all.tasks.length).toBeGreaterThan(work.tasks.length);
+  });
+
+  it('reports the learning curve', async () => {
+    const q = await quality(ctx, actor);
+    expect(q.weekly.length).toBeGreaterThan(0);
+  });
+});
+
+describe('MCP endpoint', () => {
+  const call = (body: unknown, token: string | null = MCP_TOKEN) =>
+    createApi(ctx, actor).request('/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2025-11-25',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+
+  it('rejects requests without the token', async () => {
+    expect((await call({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, null)).status).toBe(401);
+  });
+
+  it('initializes, lists tools and answers via ask', async () => {
+    const init = await call({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } },
+    });
+    expect(init.status).toBe(200);
+    expect(((await init.json()) as { result: { serverInfo: { name: string } } }).result.serverInfo.name).toBe('zettra');
+
+    const list = (await (await call({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json()) as { result: { tools: Array<{ name: string }> } };
+    expect(list.result.tools.map((t) => t.name)).toEqual(expect.arrayContaining(['ask', 'search', 'get_node', 'attention', 'propose_link', 'set_domain']));
+
+    const res = (await (
+      await call({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'ask', arguments: { question: 'Was sind meine Fixkosten?' } } })
+    ).json()) as { result: { content: Array<{ text: string }> } };
+    expect(JSON.parse(res.result.content[0]!.text).answer).toContain('84,00 €');
+  });
+
+  it('queues agent proposals for review and respects earlier rejections', async () => {
+    const r = (await (
+      await call({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'propose_link', arguments: { src: invoiceId, dst: contractId, kind: 'invoice_for', reason: 'Rechnung zum Stromvertrag', agent: 'claude' } },
+      })
+    ).json()) as { result: { content: Array<{ text: string }> } };
+    expect(r.result.content[0]!.text).toContain('proposed');
+    const edge = (await edgesOf(invoiceId)).find((e) => e.kind === 'invoice_for')!;
+    expect([edge.origin, edge.review]).toEqual(['agent', 'unreviewed']);
+  });
+});

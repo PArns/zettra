@@ -29,6 +29,19 @@ const schema = z.object({
   ASR_URL: optionalUrl,
   ASR_MODEL: z.string().default('Systran/faster-whisper-large-v3'),
   MODEL_API_KEY: z.string().default('local'),
+
+  // Opt-in cloud LLM (Claude). Used only when ZETTRA_AI_POLICY=cloud_allowed and no local LLM is set.
+  ANTHROPIC_API_KEY: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
+  CLOUD_LLM_MODEL: z.string().default('claude-opus-5-5'),
+  ZETTRA_AI_POLICY: z.enum(['local_only', 'cloud_allowed']).default('local_only'),
+  /** Topics whose documents never leave the host, whatever the global policy says. */
+  LOCAL_ONLY_TOPICS: z
+    .string()
+    .default('gesundheit,versicherung-kranken')
+    .transform((v) => v.split(',').map((x) => x.trim()).filter(Boolean)),
+
+  /** Bearer token for the MCP endpoint (/mcp). Unset = MCP disabled. */
+  MCP_TOKEN: z.string().optional().transform((v) => (v && v.trim().length >= 16 ? v.trim() : undefined)),
 });
 
 export type Config = z.infer<typeof schema>;

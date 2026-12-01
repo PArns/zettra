@@ -2,11 +2,13 @@ import { reciprocalRankFusion } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { vectorLiteral, withTenant } from '../db/db.js';
+import { inDomainSql } from './domains.js';
 
 export interface SearchParams {
   q: string;
   types?: string[];
   limit?: number;
+  domainId?: string;
 }
 
 export interface SearchHit {
@@ -115,7 +117,10 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
       .selectFrom('node')
       .select(['id', 'type', 'title', 'summary', 'occurred_at', 'status'])
       .where('id', 'in', candidateIds);
+    // Tags, topics and domains are navigation, not results; the ⌘K typeahead finds them by title.
     if (params.types?.length) nodesQuery = nodesQuery.where('type', 'in', params.types);
+    else nodesQuery = nodesQuery.where('type', 'not in', ['tag', 'topic', 'domain']);
+    if (params.domainId) nodesQuery = nodesQuery.where(inDomainSql('node', params.domainId));
     const nodes = new Map((await nodesQuery.execute()).map((n) => [n.id, n]));
     lap('nodes');
 

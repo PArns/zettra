@@ -1,4 +1,5 @@
 import type { Config } from '../config.js';
+import { ClaudeClient } from './claude.js';
 
 /**
  * Every model call goes through this router (design doc §9). It
@@ -44,6 +45,7 @@ export function assertAllowed(policy: PrivacyPolicy, locality: ProviderLocality)
 
 export class ModelRouter {
   private readonly endpoints: Partial<Record<ModelRole, Endpoint>>;
+  private readonly claude: ClaudeClient | undefined;
 
   constructor(
     private readonly config: Config,
@@ -57,6 +59,79 @@ export class ModelRouter {
       ocr: ep(config.OCR_URL, config.OCR_MODEL),
       asr: ep(config.ASR_URL, config.ASR_MODEL),
     };
+    this.claude = config.ANTHROPIC_API_KEY ? new ClaudeClient(config.ANTHROPIC_API_KEY, config.CLOUD_LLM_MODEL) : undefined;
+  }
+
+  /** The tenant-wide default policy; per-document restrictions can only make it stricter. */
+  get defaultPolicy(): PrivacyPolicy {
+    return this.config.ZETTRA_AI_POLICY;
+  }
+
+  /** Whether a language model may be used for data under `policy` (local first, cloud opt-in). */
+  llmAvailable(policy: PrivacyPolicy): boolean {
+    return this.endpoints.llm !== undefined || (policy === 'cloud_allowed' && this.claude !== undefined);
+  }
+
+  describeLlm(): { configured: boolean; model?: string; url?: string; cloud?: boolean } {
+    if (this.endpoints.llm) return { configured: true, model: this.endpoints.llm.model, url: this.endpoints.llm.url };
+    if (this.claude && this.config.ZETTRA_AI_POLICY === 'cloud_allowed') return { configured: true, model: this.claude.model, cloud: true };
+    return { configured: false };
+  }
+
+  /** Free-text completion (used by Ask). Local endpoint first, Claude only if the policy allows. */
+  async chatText(
+    prompt: string,
+    opts: { purpose: string; policy: PrivacyPolicy; promptVersion?: string; report?: ModelCallReporter },
+  ): Promise<string> {
+    if (this.endpoints.llm) {
+      return this.call('llm', opts.purpose, opts.policy, opts.report, async (e) => {
+        const data = await this.postJson(
+          `${e.url}/chat/completions`,
+          { model: e.model, temperature: 0, messages: [{ role: 'user', content: prompt }] },
+          180_000,
+        );
+        return {
+          value: String(data?.choices?.[0]?.message?.content ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim(),
+          inputTokens: data?.usage?.prompt_tokens,
+          outputTokens: data?.usage?.completion_tokens,
+        };
+      }, opts.promptVersion);
+    }
+    return this.cloudCall(prompt, opts);
+  }
+
+  private async cloudCall(
+    prompt: string,
+    opts: { purpose: string; policy: PrivacyPolicy; promptVersion?: string; report?: ModelCallReporter },
+  ): Promise<string> {
+    if (!this.claude) throw new Error('no language model configured (LLM_URL or ANTHROPIC_API_KEY)');
+    assertAllowed(opts.policy, 'cloud');
+    const started = Date.now();
+    try {
+      const r = await this.claude.complete(prompt, { effort: 'low' });
+      await opts.report?.({
+        purpose: opts.purpose,
+        provider: 'anthropic',
+        model: r.model,
+        latencyMs: Date.now() - started,
+        ok: true,
+        inputTokens: r.inputTokens,
+        outputTokens: r.outputTokens,
+        ...(opts.promptVersion ? { promptVersion: opts.promptVersion } : {}),
+      });
+      return r.text;
+    } catch (err) {
+      await opts.report?.({
+        purpose: opts.purpose,
+        provider: 'anthropic',
+        model: this.claude.model,
+        latencyMs: Date.now() - started,
+        ok: false,
+        error: (err as Error).message.slice(0, 500),
+        ...(opts.promptVersion ? { promptVersion: opts.promptVersion } : {}),
+      });
+      throw err;
+    }
   }
 
   available(role: ModelRole): boolean {
@@ -128,6 +203,7 @@ export class ModelRouter {
     prompt: string,
     opts: { purpose: string; policy: PrivacyPolicy; promptVersion?: string; report?: ModelCallReporter },
   ): Promise<unknown> {
+    if (!this.endpoints.llm) return parseJsonLoose(await this.cloudCall(prompt, opts));
     return this.call(
       'llm',
       opts.purpose,

@@ -21,6 +21,7 @@ export const NODE_TYPES = [
   'canvas',
   'note',
   'collection',
+  'domain',
 ] as const;
 export type NodeType = (typeof NODE_TYPES)[number];
 
@@ -45,11 +46,12 @@ export const EDGE_KINDS = [
   'recipient',
   'due_for',
   'child_of',
+  'in_domain',
 ] as const;
 export type EdgeKind = (typeof EDGE_KINDS)[number];
 
 /** Who produced a fact. `heuristic` = deterministic rules without a model. */
-export const ORIGINS = ['user', 'rule', 'heuristic', 'model', 'connector'] as const;
+export const ORIGINS = ['user', 'rule', 'heuristic', 'model', 'connector', 'agent'] as const;
 export type Origin = (typeof ORIGINS)[number];
 
 /**

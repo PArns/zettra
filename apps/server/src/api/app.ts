@@ -18,6 +18,21 @@ import {
   updateNode,
 } from '../services/nodes.js';
 import { search, suggest } from '../services/search.js';
+import { handleMcp } from '../mcp.js';
+import { ask } from '../services/ask.js';
+import {
+  applyLearning,
+  chooseDomains,
+  completeOnboarding,
+  domainIdForKey,
+  learningSuggestions,
+  listDomains,
+  onboardingState,
+  reclassifyAll,
+  setDomain,
+  updateDomainRules,
+} from '../services/domains.js';
+import { attention, brief, cancellationDraft, contracts, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../services/jarvis.js';
 
 const uuid = z.string().uuid();
 
@@ -58,6 +73,94 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
   });
 
   app.get('/api/dashboard', async (c) => c.json(await dashboard(ctx, actor)));
+
+  // ---- MCP (agents) ------------------------------------------------------------------------
+  app.all('/mcp', (c) => handleMcp(ctx, actor, c.req.raw));
+
+  // ---- Jarvis ------------------------------------------------------------------------------
+  const domainOf = async (key: string | undefined) =>
+    key && key !== 'all' ? withTenant(ctx.db, actor.tenantId, (tx) => domainIdForKey(tx, key)) : undefined;
+
+  app.post('/api/ask', async (c) => {
+    const input = parse(z.object({ question: z.string().min(2).max(1000), domain: z.string().max(60).optional() }), await c.req.json());
+    return c.json(await ask(ctx, actor, input.question, await domainOf(input.domain)));
+  });
+  app.get('/api/attention', async (c) => c.json(await attention(ctx, actor, await domainOf(c.req.query('domain')))));
+  app.get('/api/brief', async (c) => c.json(await brief(ctx, actor, await domainOf(c.req.query('domain')))));
+  app.get('/api/tasks', async (c) => c.json(await openTasks(ctx, actor, undefined, await domainOf(c.req.query('domain')))));
+  app.patch('/api/tasks/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const patch = parse(
+      z.object({ done: z.boolean().optional(), dismissed: z.boolean().optional(), snoozeDays: z.number().int().min(1).max(365).optional(), title: z.string().max(300).optional() }),
+      await c.req.json(),
+    );
+    const clean = {
+      ...(patch.done !== undefined ? { done: patch.done } : {}),
+      ...(patch.dismissed !== undefined ? { dismissed: patch.dismissed } : {}),
+      ...(patch.snoozeDays !== undefined ? { snoozeDays: patch.snoozeDays } : {}),
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+    };
+    if (!(await updateTask(ctx, actor, id, clean))) throw new HttpError(404, 'task not found');
+    return c.json({ ok: true });
+  });
+  app.get('/api/ledger', async (c) => c.json(await ledger(ctx, actor, await domainOf(c.req.query('domain')))));
+  app.get('/api/contracts', async (c) => c.json(await contracts(ctx, actor, await domainOf(c.req.query('domain')))));
+  app.get('/api/insights/quality', async (c) => c.json(await quality(ctx, actor)));
+  app.get('/api/nodes/:id/girocode.svg', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const svg = await giroCodeSvg(ctx, actor, id).catch((err: Error) => {
+      throw new HttpError(400, err.message);
+    });
+    if (!svg) throw new HttpError(404, 'no IBAN on this document');
+    return c.body(svg, 200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" });
+  });
+  app.get('/api/nodes/:id/cancellation', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const letter = await cancellationDraft(ctx, actor, id);
+    if (!letter) throw new HttpError(404, 'node not found');
+    return c.json({ letter });
+  });
+
+  // ---- Domains + onboarding ----------------------------------------------------------------
+  app.get('/api/domains', async (c) => c.json(await listDomains(ctx, actor)));
+  app.get('/api/domains/suggestions', async (c) => c.json(await learningSuggestions(ctx, actor)));
+  app.post('/api/domains/choose', async (c) => {
+    const input = parse(z.object({ keys: z.array(z.string().max(60)).max(20), newTitles: z.array(z.string().min(1).max(40)).max(10).default([]) }), await c.req.json());
+    return c.json(await chooseDomains(ctx, actor, input.keys, input.newTitles));
+  });
+  app.post('/api/domains/learn', async (c) => {
+    const input = parse(
+      z.object({ assignments: z.array(z.object({ kind: z.enum(['email_domain', 'org', 'person', 'tag']), ref: z.string().max(200), domain: z.string().max(60) })).max(500) }),
+      await c.req.json(),
+    );
+    return c.json(await applyLearning(ctx, actor, input.assignments));
+  });
+  app.post('/api/domains/reclassify', async (c) => c.json(await reclassifyAll(ctx, actor)));
+  app.patch('/api/domains/:key/rules', async (c) => {
+    const rules = parse(
+      z.object({ emailDomains: z.array(z.string().max(200)).max(200).optional(), keywords: z.array(z.string().max(100)).max(200).optional(), entities: z.array(uuid).max(500).optional() }),
+      await c.req.json(),
+    );
+    const clean = {
+      ...(rules.emailDomains ? { emailDomains: rules.emailDomains } : {}),
+      ...(rules.keywords ? { keywords: rules.keywords } : {}),
+      ...(rules.entities ? { entities: rules.entities } : {}),
+    };
+    if (!(await updateDomainRules(ctx, actor, c.req.param('key'), clean))) throw new HttpError(404, 'domain not found');
+    return c.json({ ok: true });
+  });
+  app.post('/api/nodes/:id/domain', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ domain: z.string().max(60) }), await c.req.json());
+    const r = await setDomain(ctx, actor, id, input.domain);
+    if (!r) throw new HttpError(404, 'unknown domain');
+    return c.json(r);
+  });
+  app.get('/api/onboarding', async (c) => c.json(await onboardingState(ctx, actor)));
+  app.post('/api/onboarding/complete', async (c) => {
+    await completeOnboarding(ctx, actor);
+    return c.json({ ok: true });
+  });
 
   // ---- Briefkasten ------------------------------------------------------------------------
   app.post('/api/inbox', async (c) => {
@@ -216,12 +319,14 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
   // ---- Search ----------------------------------------------------------------------------
   app.get('/api/search', async (c) => {
     const q = parse(
-      z.object({ q: z.string().max(500).default(''), type: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).optional() }),
+      z.object({ q: z.string().max(500).default(''), type: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).optional(), domain: z.string().max(60).optional() }),
       c.req.query(),
     );
+    const domainId = await domainOf(q.domain);
     return c.json(
       await search(ctx, actor, {
         q: q.q,
+        ...(domainId ? { domainId } : {}),
         ...(q.type ? { types: q.type.split(',') } : {}),
         ...(q.limit ? { limit: q.limit } : {}),
       }),

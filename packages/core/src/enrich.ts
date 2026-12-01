@@ -4,8 +4,11 @@
  */
 
 import { z } from 'zod';
-import { extractDates, pickDeadlines, pickDocumentDate } from './dates.js';
+import { extractDates, extractRelativeDue, pickDeadlines, pickDocumentDate } from './dates.js';
 import { extractFields } from './fields.js';
+import { findAppointment } from './actions.js';
+import { formatPeriod, parseContractTerms } from './contract.js';
+import { detectIssuer, extractRecurring, monthlyEquivalent } from './money.js';
 import { DEFAULT_TOPICS, DOC_TYPES, matchHints } from './taxonomy.js';
 
 export const enrichmentSchema = z.object({
@@ -70,9 +73,21 @@ export function heuristicEnrichment(input: { text: string; filename?: string }):
     quote: f.evidence.quote,
   }));
   for (const d of pickDeadlines(dates).slice(0, 2)) {
-    const key = d.label?.startsWith('kündig') ? 'cancel_by' : 'due_date';
-    if (!fields.some((f) => f.key === key)) fields.push({ key, valueDate: d.date, confidence: 0.6, quote: d.raw });
+    const key = d.label?.startsWith('kündig') ? 'cancel_by' : /abgabe|einreich|rückmeld|antwort/.test(d.label ?? '') ? 'response_deadline' : 'due_date';
+    if (!fields.some((f) => f.key === key)) fields.push({ key, valueDate: d.date, confidence: 0.65, quote: `${d.label ?? ''} ${d.raw}`.trim() });
   }
+  const documentDate = pickDocumentDate(dates);
+  if (!fields.some((f) => f.key === 'due_date')) {
+    const rel = extractRelativeDue(text, documentDate);
+    if (rel) fields.push({ key: 'due_date', valueDate: rel.date, confidence: rel.kind === 'immediate' ? 0.7 : 0.6, quote: rel.quote });
+  }
+  // Tags without a model: the distinctive keywords that triggered topics (never generic ones).
+  const generic = new Set(['iban', 'bank', 'amt', 'vertrag', 'buchung', 'beleg', 'reise', 'strom', 'gas']);
+  const tagNames = [...new Set(matchHints(text, DEFAULT_TOPICS).flatMap((m) => m.hits))]
+    .filter((h) => !generic.has(h) && h.length >= 4)
+    .slice(0, 6);
+  for (const extra of deterministicFacts(text)) if (!fields.some((f) => f.key === extra.key)) fields.push(extra);
+
   const firstLine = text
     .split('\n')
     .map((l) => l.trim())
@@ -82,12 +97,39 @@ export function heuristicEnrichment(input: { text: string; filename?: string }):
     docTypeConfidence: docType?.confidence ?? 0,
     title: deriveTitle(input.filename, firstLine),
     summary: text.length > 0 ? `${text.replace(/\s+/g, ' ').slice(0, 280).trim()}${text.length > 280 ? ' …' : ''}` : null,
-    documentDate: pickDocumentDate(dates) ?? null,
+    documentDate: documentDate ?? null,
     language: guessLanguage(text),
     topics,
-    tags: [],
+    tags: tagNames.map((name) => ({ name, confidence: 0.5 })),
     fields,
   };
+}
+
+type FieldOut = Enrichment['fields'][number];
+
+/**
+ * Facts that rules extract reliably — added to every enrichment (LLM or heuristic) when the
+ * model did not provide them: issuer, recurring costs, contract terms, appointments.
+ */
+export function deterministicFacts(text: string, now: Date = new Date()): FieldOut[] {
+  const out: FieldOut[] = [];
+  const issuer = detectIssuer(text);
+  if (issuer) out.push({ key: 'issuer', valueText: issuer, confidence: 0.7, quote: issuer });
+  const rec = extractRecurring(text);
+  if (rec) {
+    out.push({ key: 'recurring_amount', valueNum: rec.amount, confidence: 0.6, quote: rec.quote });
+    out.push({ key: 'recurring_interval', valueText: rec.interval, confidence: 0.6, quote: rec.quote });
+    out.push({ key: 'monthly_cost', valueNum: monthlyEquivalent(rec.amount, rec.interval), confidence: 0.6, quote: rec.quote });
+  }
+  const terms = parseContractTerms(text, now);
+  if (terms.start) out.push({ key: 'contract_start', valueDate: terms.start, confidence: 0.65 });
+  if (terms.effectiveEnd ?? terms.end) out.push({ key: 'contract_end', valueDate: (terms.effectiveEnd ?? terms.end)!, confidence: 0.6 });
+  if (terms.noticePeriod) out.push({ key: 'notice_period', valueText: formatPeriod(terms.noticePeriod), confidence: 0.7 });
+  if (terms.renewal) out.push({ key: 'renewal_period', valueText: formatPeriod(terms.renewal), confidence: 0.65 });
+  if (terms.cancelBy) out.push({ key: 'cancel_by', valueDate: terms.cancelBy, confidence: 0.65 });
+  const appointment = findAppointment(text);
+  if (appointment) out.push({ key: 'appointment', valueDate: appointment, confidence: 0.6 });
+  return out;
 }
 
 export function deriveTitle(filename: string | undefined, firstLine: string | undefined): string | null {

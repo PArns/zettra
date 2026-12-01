@@ -111,6 +111,11 @@ describe('fields', () => {
     expect(byKey.iban!.valueText).toBe('DE89370400440532013000');
     expect(byKey.invoice_no!.valueText).toBe('RE-2026-0042');
   });
+
+  it('never reads a date as an amount', () => {
+    expect(extractFields('Bitte zu zahlen bis 06.12.2026').find((f) => f.key === 'amount_gross')).toBeUndefined();
+    expect(extractFields('Betrag zu zahlen: 1.234,56 €').find((f) => f.key === 'amount_gross')!.valueNum).toBe(1234.56);
+  });
 });
 
 describe('taxonomy', () => {

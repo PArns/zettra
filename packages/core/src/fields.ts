@@ -38,7 +38,8 @@ export function isValidIban(iban: string): boolean {
   return remainder === 1;
 }
 
-const TOTAL_LABELS = /(gesamtbetrag|rechnungsbetrag|gesamtsumme|zu zahlen|endbetrag|summe|total|betrag)[^\d\n]{0,25}(\d{1,3}(?:[.\s]\d{3})*(?:,\d{2})|\d+(?:,\d{2})|\d{1,3}(?:,\d{3})*(?:\.\d{2}))\s*(€|eur)?/gi;
+// The amount must not be part of a date ("zu zahlen bis 06.12.2026" is not 6.12 €).
+const TOTAL_LABELS = /(gesamtbetrag|rechnungsbetrag|gesamtsumme|zu zahlen|endbetrag|summe|total|betrag)[^\d\n]{0,25}(?<![\d.])(\d{1,3}(?:[.\s]\d{3})*(?:,\d{2})|\d+(?:,\d{2})|\d{1,3}(?:,\d{3})*(?:\.\d{2}))(?![\d.,]*\d)\s*(€|eur)?/gi;
 const IBAN_RE = /\b([A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,4})?)\b/g;
 const REF_RE = /(rechnungs-?nr\.?|rechnungsnummer|vertragsnummer|vertrags-?nr\.?|kundennummer|kunden-?nr\.?|aktenzeichen|policennummer|versicherungsnummer)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-/.]{3,30})/gi;
 

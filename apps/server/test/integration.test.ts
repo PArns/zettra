@@ -64,10 +64,14 @@ describe('Briefkasten → pipeline', () => {
   });
 
   it('finds the document with stemming, by title and by number', async () => {
-    for (const q of ['Rechnungen Telekom', 'mobilfunk', 'RE-2026-0042', 'Telekom Deutsch']) {
+    for (const q of ['Rechnungen Telekom', 'mobilfunk', 'RE-2026-0042']) {
       const r = await search(ctx, actor, { q });
       expect(r.hits[0]?.node.id, q).toBe(invoiceId);
     }
+    // A name query finds the organisation hub first, then everything linked to it.
+    const byName = await search(ctx, actor, { q: 'Telekom Deutsch' });
+    expect(byName.hits[0]!.node.type).toBe('org');
+    expect(byName.hits.slice(0, 3).map((h) => h.node.id)).toContain(invoiceId);
     const r = await search(ctx, actor, { q: 'Gesamtbetrag' });
     expect(r.hits[0]!.snippet).toContain('««Gesamtbetrag»»');
   });

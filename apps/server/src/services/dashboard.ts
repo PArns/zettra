@@ -71,7 +71,7 @@ export async function dashboard(ctx: AppContext, actor: Actor) {
     ...data,
     jobs: Object.fromEntries(jobs.rows.map((r) => [r.state, r.count])),
     models: {
-      llm: ctx.router.describe('llm'),
+      llm: ctx.router.describeLlm(),
       embed: ctx.router.describe('embed'),
       ocr: ctx.router.describe('ocr'),
       asr: ctx.router.describe('asr'),

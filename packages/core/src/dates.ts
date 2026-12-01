@@ -32,7 +32,18 @@ const LABELS = [
   'fällig',
   'faellig',
   'zahlbar bis',
+  'zahlbar am',
+  'zu zahlen bis',
+  'zu zahlen am',
   'zahlungsziel',
+  'zahlungsfrist',
+  'überweisung bis',
+  'abgabe bis',
+  'abgabefrist',
+  'einzureichen bis',
+  'einreichen bis',
+  'rückmeldung bis',
+  'antwort bis',
   'frist',
   'bis zum',
   'spätestens',
@@ -58,7 +69,9 @@ export function toIsoDate(year: number, month: number, day: number): string | nu
 }
 
 function labelBefore(text: string, index: number): string | undefined {
-  const before = text.slice(Math.max(0, index - 40), index).toLowerCase();
+  // Only look back within the current sentence/line: "Abgabe bis 31.12. Kunde seit 01.01.2010"
+  // must not label the second date as a deadline.
+  const before = (text.slice(Math.max(0, index - 40), index).toLowerCase().split(/[.;!?]\s|\n/).pop() ?? '');
   let best: { label: string; pos: number } | undefined;
   for (const l of LABELS) {
     const pos = before.lastIndexOf(l);
@@ -109,7 +122,18 @@ export function pickDeadlines(dates: FoundDate[]): FoundDate[] {
     'fällig',
     'faellig',
     'zahlbar bis',
+    'zahlbar am',
+    'zu zahlen bis',
+    'zu zahlen am',
     'zahlungsziel',
+    'zahlungsfrist',
+    'überweisung bis',
+    'abgabe bis',
+    'abgabefrist',
+    'einzureichen bis',
+    'einreichen bis',
+    'rückmeldung bis',
+    'antwort bis',
     'frist',
     'bis zum',
     'spätestens',
@@ -118,4 +142,37 @@ export function pickDeadlines(dates: FoundDate[]): FoundDate[] {
     'due',
   ]);
   return dates.filter((d) => d.label !== undefined && deadlineLabels.has(d.label));
+}
+
+export interface RelativeDue {
+  date: string;
+  quote: string;
+  kind: 'immediate' | 'relative';
+}
+
+const NUM_WORDS: Record<string, number> = { sieben: 7, zehn: 10, vierzehn: 14, einundzwanzig: 21, dreißig: 30, dreissig: 30 };
+
+/**
+ * Deadlines without an explicit date: "sofort fällig", "heute fällig", "zahlbar innerhalb von
+ * 14 Tagen", "Zahlungsziel: 30 Tage netto" — resolved against the document date (or today).
+ */
+export function extractRelativeDue(text: string, baseDate: string | undefined, today: Date = new Date()): RelativeDue | undefined {
+  const base = baseDate ?? today.toISOString().slice(0, 10);
+  const immediate = /(sofort\s+(?:fällig|zahlbar)|(?:heute|umgehend)\s+(?:fällig|zahlbar|zu\s+zahlen)|zahlbar\s+(?:sofort|umgehend)|ohne\s+abzug\s+sofort)/iu.exec(text);
+  if (immediate) {
+    const isToday = /heute/i.test(immediate[0]);
+    return { date: isToday ? today.toISOString().slice(0, 10) : base, quote: immediate[0], kind: 'immediate' };
+  }
+  const rel =
+    /(?:(?:zahlbar|zu\s+zahlen|fällig|überweisen\s+sie\s+den\s+betrag|zahlungsziel:?)\s+(?:innerhalb\s+(?:von\s+)?|binnen\s+|in\s+)?|(?:innerhalb|binnen)\s+(?:von\s+)?)(\d{1,3}|sieben|zehn|vierzehn|einundzwanzig|dreißig|dreissig)\s+tag(?:e|en)?/iu.exec(text);
+  if (rel) {
+    const raw = rel[1]!.toLowerCase();
+    const days = Number(raw) || NUM_WORDS[raw];
+    if (days && days <= 120) {
+      const d = new Date(`${base}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + days);
+      return { date: d.toISOString().slice(0, 10), quote: rel[0], kind: 'relative' };
+    }
+  }
+  return undefined;
 }
