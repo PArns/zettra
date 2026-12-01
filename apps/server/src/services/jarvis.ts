@@ -78,7 +78,7 @@ export async function updateTask(
   ctx: AppContext,
   actor: Actor,
   id: string,
-  patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number; title?: string },
+  patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number; title?: string; due?: string | null },
 ): Promise<boolean> {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const t = await tx.selectFrom('node').select(['props', 'title']).where('id', '=', id).where('type', '=', 'task').executeTakeFirst();
@@ -94,10 +94,17 @@ export async function updateTask(
       d.setDate(d.getDate() + patch.snoozeDays);
       props.snoozedUntil = d.toISOString().slice(0, 10);
     }
-    if (patch.title !== undefined) props.userEdited = true;
+    // A user-chosen due date (e.g. a task dragged onto another day) replaces any snooze.
+    if (patch.due !== undefined) delete props.snoozedUntil;
+    if (patch.title !== undefined || patch.due !== undefined) props.userEdited = true;
     await tx
       .updateTable('node')
-      .set({ props: json(props), ...(patch.title !== undefined ? { title: patch.title } : {}), updated_at: new Date() })
+      .set({
+        props: json(props),
+        ...(patch.title !== undefined ? { title: patch.title } : {}),
+        ...(patch.due !== undefined ? { occurred_at: patch.due ? new Date(`${patch.due}T00:00:00Z`) : null } : {}),
+        updated_at: new Date(),
+      })
       .where('id', '=', id)
       .execute();
     // "Not needed" is a judgement on the machine's suggestion → learning signal.

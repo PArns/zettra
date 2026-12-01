@@ -182,6 +182,39 @@ describe('domains learn from the graph', () => {
   });
 });
 
+describe('drag & drop actions', () => {
+  it('drops a file onto a node, a domain and a tag in one upload', async () => {
+    const fd = new FormData();
+    fd.append('file', new File([new TextEncoder().encode('Protokoll zur Rechnung, bitte ablegen.')], 'protokoll.txt', { type: 'text/plain' }));
+    fd.append('linkTo', invoiceId);
+    fd.append('linkKind', 'related');
+    fd.append('domain', 'arbeit');
+    fd.append('tag', 'Ablage');
+    const res = await createApi(ctx, actor).request('/api/inbox', { method: 'POST', body: fd });
+    expect(res.status).toBe(201);
+    const id = ((await res.json()) as { results: Array<{ nodeId: string }> }).results[0]!.nodeId;
+    await runPipeline(ctx, actor.tenantId, id);
+    const edges = await edgesOf(id);
+    const pick = (kind: string) => edges.find((e) => e.kind === kind);
+    expect([pick('related')?.other_id, pick('related')?.review]).toEqual([invoiceId, 'confirmed']);
+    expect([pick('in_domain')?.other_title, pick('in_domain')?.review]).toEqual(['Arbeit', 'confirmed']);
+    expect([pick('tagged_with')?.other_title, pick('tagged_with')?.review]).toEqual(['ablage', 'confirmed']);
+  });
+
+  it('reschedules a task dragged onto another day', async () => {
+    const task = (await openTasks(ctx, actor))[0]!;
+    const day = isoIn(20).toISOString().slice(0, 10);
+    const res = await createApi(ctx, actor).request(`/api/tasks/${task.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ due: day }),
+    });
+    expect(res.status).toBe(200);
+    const moved = (await openTasks(ctx, actor)).find((t) => t.id === task.id)!;
+    expect([moved.due, moved.bucket]).toEqual([day, 'later']);
+  });
+});
+
 describe('MCP endpoint', () => {
   const call = (body: unknown, token: string | null = MCP_TOKEN) =>
     createApi(ctx, actor).request('/mcp', {

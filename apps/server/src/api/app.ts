@@ -15,6 +15,7 @@ import {
   reviewEdge,
   reviewField,
   reviewQueue,
+  tagNode,
   updateNode,
 } from '../services/nodes.js';
 import { search, suggest } from '../services/search.js';
@@ -100,7 +101,13 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
   app.patch('/api/tasks/:id', async (c) => {
     const id = parse(uuid, c.req.param('id'));
     const patch = parse(
-      z.object({ done: z.boolean().optional(), dismissed: z.boolean().optional(), snoozeDays: z.number().int().min(1).max(365).optional(), title: z.string().max(300).optional() }),
+      z.object({
+        done: z.boolean().optional(),
+        dismissed: z.boolean().optional(),
+        snoozeDays: z.number().int().min(1).max(365).optional(),
+        title: z.string().max(300).optional(),
+        due: z.iso.date().nullable().optional(),
+      }),
       await c.req.json(),
     );
     const clean = {
@@ -108,6 +115,7 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
       ...(patch.dismissed !== undefined ? { dismissed: patch.dismissed } : {}),
       ...(patch.snoozeDays !== undefined ? { snoozeDays: patch.snoozeDays } : {}),
       ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.due !== undefined ? { due: patch.due } : {}),
     };
     if (!(await updateTask(ctx, actor, id, clean))) throw new HttpError(404, 'task not found');
     return c.json({ ok: true });
@@ -287,15 +295,31 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
     const raw = body.file ?? body.files;
     const files = (Array.isArray(raw) ? raw : raw ? [raw] : []).filter((f): f is File => typeof f !== 'string');
     if (files.length === 0) throw new HttpError(400, 'no files in field "file"');
+    // Drop targets (drag & drop): optional link to an existing node, a life domain and/or a tag.
+    const field = (k: string) => (typeof body[k] === 'string' ? (body[k] as string) : undefined);
+    const target = parse(
+      z.object({
+        linkTo: uuid.optional(),
+        linkKind: z.enum(['related', 'notes_of', 'attachment_of', 'about_topic', 'tagged_with', 'part_of', 'in_case', 'follows_up', 'invoice_for']).optional(),
+        domain: z.string().max(60).optional(),
+        tag: z.string().min(1).max(60).optional(),
+      }),
+      { linkTo: field('linkTo'), linkKind: field('linkKind'), domain: field('domain'), tag: field('tag') },
+    );
+    if (target.linkTo) {
+      const exists = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('id', '=', target.linkTo!).where('deleted_at', 'is', null).executeTakeFirst());
+      if (!exists) throw new HttpError(404, 'linkTo node not found');
+    }
     const max = ctx.config.MAX_UPLOAD_MB * 1024 * 1024;
     const results = [];
     for (const f of files) {
       if (f.size > max) throw new HttpError(413, `${f.name} exceeds ${ctx.config.MAX_UPLOAD_MB} MB`);
       const bytes = new Uint8Array(await f.arrayBuffer());
-      results.push({
-        filename: f.name,
-        ...(await ingest(ctx, actor, { bytes, filename: f.name, mime: f.type || undefined, source: 'upload' })),
-      });
+      const r = await ingest(ctx, actor, { bytes, filename: f.name, mime: f.type || undefined, source: 'upload' });
+      if (target.linkTo && target.linkTo !== r.nodeId) await addEdge(ctx, actor, r.nodeId, target.linkTo, target.linkKind ?? 'related');
+      if (target.domain && !(await setDomain(ctx, actor, r.nodeId, target.domain))) throw new HttpError(400, 'unknown domain');
+      if (target.tag) await tagNode(ctx, actor, r.nodeId, target.tag);
+      results.push({ filename: f.name, ...r });
     }
     return c.json({ results }, 201);
   });
@@ -399,6 +423,13 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
     return c.json(await neighbors(ctx, actor, id, depth));
   });
 
+  app.post('/api/nodes/:id/tags', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ name: z.string().min(1).max(60) }), await c.req.json());
+    const r = await tagNode(ctx, actor, id, input.name);
+    if (!r) throw new HttpError(404, 'node not found');
+    return c.json(r, 201);
+  });
   app.post('/api/edges', async (c) => {
     const input = parse(z.object({ src: uuid, dst: uuid, kind: z.enum(EDGE_KINDS) }), await c.req.json());
     return c.json({ id: await addEdge(ctx, actor, input.src, input.dst, input.kind) }, 201);

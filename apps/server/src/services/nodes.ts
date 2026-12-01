@@ -228,6 +228,31 @@ export async function addEdge(ctx: AppContext, actor: Actor, src: string, dst: s
   });
 }
 
+/** Tags a node by tag name (created if new) — an explicit user action, so confirmed. */
+export async function tagNode(ctx: AppContext, actor: Actor, nodeId: string, name: string): Promise<{ tagId: string } | undefined> {
+  const tag = name.trim().toLowerCase();
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const node = await tx.selectFrom('node').select('id').where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst();
+    if (!node) return undefined;
+    let tagId = (
+      await tx.selectFrom('node').select('id').where('type', '=', 'tag').where(sql<boolean>`lower(title) = ${tag}`).where('deleted_at', 'is', null).executeTakeFirst()
+    )?.id;
+    if (!tagId) {
+      tagId = newId();
+      await tx
+        .insertInto('node')
+        .values({ id: tagId, tenant_id: actor.tenantId, space_id: actor.spaceId, owner_id: actor.userId || null, type: 'tag', title: tag, source: 'user', source_ref: `tag:${tag}`, status: 'ready', props: json({}) })
+        .execute();
+    }
+    await tx
+      .insertInto('edge')
+      .values({ id: newId(), tenant_id: actor.tenantId, src: nodeId, dst: tagId, kind: 'tagged_with', origin: 'user', confidence: 1, review: 'confirmed' })
+      .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doUpdateSet({ review: 'confirmed', origin: 'user', updated_at: new Date() }))
+      .execute();
+    return { tagId };
+  });
+}
+
 /** Unreviewed machine output, most uncertain first (design doc §5.3). */
 export async function reviewQueue(ctx: AppContext, actor: Actor, limit = 50) {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
