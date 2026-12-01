@@ -2,6 +2,7 @@ import { reciprocalRankFusion } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { vectorLiteral, withTenant } from '../db/db.js';
+import { nodeMeta, type NodeMeta } from './node-meta.js';
 import { inDomainSql } from './domains.js';
 
 export interface SearchParams {
@@ -22,6 +23,8 @@ export interface SearchHit {
   /** Snippet with «« »» around matched terms (rendered safely by the UI). */
   snippet: string | null;
   anchor: unknown;
+  /** Facts for a rich result card: sender, amount, due date, domain, flags, preview. */
+  meta?: NodeMeta;
 }
 
 export interface SearchResult {
@@ -142,6 +145,8 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
       : { rows: [] };
     lap('snippets');
     const snippetByChunk = new Map(snippets.rows.map((s) => [s.id, s]));
+    const meta = await nodeMeta(tx, top.map((f) => f.id));
+    lap('meta');
 
     const hits: SearchHit[] = top.map((f) => {
       const n = nodes.get(f.id)!;
@@ -152,6 +157,7 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
         ranks: f.ranks,
         snippet: chunk?.snippet ?? n.summary,
         anchor: chunk?.anchor ?? null,
+        ...(meta.has(f.id) ? { meta: meta.get(f.id)! } : {}),
       };
     });
     return { hits, signals: Object.keys(lists), tookMs: Date.now() - started, timings };
@@ -162,17 +168,19 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
 export async function suggest(ctx: AppContext, actor: Actor, q: string, limit = 8) {
   const term = q.trim();
   if (!term) return [];
-  return withTenant(ctx.db, actor.tenantId, async (tx) =>
-    (
-      await sql<{ id: string; type: string; title: string }>`
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const rows = (
+      await sql<{ id: string; type: string; title: string; occurred_at: Date | null; summary: string | null }>`
         with cand as materialized (
-          select id, type, title from node
-          where deleted_at is null and title is not null
+          select id, type, title, occurred_at, summary from node
+          where deleted_at is null and title is not null and mail_class is distinct from 'spam'
             and (title ilike ${term.replace(/[%_\\]/g, (m) => '\\' + m) + '%'} or ${term} <% title)
         )
-        select id, type, title from cand
+        select id, type, title, occurred_at, summary from cand
         order by (title ilike ${term + '%'}) desc, word_similarity(${term}, title) desc
         limit ${limit}`.execute(tx)
-    ).rows,
-  );
+    ).rows;
+    const meta = await nodeMeta(tx, rows.map((r) => r.id));
+    return rows.map((r) => ({ id: r.id, type: r.type, title: r.title, occurredAt: r.occurred_at, summary: r.summary?.slice(0, 200) ?? null, meta: meta.get(r.id) ?? null }));
+  });
 }

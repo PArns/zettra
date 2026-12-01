@@ -1,5 +1,6 @@
 import { calendarView } from '../services/calendar-view.js';
 import { setMailClass } from '../services/mail.js';
+import { thumbnail } from '../services/thumbs.js';
 import { EDGE_KINDS, MAIL_CLASSES } from '@zettra/core';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -433,6 +434,13 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
       ...(/^(application\/pdf|image\/(png|jpe?g|gif|webp|avif)|audio\/|video\/)/i.test(mime) ? {} : { 'content-security-policy': 'sandbox' }),
       'cache-control': 'private, max-age=31536000, immutable',
     });
+  });
+
+  app.get('/api/nodes/:id/thumb', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const img = await thumbnail(ctx, actor, id);
+    if (!img) throw new HttpError(404, 'no preview');
+    return c.body(new Uint8Array(img), 200, { 'content-type': 'image/webp', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' });
   });
 
   /**
