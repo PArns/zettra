@@ -236,6 +236,7 @@ export const en: Messages = {
     noVector: 'semantic search turns on once an embedding model is connected',
     page: 'p. {page}',
     rankTitle: 'Rank per signal (RRF)',
+    due: 'due {date}',
     none: 'Nothing found.',
   },
   insights: {
@@ -485,15 +486,7 @@ export const en: Messages = {
       clientId: 'Client ID',
       clientSecret: 'Client secret',
       keepUnchanged: 'leave unchanged …',
-      av: {
-      title: 'Virus scanner',
-      ok: 'running{version}',
-      down: 'unreachable: {error}',
-      notConfigured: 'not set up – files stay unscanned',
-      required: 'required: unscanned files are not processed',
-    },
-    quarantined: { one: '1 quarantined', other: '{count} quarantined' },
-    saved: 'Google app saved',
+      saved: 'Google app saved',
       help: 'In the Google Cloud Console: create an OAuth client (web application), add the redirect URI above and enable the Gmail API and Google Calendar API. Zettra only asks for read access.',
     },
     tenants: {
@@ -521,6 +514,14 @@ export const en: Messages = {
       notConnected: 'not connected',
       jobs: 'Jobs',
     },
+    av: {
+      title: 'Virus scanner',
+      ok: 'running{version}',
+      down: 'unreachable: {error}',
+      notConfigured: 'not set up – files stay unscanned',
+      required: 'required: unscanned files are not processed',
+    },
+    quarantined: { one: '1 quarantined', other: '{count} quarantined' },
     saved: 'Saved',
   },
   onboarding: {

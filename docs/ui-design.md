@@ -1,101 +1,209 @@
-# UI design: Zettra in the park.fan family
+# Zettra UI design brief
 
-Zettra's web UI (`apps/web`) uses the same visual language as park.fan, the owner's other
-product. This brief lists what we took from park.fan, where it came from, and what we changed for
-Zettra. All tokens live in `apps/web/src/styles.css`, on `:root`, with dark values under
-`prefers-color-scheme: dark`. Pages use the tokens, not raw colours.
+Zettra is a personal "Jarvis" over a graph of documents: letters, mails, notes, the people and
+deadlines in them, and the links between them. The interface draws on what that is made of:
+**paper**, **ink** and the **thread** that ties notes together. Content pages stay calm, like a
+well-kept notebook. The Jarvis start page is the one place that glows. All tokens live in
+`apps/web/src/styles.css`, as oklch values on `:root`, with dark values under
+`prefers-color-scheme: dark`.
 
-## Sources in park.fan
+## Palette
 
-| Topic | park.fan file |
-| --- | --- |
-| Colour tokens, radius, status and semantic colours | `app/globals.css`, `docs/design/tokens.md` |
-| Brand colours, logo rules, typeface | `docs/design/ci.md`, `BRAND.md` |
-| Admin frame: sidebar, inset surface, topbar | `app/admin/_app/admin-shell.tsx`, `app/admin/layout.tsx` |
-| Panels, chips, Kbd, empty and error states | `app/admin/_ui/primitives.tsx` |
-| Lockup with a label | `app/admin/_ui/admin-brand.tsx` |
-| Glass recipes | `components/common/glass-card.tsx` (`HEAVY_GLASS`, `TILE_GLASS`) |
-| Buttons and fields | `components/ui/button.tsx`, `components/ui/input.tsx` |
+| Role | Light | Dark | Used for |
+| --- | --- | --- | --- |
+| Paper | warm off-white `oklch(0.982 0.007 85)` | ink night `oklch(0.172 0.018 272)` | page ground |
+| Sheet | near-white | `oklch(0.205 0.021 272)` | cards, tables, inputs |
+| Ink | deep indigo-black `oklch(0.235 0.035 272)` | paper white | text |
+| **Indigo ink** | `oklch(0.47 0.2 274)` | `oklch(0.66 0.16 276)` | actions, focus, links, the selected state |
+| **Marigold thread** | `oklch(0.78 0.155 70)` | `oklch(0.82 0.14 74)` | connections, attention, "you are here", drop targets |
+| Jade · ochre · vermilion | | | success · warning · danger |
 
-## Tokens
+Why: indigo reads as fountain-pen ink, the colour of writing and filing. Marigold is the colour of a
+highlighter and of string, so it carries everything that links, marks or draws the eye:
+- the active-page ribbon in the sidebar;
+- today in the calendar;
+- unreviewed links;
+- the drop target under the pointer;
+- the search highlight.
 
-- **Colour.** We use park.fan's oklch values: the shadcn neutral base for background, card, muted,
-  border and input, and the brand blue `#2191D3` (`oklch(0.628 0.137 241.275)`) as `--primary`.
-  Small text in the brand colour uses `--primary-ink` (lightness 0.47 in light, 0.74 in dark), as
-  park.fan does, so it passes AA on glass. The brand green `#51CC64` appears with the blue only, in
-  the brand gradient (blue to green). We use that gradient for the Jarvis call to action, the
-  onboarding's primary buttons, citations and the step bar. Navy `#293B47` tints the Jarvis glass
-  in dark mode (`oklch(0.13 0.02 241)`, park.fan's `HEAVY_GLASS` dark fill).
-- **Semantic tones.** Success, warning and danger come from park.fan's status tokens. Each has a
-  matching `-ink` text colour taken from the admin `Chip` (emerald-700/400, amber-700/400). Tags
-  use `--violet` (park.fan `--signal-storm`). People use `--teal` (`--wait-quiet`).
-- **Domain colours** (`components/domain.tsx`) use park.fan's badge tones. These dark fills keep
-  white text above 4.5 : 1. Privat is the brand green and Arbeit the brand blue.
-- **Type.** We use Geist, park.fan's typeface, self-hosted with `@fontsource-variable/geist`.
-  Geist Mono is used for IDs and hashes. Body text is 14 px. Page titles are 28 px, weight 700,
-  with tracking −0.025em. The Jarvis greeting is 48 px, weight 800, in the spirit of park.fan's 900
-  headline weight. Section headings are 16 px, weight 600, as in the admin `SectionHeading`.
-  Numbers are tabular.
-- **Radius.** We use park.fan's `--radius` of 10 px and its scale: 6, 8, 10, 14 and 18 px.
-  Buttons and fields use 8 px, panels 14 px, the inset surface and glass cards 18 px. Pills are
-  fully round.
-- **Shadow.** Cards use the admin panel shadow (`0 12px 32px -20px`). In dark mode a 1 px top
-  highlight takes the place of a heavier shadow. Popovers and the palette use a deeper lift.
+A small `--spark` gradient (indigo → violet → warm orange) is kept for Jarvis's own voice: the Ask
+button, the onboarding steps and the orb.
 
-## Patterns
+Node types have one hue each (`--t-*`), the same everywhere: icon plates, map slips, calendar
+items and result rows.
 
-- **Shell** (`components/Shell.tsx`). This is park.fan's admin frame. The sidebar sits on the page
-  ground and holds the lockup, a search icon, the domain switch, grouped navigation and the
-  language switch at its foot. The page sits on an inset, rounded surface with a hairline border.
-  Its sticky 56 px topbar shows *Group / Page* and a search button with a `⌘K` hint. In dark mode a
-  faint brand wash comes down from the top, as in park.fan's admin layout. Active navigation items
-  get a soft fill, an inset highlight and a `--primary-ink` icon. Counts are round pills; the
-  review count uses park.fan's amber "waits for you" emphasis. Below 860 px the sidebar becomes a
-  drawer, and the topbar shows a menu button, the lockup and a search icon.
-- **Lockup** (`Brand` in `components/ui.tsx`). This is a new mark drawn in park.fan's colours: the
-  blue ring of park.fan's pin around three green bars (filed papers, and a nod to the pin's bar
-  chart). Next to it is a two-tone wordmark, *zett* in ink and *ra* in brand blue, which mirrors
-  park.fan's two-tone wordmark. The favicon in `index.html` uses the same mark.
-- **Page header** (`PageHeader`). It has an icon plate (brand blue at 10 % with a ring, as in the
-  admin `PanelHeader`), the title, and a muted lead line.
-- **Panels** (`.panel`) follow park.fan's `Panel`: a card fill (75 % in dark), a hairline border,
-  a soft drop shadow and a top highlight. Tables sit in a panel and have a tinted header row,
-  hairline rows, a hover fill and horizontal scrolling inside the panel on phones.
-- **Chips** (`.pill`, `.status`, `.chip-tone`) follow park.fan's admin `Chip`: a round pill with a
-  1 px tinted border, a 10 % fill, 12 px text at weight 500, and one tone per meaning. Statuses get
-  a leading dot. Unreviewed machine output uses a dashed amber border.
-- **Buttons and fields** follow the shadcn scale that park.fan uses. They are 34–36 px tall,
-  outlined by default, filled `primary`, `brand` with the gradient, or `danger` and `ghost`.
-  Focus shows a 3 px ring in the brand blue at 50 %. Tabs are park.fan's segmented tabs: a muted
-  track with a raised active segment.
-- **Keyboard hints** (`.kbd`) are drawn wherever a shortcut exists, as in the admin.
-- **Jarvis start page** (`pages/Dashboard.tsx`). It keeps the glassmorphism concept: the drifting
-  gradient mesh, the frosted cards and the orb. All of it is now in brand colours. The mesh is
-  blue, green, teal and a little warm light. The orb is a blue-to-green conic gradient, and the ask
-  pill and citations use the brand gradient. Cards use `HEAVY_GLASS`: background at 62 % (white
-  in light, navy-tinted in dark) with a 24 px blur, park.fan's light rim and an 18 px radius. Card
-  heads are the admin `PanelHeader` (icon plate and title) rather than uppercase labels. The
-  topbar turns transparent over the mesh. On phones the ask hints become one row that scrolls
-  sideways, and the placeholder gets shorter.
-- **Motion.** We use short colour and background transitions (120 ms), a 2 px lift on glass
-  cards, the drawer slide (220 ms), and the mesh drift and orb spin. Under
-  `prefers-reduced-motion` the mesh and orb do not animate.
+| Type | Colour | Type | Colour |
+| --- | --- | --- | --- |
+| document | indigo | org | ochre |
+| e-mail | teal | topic | violet |
+| note | sand | tag | jade |
+| event | terracotta | task | vermilion |
+| person | rose | domain | slate |
 
-## Differences from park.fan
+Domain colours are deep enough for white text: Privat is jade, Arbeit indigo, Verein terracotta.
 
-- park.fan's site is dark by default and its admin is always dark. Zettra follows the OS setting,
-  so both themes are first-class.
-- park.fan is built on Tailwind and shadcn. Zettra keeps plain CSS with tokens, because the app is
-  small and the class vocabulary maps one-to-one.
+## Type
+
+- **Fraunces** (variable serif, optical sizes) for page titles, card heads, the greeting, summaries
+  and the document text. Documents are letters, and a serif reads like one.
+- **Instrument Sans** (variable) for the interface: compact and precise, with tabular figures for
+  amounts and dates.
+- **JetBrains Mono** for IDs, hashes and virus names.
+
+All three are self-hosted with `@fontsource-variable/*`.
+
+Scale:
+- Body text is 14.5 px.
+- Page titles are 34 px at weight 560; the Jarvis greeting is 54 px.
+- Kickers are 11.5 px uppercase in marigold ink.
+- Sidebar section labels are Fraunces italic.
+
+## Shape and depth
+
+- **Radii:** 5, 7, 9, 12, 16 and 22 px. Chips use 5 px, so they look like paper tags rather than
+  pills.
+- **Sheets:** a 1 px rule and a soft shadow that falls downward. No glass on content pages.
+- **Tabs:** index-card tabs. The active tab is a sheet standing up from the rule, with a marigold
+  edge.
+
+## Logo
+
+An index slip in indigo with a folded corner. A marigold thread runs between two white "notes" in
+the shape of a Z (`BrandMark` in `components/ui.tsx`; the favicon in `index.html` is the same
+SVG). The wordmark is "Zettra" in Fraunces at weight 620.
+
+## Shell
+
+- **Sidebar, the "index"** (`components/Shell.tsx`), on a slightly darker paper, from top to bottom:
+  - the lockup;
+  - a command bar ("Suchen oder fragen", hint `/`);
+  - the domain tabs;
+  - the navigation: Jarvis, Briefkasten, Prüfen, Kalender, Karte; the topics; the Jarvis and Debug
+    sections;
+  - the language switch.
+  The current page is a raised sheet with a marigold ribbon on its left edge, like a bookmark.
+- **Pages** sit full-bleed on paper, with no top bar on desktop. Each page opens with a kicker, an
+  icon plate and a serif title.
+- **Phone (≤ 860 px):** a slim top bar (lockup, search) and a bottom tab bar (Jarvis, Briefkasten,
+  Kalender, Karte, Mehr). The sidebar becomes a drawer. No page scrolls sideways at 390 px.
+
+## Jarvis: "ink aurora"
+
+The start page keeps its glassmorphism:
+- **Background:** drifting light in indigo, violet, marigold and teal, under faint notebook ruling.
+- **Cards:** frosted glass with a thin indigo-to-marigold thread along the top edge.
+- **Orb:** an ink drop (a conic gradient of indigo, violet, orange and marigold) with a marigold
+  spark orbiting it.
+- **Greeting:** Fraunces.
+- **Layout:** the bento holds the feed, a two-week mini calendar, appointments, fixed costs,
+  cancellation windows, new links, the inbox drop and system status.
+
+## Drag & drop
+
+Native HTML5 drag & drop, shared through `lib/dnd.ts`:
+- **Payload:** a dragged node carries `{id, type, title}` under `application/x-zettra-node`.
+- **Targets:** `useDropTarget(spec)` makes an element a target. Its spec says what files and what
+  nodes do there, and the label of each action.
+- **Actions:** `components/drop.ts` (`useDropActions`) holds the actions and their toasts, so a
+  gesture does the same thing everywhere.
+
+Feedback while dragging:
+1. Every compatible target gets a dashed indigo outline.
+2. The target under the pointer turns marigold.
+3. A pill at the bottom names the action, e.g. "↳ Als Notiz an Termin „…“ hängen" or
+   "↳ Bereich: Arbeit".
+4. A toast confirms the drop.
+
+| Dropped | onto | does |
+| --- | --- | --- |
+| files | anywhere | into the Briefkasten |
+| files | a node page, map node, event row, task, topic, tag pill, domain tab, calendar day | upload, then link (`notes_of` for events, `about_topic`, tag, domain) |
+| a node (inbox row, search result, feed/calendar item, map, connection list, review) | another node, task or event | `related` / `notes_of` / `about_topic` edge, `origin = user` |
+| a node | a domain tab | sets the domain |
+| a task | a feed bucket / a calendar day | sets `due` (today, end of week, +14 days / that day) |
+| a task | the "erledigt" zone | marks it done |
+| a node | the Ask box | asks Jarvis about it |
+| an e-mail | Wichtig / Unwichtig / Spam in the inbox | sets the mail class |
+
+Every drop has a click or keyboard alternative:
+- on node pages: "Datei anhängen", "Verknüpfen …" (search picker), "+ Tag", the domain switch and
+  "Jarvis fragen";
+- in the feed: a reschedule menu on each task;
+- in the inbox: the mail-class buttons.
+
+Sources are draggable only on fine pointers, so touch scrolling is not affected.
+
+## Connection map
+
+`components/GraphMap.tsx` is an SVG renderer of its own on top of `d3-force`.
+
+Look:
+- Nodes are index slips with a type stripe and icon.
+- Edges are threads: indigo for links, rose for people, marigold for attachments and notes,
+  dashed while unreviewed. Rejected edges are not drawn.
+
+Interaction:
+- Drag a slip to pin it; pins are kept per map in localStorage.
+- Pull the ● handle onto another slip to link them. A small kind picker opens, and the kind it
+  suggests first depends on the target.
+- Click an edge to confirm or remove it.
+- Double-click a node, or press Space, to expand it; click or Enter opens it.
+- Wheel or the buttons zoom; fit, depth (1–3) and reset layout are in the toolbar.
+- Files dropped on a slip are uploaded and linked to it.
+
+The map is the default view of a node page's "Verbindungen" tab, and also a page of its own
+(`/map`). That page starts from `?n=`, the selected domain or the largest topic.
+
+We chose a custom renderer over React Flow because its current major release (13.x) is very new,
+and an SVG of our own gives full control of the look and of the file drops.
+
+## Calendar
+
+`/calendar` has month, week and list views over four kinds of item, each toggled by a legend chip:
+- events, coloured per source account;
+- tasks, overdue ones in vermilion;
+- deadlines, with a flag;
+- received documents, folded into a count with dots.
+
+More behaviour:
+- Today wears the marigold dot.
+- ← and → page through the calendar; t jumps to today.
+- Tasks drag to other days, files drop on days, and nodes or files drop on events as notes.
+- The Jarvis page has a two-week strip with one dot per kind; clicking a day lists its items.
+
+## Search
+
+`/` (outside text fields) or ⌘K opens the quick search.
+- **Rows** show the type plate or a thumbnail, the title, and a subline: type · sender/org · date ·
+  amount · due · connections. Below that come domain, spam and quarantine chips and the
+  highlighted snippet.
+- **Preview pane:** thumbnail, summary, key fields, status and connections. Tab or → moves focus
+  into it.
+- **Search page:** uses the same rows.
+
+## Mail class and file security
+
+- **Inbox:** filters by class (Wichtig / Unwichtig / Spam / Quarantäne). Spam and bulk rows are
+  dimmed with a chip; quarantined rows get a vermilion edge.
+- **E-mail page:** shows the class with its reasons, the three corrections, and "Für alle Mails von
+  … merken".
+- **File page:** a security banner for files not scanned clean (state, reasons, virus name):
+  - "Trotzdem freigeben" needs a confirmation that names the virus and has to be ticked;
+  - such files are offered as downloads only, never previewed.
 
 ## i18n
 
-`src/i18n/` holds `de.ts` (the source catalog) and `en.ts`, which is typed as `Messages` (that is,
-`typeof de`), so a missing or extra key fails `tsc`. `t(key, vars)` is typed against every dotted
-path. It interpolates `{name}` and picks a plural form with `Intl.PluralRules` from `vars.count`.
-`I18nProvider` holds the locale. It persists the choice in `localStorage` under `zettra.locale`,
-starts from `navigator.language` (de → German, otherwise English) and sets `<html lang>`.
-`lib/format.ts` formats dates, numbers, currency, percentages and relative times for the active
-locale: de-DE, or en-GB unless the browser asks for en-US. The language switch sits at the foot of
-the sidebar and in the onboarding header. Server-written text (briefings, answers, task titles,
-reasons, domain and topic names) is shown as received.
+`src/i18n/de.ts` is the source catalog. `en.ts` is typed against it, so a missing or extra key
+fails `tsc`.
+
+`t()`:
+- is typed against every dotted path;
+- interpolates `{name}`;
+- picks plural forms with `Intl.PluralRules` from `count`.
+
+The provider:
+- persists the choice in `localStorage` (`zettra.locale`);
+- defaults from `navigator.language`;
+- sets `<html lang>`.
+
+Dates, numbers, money and relative times follow the active locale.

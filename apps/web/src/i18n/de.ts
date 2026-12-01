@@ -240,6 +240,7 @@ export const de = {
     noVector: 'semantische Suche aktiv, sobald ein Embedding-Modell verbunden ist',
     page: 'S. {page}',
     rankTitle: 'Rang je Signal (RRF)',
+    due: 'fällig {date}',
     none: 'Nichts gefunden.',
   },
   insights: {
@@ -489,15 +490,7 @@ export const de = {
       clientId: 'Client-ID',
       clientSecret: 'Client-Secret',
       keepUnchanged: 'unverändert lassen …',
-      av: {
-      title: 'Virenscanner',
-      ok: 'läuft{version}',
-      down: 'nicht erreichbar: {error}',
-      notConfigured: 'nicht eingerichtet – Dateien bleiben ungeprüft',
-      required: 'Pflicht: ungeprüfte Dateien werden nicht verarbeitet',
-    },
-    quarantined: { one: '1 in Quarantäne', other: '{count} in Quarantäne' },
-    saved: 'Google-App gespeichert',
+      saved: 'Google-App gespeichert',
       help: 'In der Google Cloud Console: OAuth-Client (Webanwendung) anlegen, obige Redirect-URI eintragen und Gmail API + Google Calendar API aktivieren. Zettra fragt nur Lesezugriff an.',
     },
     tenants: {
@@ -525,6 +518,14 @@ export const de = {
       notConnected: 'nicht verbunden',
       jobs: 'Jobs',
     },
+    av: {
+      title: 'Virenscanner',
+      ok: 'läuft{version}',
+      down: 'nicht erreichbar: {error}',
+      notConfigured: 'nicht eingerichtet – Dateien bleiben ungeprüft',
+      required: 'Pflicht: ungeprüfte Dateien werden nicht verarbeitet',
+    },
+    quarantined: { one: '1 in Quarantäne', other: '{count} in Quarantäne' },
     saved: 'Gespeichert',
   },
   onboarding: {

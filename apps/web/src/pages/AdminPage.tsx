@@ -217,7 +217,12 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
                 </td>
                 <td className="muted" style={{ fontSize: 12 }}>
                   {t('admin.tenants.counts', { docs: (tn.counts.document ?? 0) + (tn.counts.note ?? 0), mails: tn.counts.email ?? 0, events: tn.counts.event ?? 0 })}
-                  {tn.failed ? <div style={{ color: 'var(--danger-ink)' }}>{t('admin.tenants.failed', { count: tn.failed })}</div> : null}
+                  {tn.failed ? <div style={{ color: 'var(--vermilion-ink)' }}>{t('admin.tenants.failed', { count: tn.failed })}</div> : null}
+                  {tn.quarantined ? (
+                    <div>
+                      <span className="chip-tone danger">{t('admin.quarantined', { count: tn.quarantined })}</span>
+                    </div>
+                  ) : null}
                 </td>
                 <td>{tn.accounts}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>{bytes(tn.storageBytes)}</td>
@@ -278,6 +283,21 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
               <td>{m.configured ? `${m.model} · ${m.url}` : t('admin.system.notConnected')}</td>
             </tr>
           ))}
+          {o.system.av && (
+            <tr>
+              <td className="muted">{t('admin.av.title')}</td>
+              <td>
+                {!o.system.av.configured ? (
+                  <span className="chip-tone warning">{t('admin.av.notConfigured')}</span>
+                ) : o.system.av.ok ? (
+                  <span className="status ready">{t('admin.av.ok', { version: o.system.av.version ? ` · ${o.system.av.version}` : '' })}</span>
+                ) : (
+                  <span className="status failed block">{t('admin.av.down', { error: o.system.av.error ?? '?' })}</span>
+                )}
+                {o.system.av.required && <span className="faint" style={{ marginLeft: 8, fontSize: 12 }}>{t('admin.av.required')}</span>}
+              </td>
+            </tr>
+          )}
           <tr>
             <td className="muted">{t('admin.system.jobs')}</td>
             <td>{o.system.jobs.map((j) => `${j.name}/${j.state}: ${j.n}`).join(' · ') || '—'}</td>

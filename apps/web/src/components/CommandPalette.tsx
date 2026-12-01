@@ -2,12 +2,13 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Link2, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../api';
+import { api, type SearchMeta } from '../api';
 import { useT } from '../i18n';
 import { fieldLabel, fieldValue, formatDate, typeLabel } from '../lib/format';
 import { useDomain } from './domain';
 import { ResultRow } from './ResultRow';
-import { iconFor, StatusPill } from './ui';
+import { StatusPill } from './ui';
+import { Thumb } from './Thumb';
 
 function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value);
@@ -18,7 +19,7 @@ function useDebounced<T>(value: T, ms: number): T {
   return v;
 }
 
-type Item = { key: string; id: string; type: string; title: string; snippet?: string | null; date?: string | null; group: string };
+type Item = { key: string; id: string; type: string; title: string; snippet?: string | null; date?: string | null; group: string; meta?: SearchMeta | null; summary?: string | null };
 
 /**
  * Quick search (`/` or ⌘K): title typeahead plus full hybrid search as rich rows, with a preview of
@@ -44,11 +45,31 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     for (const s of suggest.data ?? []) {
       seen.add(s.id);
       const h = hits.get(s.id);
-      out.push({ key: `s${s.id}`, id: s.id, type: s.type, title: s.title, snippet: h?.snippet ?? null, date: h?.node.occurredAt ?? null, group: t('palette.groupTitle') });
+      out.push({
+        key: `s${s.id}`,
+        id: s.id,
+        type: s.type,
+        title: s.title,
+        snippet: h?.snippet ?? null,
+        date: h?.node.occurredAt ?? s.occurredAt ?? null,
+        group: t('palette.groupTitle'),
+        meta: h?.meta ?? s.meta ?? null,
+        summary: s.summary ?? h?.node.summary ?? null,
+      });
     }
     for (const h of search.data?.hits ?? []) {
       if (seen.has(h.node.id)) continue;
-      out.push({ key: `h${h.node.id}`, id: h.node.id, type: h.node.type, title: h.node.title ?? t('common.untitled'), snippet: h.snippet, date: h.node.occurredAt ?? null, group: t('palette.groupContent') });
+      out.push({
+        key: `h${h.node.id}`,
+        id: h.node.id,
+        type: h.node.type,
+        title: h.node.title ?? t('common.untitled'),
+        snippet: h.snippet,
+        date: h.node.occurredAt ?? null,
+        group: t('palette.groupContent'),
+        meta: h.meta ?? null,
+        summary: h.node.summary,
+      });
     }
     return out.slice(0, 20);
   }, [suggest.data, search.data, t]);
@@ -56,8 +77,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   useEffect(() => input.current?.focus(), []);
   useEffect(() => setSel(0), [dq]);
   const focused = items[sel];
-  // SPEC-GAP: the preview reads the node itself; per-hit metadata and a thumbnail endpoint are
-  // coming from the server and will replace this request and the type plate.
+  // Key fields and the summary come from the node itself; the card facts from the hit's meta.
   const preview = useQuery({ queryKey: ['node', focused?.id], queryFn: () => api.node(focused!.id), enabled: !!focused, staleTime: 30_000 });
 
   const go = (item?: Item) => {
@@ -87,7 +107,6 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 
   let lastGroup = '';
   const d = preview.data;
-  const PreviewIcon = d ? iconFor(d.node.type, d.node.content_kind ?? null) : null;
   return (
     <div className="palette-backdrop" onMouseDown={onClose}>
       <div className="palette quick" role="dialog" aria-label={t('palette.placeholder')} onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKey}>
@@ -110,6 +129,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
                     title={item.title}
                     snippet={item.snippet}
                     date={item.date}
+                    meta={item.meta}
                     selected={i === sel}
                     onHover={() => setSel(i)}
                     onOpen={() => go(item)}
@@ -130,7 +150,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
             <aside className="palette-preview" ref={previewRef} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && go(focused)} aria-label={t('palette.preview')}>
               {d && d.node.id === focused.id ? (
                 <>
-                  <div className={`preview-thumb type-${d.node.type}`}>{PreviewIcon && <PreviewIcon />}</div>
+                  <Thumb id={d.node.id} type={d.node.type} kind={d.node.content_kind} available={!!focused.meta?.thumb} className="preview-thumb" />
                   <div className="preview-kicker">
                     {typeLabel(d.node.type)} · {formatDate(d.node.occurred_at)}
                   </div>

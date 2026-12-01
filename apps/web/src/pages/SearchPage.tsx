@@ -50,6 +50,7 @@ export function SearchPage() {
             title={h.node.title ?? t('common.untitled')}
             snippet={h.snippet}
             date={h.node.occurredAt ?? null}
+            meta={h.meta ?? null}
             facts={h.anchor?.page !== undefined ? <span>{t('search.page', { page: h.anchor.page })}</span> : null}
             onOpen={() => navigate(`/n/${h.node.id}`)}
             aside={
