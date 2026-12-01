@@ -113,6 +113,18 @@ export const de = {
     used: 'Aus dem Gedächtnis:',
     open: 'Gedächtnis',
   },
+  enums: {
+    origin: { heuristic: 'Regel', rule: 'Regel', llm: 'KI', model: 'KI', user: 'Du', agent: 'Agent', import: 'Import', system: 'System' },
+    source: { upload: 'Hochgeladen', note: 'Notiz', email: 'E-Mail', imap: 'Postfach', google: 'Google', ics: 'Kalender-Abo', caldav: 'Kalender', scanner: 'Scanner', folder: 'Ordner', api: 'API', agent: 'Agent', action: 'Aufgabe', mcp: 'Agent' },
+    status: { ready: 'Fertig', ingesting: 'In Arbeit', failed: 'Fehler', quarantined: 'In Quarantäne', pending: 'Wartet', clean: 'Geprüft' },
+    reason: {
+      threadLink: 'Gleicher Mail-Verlauf, Anhang, Aktenzeichen oder Termin',
+      agentLink: 'Von einem Agenten verknüpft',
+      yourDecision: 'Deine Entscheidung',
+      newerVersion: 'Neuere Version',
+      agentTask: 'Aufgabe von einem Agenten',
+    },
+  },
   fab: {
     remember: 'Merk dir …',
     rememberDesc: 'Etwas, das Zia über dich wissen soll',
@@ -321,8 +333,9 @@ export const de = {
     lead: 'Alles, was reinkommt – Uploads, Scanner-Ordner, weitergeleitete Mails. Zia sortiert automatisch.',
     uploading: 'Lade hoch …',
     dropzone: 'Dateien hierher ziehen oder klicken',
+    dropzoneTouch: 'Datei oder Foto hinzufügen',
     filters: {
-      all: 'Alles',
+      all: 'Alle',
       documents: 'Dokumente',
       emails: 'E-Mails',
       notes: 'Notizen',
@@ -338,6 +351,14 @@ export const de = {
     empty: 'Noch nichts eingegangen.',
   },
   review: {
+    progress: '{done} / {total} geprüft',
+    groupCount: { one: '1 Vorschlag', other: '{count} Vorschläge' },
+    confirmAll: 'Alle bestätigen',
+    confirmed: 'Bestätigt',
+    rejected: 'Abgelehnt',
+    confirmedN: { one: '1 Vorschlag bestätigt', other: '{count} Vorschläge bestätigt' },
+    expand: 'Aufklappen',
+    collapse: 'Zuklappen',
     title: 'Prüfen',
     lead: 'Zia entscheidet automatisch – hier korrigierst du. Unsicherstes zuerst.',
     keys: 'Tastatur:',
@@ -361,7 +382,9 @@ export const de = {
   },
   insights: {
     title: 'Lernkurve',
-    lead: 'Jede Bestätigung und Korrektur fließt hier ein. Präzision = bestätigt ÷ (bestätigt + korrigiert + abgelehnt).',
+    lead: 'Wie oft Zia richtig lag – jede Bestätigung und Korrektur zählt.',
+    formula: 'Präzision = bestätigt ÷ (bestätigt + korrigiert + abgelehnt)',
+    toReview: 'Vorschläge prüfen',
     weekly: 'Feedback pro Woche',
     weekTitle: '{week}: {correct} richtig, {wrong} falsch',
     noFeedback: 'Noch kein Feedback – bestätige oder korrigiere ein paar Vorschläge.',
@@ -909,6 +932,7 @@ export const de = {
     domain: 'Bereich',
   },
   fields: {
+    mail_class: 'Mail-Klasse',
     doc_type: 'Dokumenttyp',
     document_date: 'Dokumentdatum',
     amount_gross: 'Betrag',

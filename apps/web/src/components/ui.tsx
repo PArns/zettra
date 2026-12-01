@@ -18,6 +18,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { Ellipsis } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useI18n, useT, LOCALES, type Locale } from '../i18n';
+import { statusLabel } from '../lib/format';
 
 export function iconFor(type: string, contentKind?: string | null): LucideIcon {
   if (type === 'email') return Mail;
@@ -42,7 +43,7 @@ export function NodeIcon({ type, kind, size = 16 }: { type: string; kind?: strin
 
 export function StatusPill({ status }: { status: string }) {
   const t = useT();
-  const label = status === 'ready' ? t('status.ready') : status === 'ingesting' ? t('status.ingesting') : status === 'failed' ? t('status.failed') : status;
+  const label = statusLabel(status);
   return <span className={`status ${status}`}>{label}</span>;
 }
 
@@ -244,6 +245,46 @@ export function useLeaving(ms = 220) {
     setGone(drop);
   }, []);
   return { leaving, gone, remove, restore };
+}
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Modal behaviour for a dialog element: focus moves into it (unless something inside already has
+ * it), Tab stays inside, Escape closes, and focus returns to the trigger when it closes.
+ */
+export function useDialog(ref: React.RefObject<HTMLElement | null>, onClose: () => void) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const el = ref.current;
+    const trigger = document.activeElement as HTMLElement | null;
+    if (el && !el.contains(document.activeElement)) (el.querySelector<HTMLElement>('[autofocus], input, textarea, select') ?? el.querySelector<HTMLElement>(FOCUSABLE) ?? el).focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (!el) return;
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        close.current();
+      } else if (e.key === 'Tab') {
+        const items = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
+        if (!items.length) return;
+        const first = items[0]!;
+        const last = items[items.length - 1]!;
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      if (trigger && document.contains(trigger)) trigger.focus();
+    };
+  }, [ref]);
 }
 
 /**

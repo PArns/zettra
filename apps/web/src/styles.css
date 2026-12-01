@@ -1865,3 +1865,25 @@ table.grid tbody tr.leaving td { animation: leave 0.22s ease-in forwards; }
 @media (max-width: 1100px) { .inbox-filters { flex-wrap: wrap; } .inbox-filters .class-filter { margin-left: 0; } }
 .seg-count.is-empty { visibility: hidden; }
 .nav-skeleton { height: 34px; margin: 0; border-radius: var(--r-md); }
+
+/* ===================================================================== Overlays: blur that works
+   A backdrop-filter only sees what lies behind it up to the nearest "backdrop root" (an ancestor
+   with its own backdrop-filter, filter, opacity < 1 or mask). The overlay element itself therefore
+   carries no blur, no tint and no opacity animation; its ::before is the scrim (a sibling layer
+   behind the dialog), and the dialog's own frosted blur samples the page through it. */
+.palette-backdrop, .onboarding-backdrop:not(.auth-backdrop) {
+  background: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; animation: none !important;
+}
+.palette-backdrop::before, .onboarding-backdrop:not(.auth-backdrop)::before {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: oklch(0.25 0.04 250 / 0.3); backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%);
+  animation: fade-in 0.2s ease-out;
+}
+@media (prefers-color-scheme: dark) { .palette-backdrop::before, .onboarding-backdrop:not(.auth-backdrop)::before { background: oklch(0.06 0.02 255 / 0.42); } }
+@media (prefers-reduced-transparency: reduce) { .palette-backdrop::before, .onboarding-backdrop:not(.auth-backdrop)::before { backdrop-filter: none; -webkit-backdrop-filter: none; background: oklch(0.2 0.03 250 / 0.55); } }
+@media (prefers-reduced-motion: reduce) { .palette-backdrop::before, .onboarding-backdrop:not(.auth-backdrop)::before { animation: none; } }
+/* Dialog panels: dense enough that nothing behind them is readable, even without blur. */
+.palette, .onboarding, .modal, .confirm-dialog, .fab-sheet { background-color: color-mix(in oklab, var(--panel-solid) 93%, transparent); }
+.menu, .map-pop, .map-start-list, .toast, .tooltip { background-color: color-mix(in oklab, var(--panel-solid) 94%, transparent); }
+@keyframes sheet-in { from { opacity: 0; transform: translateY(8px) scale(0.92); } }
+.account-dialog { width: min(480px, calc(100vw - 32px)); }

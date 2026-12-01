@@ -34,7 +34,7 @@ import { canPreview, DownloadLink, MailClassPanel, SecurityBanner } from '../com
 import { iconFor, MoreMenu, NodeIcon, PageSkeleton, StatusPill, Track, useToast } from '../components/ui';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
 import { useT } from '../i18n';
-import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, relativeTime, typeLabel } from '../lib/format';
+import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, originLabel, reasonLabel, relativeTime, typeLabel } from '../lib/format';
 
 type Tab = 'content' | 'links' | 'debug';
 
@@ -215,7 +215,7 @@ function Properties({ d }: { d: NodeDetail }) {
   };
 
   const pill = (e: EdgeView, cls: string) => (
-    <span key={e.id} className={`pill ${cls} ${e.review}`} title={`${e.origin} · ${confidenceLabel(e.confidence)} · ${e.review}`}>
+    <span key={e.id} className={`pill ${cls} ${e.review}`} title={`${originLabel(e.origin)} · ${confidenceLabel(e.confidence)} · ${e.review}`}>
       <Link to={`/n/${e.other_id}`}>{e.other_title}</Link>
       {e.review === 'unreviewed' && (
         <>
@@ -297,7 +297,7 @@ function Properties({ d }: { d: NodeDetail }) {
           <div className="prop-key" title={f.key}>
             <span className={`dot ${f.review}`} /> {fieldLabel(f.key)}
           </div>
-          <div className="prop-value" title={`${f.origin} · ${confidenceLabel(f.confidence)}${f.evidence?.[0]?.quote ? ` · ${t('common.quote', { text: f.evidence[0].quote })}` : ''}`}>
+          <div className="prop-value" title={`${originLabel(f.origin)} · ${confidenceLabel(f.confidence)}${f.evidence?.[0]?.quote ? ` · ${t('common.quote', { text: f.evidence[0].quote })}` : ''}`}>
             <span style={f.review === 'rejected' ? { textDecoration: 'line-through', opacity: 0.5 } : undefined}>{fieldValue(f)}</span>
             {f.review === 'unreviewed' && <span className="faint" style={{ fontSize: 12 }}>{confidenceLabel(f.confidence)}</span>}
             {f.review === 'corrected' && <span className="faint" style={{ fontSize: 12 }}>{t('node.corrected')}</span>}
@@ -439,8 +439,8 @@ function Connections({ edges, rootId }: { edges: EdgeView[]; rootId: string }) {
                 </Link>
                 <span className={`dot ${e.review}`} title={e.review} />
                 <span className="row-meta">
-                  {e.evidence?.[0]?.reason ? `${e.evidence[0].reason}${e.evidence[0].quote ? ` ${t('common.quote', { text: e.evidence[0].quote })}` : ''} · ` : ''}
-                  {e.origin === 'agent' ? t('node.agent', { name: e.evidence?.[0]?.agent ?? '' }) : e.origin} · {confidenceLabel(e.confidence)}
+                  {e.evidence?.[0]?.reason ? `${reasonLabel(e.evidence[0].reason)}${e.evidence[0].quote ? ` ${t('common.quote', { text: e.evidence[0].quote })}` : ''} · ` : ''}
+                  {e.origin === 'agent' ? t('node.agent', { name: e.evidence?.[0]?.agent ?? '' }) : originLabel(e.origin)} · {confidenceLabel(e.confidence)}
                 </span>
                 <ReviewButtons
                   review={e.review}
@@ -527,7 +527,7 @@ function DomainRow({ d }: { d: NodeDetail }) {
     },
   });
   if (!DOMAIN_TYPES.includes(d.node.type) || domains.length === 0) return null;
-  const reason = current?.evidence?.map((e) => e.reason).filter(Boolean).join(' · ');
+  const reason = current?.evidence?.map((e) => e.reason).filter((r): r is string => !!r).map(reasonLabel).join(' · ');
   return (
     <div className="prop">
       <div className="prop-key">
@@ -648,7 +648,7 @@ function EventPanel({ d }: { d: NodeDetail }) {
               {n.other_title}
             </Link>
             <span className="row-meta">
-              {n.origin === 'user' ? t('node.event.linkedByYou') : t('node.event.auto', { reasons: n.evidence?.map((x) => x.reason).join(' · ') ?? '' })}
+              {n.origin === 'user' ? t('node.event.linkedByYou') : t('node.event.auto', { reasons: n.evidence?.map((x) => reasonLabel(x.reason ?? '')).join(' · ') ?? '' })}
             </span>
             {n.review === 'unreviewed' && <ReviewButtonsInline id={n.id} />}
           </div>

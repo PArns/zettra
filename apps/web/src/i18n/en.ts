@@ -109,6 +109,18 @@ export const en: Messages = {
     used: 'From memory:',
     open: 'Memory',
   },
+  enums: {
+    origin: { heuristic: 'Rule', rule: 'Rule', llm: 'AI', model: 'AI', user: 'You', agent: 'Agent', import: 'Import', system: 'System' },
+    source: { upload: 'Uploaded', note: 'Note', email: 'E-mail', imap: 'Mailbox', google: 'Google', ics: 'Calendar feed', caldav: 'Calendar', scanner: 'Scanner', folder: 'Folder', api: 'API', agent: 'Agent', action: 'Task', mcp: 'Agent' },
+    status: { ready: 'Ready', ingesting: 'Processing', failed: 'Failed', quarantined: 'Quarantined', pending: 'Waiting', clean: 'Checked' },
+    reason: {
+      threadLink: 'Same mail thread, attachment, reference number or meeting',
+      agentLink: 'Linked by an agent',
+      yourDecision: 'Your decision',
+      newerVersion: 'Newer version',
+      agentTask: 'Task created by an agent',
+    },
+  },
   fab: {
     remember: 'Remember …',
     rememberDesc: 'Something Zia should know about you',
@@ -317,6 +329,7 @@ export const en: Messages = {
     lead: 'Everything that comes in – uploads, scanner folders, forwarded mail. Zia sorts it automatically.',
     uploading: 'Uploading …',
     dropzone: 'Drag files here or click',
+    dropzoneTouch: 'Add a file or photo',
     filters: {
       all: 'Everything',
       documents: 'Documents',
@@ -334,6 +347,14 @@ export const en: Messages = {
     empty: 'Nothing has come in yet.',
   },
   review: {
+    progress: '{done} / {total} reviewed',
+    groupCount: { one: '1 suggestion', other: '{count} suggestions' },
+    confirmAll: 'Confirm all',
+    confirmed: 'Confirmed',
+    rejected: 'Rejected',
+    confirmedN: { one: '1 suggestion confirmed', other: '{count} suggestions confirmed' },
+    expand: 'Expand',
+    collapse: 'Collapse',
     title: 'Review',
     lead: 'Zia decides automatically – this is where you correct it. Least certain first.',
     keys: 'Keyboard:',
@@ -357,7 +378,9 @@ export const en: Messages = {
   },
   insights: {
     title: 'Learning curve',
-    lead: 'Every confirmation and correction counts here. Precision = confirmed ÷ (confirmed + corrected + rejected).',
+    lead: 'How often Zia was right – every confirmation and correction counts.',
+    formula: 'Precision = confirmed ÷ (confirmed + corrected + rejected)',
+    toReview: 'Review suggestions',
     weekly: 'Feedback per week',
     weekTitle: '{week}: {correct} right, {wrong} wrong',
     noFeedback: 'No feedback yet – confirm or correct a few suggestions.',
@@ -905,6 +928,7 @@ export const en: Messages = {
     domain: 'Domain',
   },
   fields: {
+    mail_class: 'Mail class',
     doc_type: 'Document type',
     document_date: 'Document date',
     amount_gross: 'Amount',

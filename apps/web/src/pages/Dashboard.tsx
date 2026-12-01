@@ -30,8 +30,8 @@ import { MiniCalendar } from '../components/MiniCalendar';
 import { CaseStatusChip } from '../components/cases';
 import { dueForBucket, nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
 import { currentLocale, useT, type MessageKey } from '../i18n';
-import { CountUp, NodeIcon, Portal, useLeaving, useToast } from '../components/ui';
-import { daysUntil, formatDate, formatMoney, formatTime, formatWeekdayDate, greeting } from '../lib/format';
+import { CountUp, NodeIcon, Portal, useDialog, useLeaving, useToast } from '../components/ui';
+import { daysUntil, formatDate, formatMoney, formatTime, formatWeekdayDate, greeting, reasonLabel } from '../lib/format';
 
 const eur = (n: number) => formatMoney(n);
 const HINTS: MessageKey[] = ['zia.hints.todo', 'zia.hints.fixedCosts', 'zia.hints.cancel', 'zia.hints.insurance'];
@@ -429,15 +429,12 @@ function FeedCard({ a }: { a: Attention }) {
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   const t = useT();
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
+  const ref = useRef<HTMLDivElement>(null);
+  useDialog(ref, onClose);
   return (
     <Portal>
       <div className="palette-backdrop" onMouseDown={onClose}>
-        <div className="modal glass" role="dialog" aria-label={title} onMouseDown={(e) => e.stopPropagation()}>
+        <div ref={ref} className="modal glass" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}>
           <div className="answer-head">
             <b>{title}</b>
             <button className="icon-btn" onClick={onClose} style={{ marginLeft: 'auto' }} aria-label={t('common.close')}>
@@ -594,7 +591,7 @@ function LinksCard({ a }: { a: Attention }) {
               <NodeIcon type={l.dst_type} size={14} /> {l.dst_title}
             </Link>
             <span className="m link-reason">
-              {l.evidence?.[0]?.reason ?? ''}
+              {reasonLabel(l.evidence?.[0]?.reason ?? '')}
               {l.origin === 'agent' ? ` · ${t('zia.links.agent', { name: l.evidence?.[0]?.agent ?? '' })}` : ''}
             </span>
             <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => review.mutate({ id: l.id, ok: true })}>

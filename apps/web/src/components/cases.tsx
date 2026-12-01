@@ -1,13 +1,13 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Briefcase, CalendarClock, Layers, ListTodo, Plus, Wand2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, type CaseCandidate, type CaseMemberSuggestion, type CaseStatus, type CaseSummary } from '../api';
 import { useT, type MessageKey } from '../i18n';
 import { useDropTarget } from '../lib/dnd';
-import { daysUntil, formatDate, relativeTime } from '../lib/format';
+import { daysUntil, formatDate, reasonLabel, relativeTime } from '../lib/format';
 import { useDropActions } from './drop';
-import { NodeIcon, Portal, useLeaving, useToast } from './ui';
+import { NodeIcon, Portal, useDialog, useLeaving, useToast } from './ui';
 
 export const CASE_STATUS_LABEL: Record<CaseStatus, MessageKey> = {
   open: 'cases.status.open',
@@ -138,15 +138,13 @@ export function NewCaseDialog({ nodeIds, onClose }: { nodeIds: string[]; onClose
     },
     onError: (e) => toast(t('common.error', { message: (e as Error).message })),
   });
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
+  const ref = useRef<HTMLFormElement>(null);
+  useDialog(ref, onClose);
   return (
     <Portal>
       <div className="palette-backdrop" onMouseDown={onClose}>
         <form
+          ref={ref}
           className="confirm-dialog panel new-case"
           role="dialog"
           aria-modal="true"
@@ -178,7 +176,7 @@ export function NewCaseDialog({ nodeIds, onClose }: { nodeIds: string[]; onClose
                     <span className="suggest-title">{r.title ?? t('common.untitled')}</span>
                     <span className="suggest-sub">
                       {r.date && <span>{formatDate(r.date)}</span>}
-                      {r.inCase ? <span>{t('cases.suggest.inOther', { title: r.inCase.title ?? t('common.untitled') })}</span> : r.reasons.slice(0, 2).map((x) => <span key={x}>{x}</span>)}
+                      {r.inCase ? <span>{t('cases.suggest.inOther', { title: r.inCase.title ?? t('common.untitled') })}</span> : r.reasons.slice(0, 2).map((x) => <span key={x}>{reasonLabel(x)}</span>)}
                     </span>
                   </span>
                 </label>
@@ -296,7 +294,7 @@ export function CaseSuggestions({ caseId }: { caseId: string }) {
                 {s.date && <span className="faint">{formatDate(s.date)}</span>}
                 {s.reasons.slice(0, 3).map((r) => (
                   <span key={r} className="reason">
-                    {r}
+                    {reasonLabel(r)}
                   </span>
                 ))}
               </div>

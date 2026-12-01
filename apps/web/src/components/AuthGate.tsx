@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { KeyRound, LogOut, UserPlus, UserRound, X } from 'lucide-react';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, api, type AuthStatus } from '../api';
 import { formatDate } from '../lib/format';
 import { browserLocale, useI18n, useT } from '../i18n';
-import { Ambient, Brand, LanguageSwitch, Portal, Track, useToast } from './ui';
+import { Ambient, Brand, LanguageSwitch, Portal, Track, useDialog, useToast } from './ui';
 
 /**
  * Shows first-run setup or the sign-in screen until there is a session; renders the app after.
@@ -360,15 +360,12 @@ function AccountDialog({ user, onClose }: { user: NonNullable<AuthStatus['user']
     setLocale(next ?? browserLocale());
     void saveProfile({ locale: next });
   };
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
+  const ref = useRef<HTMLDivElement>(null);
+  useDialog(ref, onClose);
   return (
     <Portal>
       <div className="onboarding-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-        <div className="onboarding glass auth-card account-dialog" role="dialog" aria-modal="true" aria-labelledby="acct-title">
+        <div ref={ref} tabIndex={-1} className="onboarding glass auth-card account-dialog" role="dialog" aria-modal="true" aria-labelledby="acct-title">
           <div className="ob-top">
             <h2 id="acct-title">{t('auth.account')}</h2>
             <button type="button" className="icon-btn" aria-label={t('auth.close')} title={t('auth.close')} onClick={onClose}>

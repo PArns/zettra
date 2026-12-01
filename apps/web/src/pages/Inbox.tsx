@@ -11,7 +11,7 @@ import { nodeDragProps, useDropTarget } from '../lib/dnd';
 import { MailClassChip, SecurityChip } from '../components/MailSecurity';
 import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../components/ui';
-import { formatDate, relativeTime, typeLabel } from '../lib/format';
+import { formatDate, formatTime, relativeTime, sourceLabel, typeLabel } from '../lib/format';
 import { CaseChip } from '../components/cases';
 
 const FILTERS: Array<[string, MessageKey]> = [
@@ -39,6 +39,7 @@ export function Inbox() {
   const [over, setOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const upload = useUpload();
+  const touch = typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches;
   // Deleted rows slide away at once; undo (in the toast) or an error brings them back.
   const { leaving, gone, remove, restore } = useLeaving();
   const del = useDeleteNode({ onMutate: remove, onError: restore });
@@ -53,6 +54,9 @@ export function Inbox() {
     refetchInterval: (q) => (q.state.data?.some((n) => n.status === 'ingesting') ? 1500 : 10000),
   });
 
+  // When every row says "vor 34 Minuten", the relative time tells nothing: show the real time.
+  const rows = nodes.data ?? [];
+  const sameReceived = rows.length > 1 && new Set(rows.map((n) => relativeTime(n.created_at))).size === 1;
   return (
     <div className="page wide">
       <PageHeader icon={InboxIcon} kicker={t('nav.workspace')} title={t('inbox.title')} lead={t('inbox.lead')} />
@@ -72,7 +76,7 @@ export function Inbox() {
         onDrop={() => setOver(false)}
       >
         <Upload />
-        <b>{upload.isPending ? t('inbox.uploading') : t('inbox.dropzone')}</b>
+        <b>{upload.isPending ? t('inbox.uploading') : touch ? t('inbox.dropzoneTouch') : t('inbox.dropzone')}</b>
         <input
           ref={fileInput}
           type="file"
@@ -129,13 +133,16 @@ export function Inbox() {
                       {n.case && <CaseChip id={n.case.id} title={n.case.title} />}
                     </span>
                   </td>
-                  <td className="muted">{typeLabel(n.type)}</td>
-                  <td className="muted">{formatDate(n.occurred_at)}</td>
-                  <td className="muted">{n.source}</td>
-                  <td title={n.error ?? undefined}>
-                    <StatusPill status={n.status} />
+                  <td className="muted c-type">{typeLabel(n.type)}</td>
+                  <td className="muted c-date">{formatDate(n.occurred_at)}</td>
+                  <td className="muted c-source">{n.source ? sourceLabel(n.source) : '—'}</td>
+                  {/* "Fertig" is the normal case: only other states get a badge. */}
+                  <td className="c-status" title={n.error ?? undefined}>
+                    {n.status !== 'ready' && <StatusPill status={n.status} />}
                   </td>
-                  <td className="faint" style={{ whiteSpace: 'nowrap' }}>{relativeTime(n.created_at)}</td>
+                  <td className="faint c-received" style={{ whiteSpace: 'nowrap' }} title={`${formatDate(n.created_at)} ${formatTime(new Date(n.created_at))}`}>
+                    {sameReceived ? `${formatDate(n.created_at)} ${formatTime(new Date(n.created_at))}` : relativeTime(n.created_at)}
+                  </td>
                   <td className="col-actions">
                     <button
                       type="button"
