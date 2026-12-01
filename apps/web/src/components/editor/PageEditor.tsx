@@ -7,11 +7,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useT } from '../../i18n';
 import { relativeTime } from '../../lib/format';
+import { Portal, useDialog } from '../ui';
+import { groupSessions } from './sessions';
 import { pasteMarkdown, pageExtensions } from './extensions';
 import { PageConflict, pageApi, type PageState } from './pageApi';
 
 type Status = 'saved' | 'dirty' | 'saving' | 'conflict' | 'error';
-const SAVE_DELAY_MS = 800;
+// Each save is a version (append-only), so wait for a real pause; the drawer groups bursts.
+const SAVE_DELAY_MS = 1500;
 
 /**
  * The page of a node (design doc §16j). A note's page is its content; a document's page is the
@@ -29,7 +32,7 @@ export function PageEditor({ nodeId, mode, workingCopy }: { nodeId: string; mode
   if (mode === 'document' && page.version === 0 && !open)
     return (
       <div className="ed-start">
-        <button type="button" className="btn ghost" onClick={() => setOpen(true)}>
+        <button type="button" className="btn ghost" title={t('editor.pageHint')} onClick={() => setOpen(true)}>
           <PenLine /> {t('editor.editPage')}
         </button>
         {workingCopy && page.seed && (
@@ -45,7 +48,6 @@ export function PageEditor({ nodeId, mode, workingCopy }: { nodeId: string; mode
             <FileText /> {t('editor.workingCopy')}
           </button>
         )}
-        <span className="faint">{t('editor.pageHint')}</span>
       </div>
     );
   return <LoadedEditor page={page} mode={mode} seedCopy={seedCopy} autofocus={open || (mode === 'note' && page.version === 0 && !page.seed)} />;
@@ -60,6 +62,7 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
   const [status, setStatus] = useState<Status>('saved');
   const [conflict, setConflict] = useState<PageState | null>(null);
   const [history, setHistory] = useState(false);
+  const [linking, setLinking] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const inflight = useRef(false);
   const again = useRef(false);
@@ -209,19 +212,21 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
         <FormatButton on={editor.isActive('heading', { level: 2 })} label={t('editor.format.heading')} run={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>
           <Heading2 />
         </FormatButton>
-        <FormatButton
-          on={editor.isActive('link')}
-          label={t('editor.format.link')}
-          run={() => {
-            const prev = (editor.getAttributes('link').href as string | undefined) ?? '';
-            const href = window.prompt(t('editor.format.linkPrompt'), prev);
-            if (href === null) return;
-            if (href.trim() === '') editor.chain().focus().extendMarkRange('link').unsetLink().run();
-            else editor.chain().focus().extendMarkRange('link').setLink({ href: href.trim() }).run();
-          }}
-        >
+        <FormatButton on={editor.isActive('link') || linking} label={t('editor.format.link')} run={() => setLinking(true)}>
           <LinkIcon />
         </FormatButton>
+        {linking && (
+          <LinkField
+            initial={(editor.getAttributes('link').href as string | undefined) ?? ''}
+            label={t('editor.format.linkPrompt')}
+            onDone={(href) => {
+              setLinking(false);
+              if (href === null) return void editor.commands.focus();
+              if (href === '') editor.chain().focus().extendMarkRange('link').unsetLink().run();
+              else editor.chain().focus().extendMarkRange('link').setLink({ href }).run();
+            }}
+          />
+        )}
       </BubbleMenu>
       <div
         className="ed-surface"
@@ -264,6 +269,34 @@ function FormatButton({ on, label, run, children }: { on: boolean; label: string
   );
 }
 
+/** The link field inside the bubble menu: Enter applies, Escape cancels, an empty value removes the link. */
+function LinkField({ initial, label, onDone }: { initial: string; label: string; onDone: (href: string | null) => void }) {
+  const [value, setValue] = useState(initial);
+  return (
+    <input
+      className="field ed-link-field"
+      type="url"
+      autoFocus
+      value={value}
+      placeholder="https://"
+      aria-label={label}
+      title={label}
+      onChange={(e) => setValue(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          onDone(value.trim());
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          onDone(null);
+        }
+      }}
+      onBlur={() => onDone(null)}
+    />
+  );
+}
+
 function HistoryDrawer({
   nodeId,
   current,
@@ -282,26 +315,28 @@ function HistoryDrawer({
   const [picked, setPicked] = useState<number | null>(null);
   const preview = useQuery({ queryKey: ['page-version', nodeId, picked], queryFn: () => pageApi.version(nodeId, picked!), enabled: picked !== null });
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const dialog = useRef<HTMLElement>(null);
+  useDialog(dialog, onClose);
+  const sessions = useMemo(() => groupSessions(list.data ?? []), [list.data]);
   return (
-    <div className="ed-drawer-backdrop" onClick={onClose}>
-      <aside className="ed-drawer" role="dialog" aria-label={t('editor.history')} onClick={(e) => e.stopPropagation()}>
+    <Portal>
+      <div className="palette-backdrop ed-drawer-backdrop" onMouseDown={onClose}>
+      <aside ref={dialog} className="ed-drawer" role="dialog" aria-modal="true" aria-label={t('editor.history')} tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}>
         <div className="ed-drawer-head">
           <b>{t('editor.history')}</b>
-          <button type="button" className="icon-btn" aria-label={t('editor.close')} onClick={onClose}>
+          <button type="button" className="icon-btn" aria-label={t('editor.close')} title={t('editor.close')} onClick={onClose}>
             <X />
           </button>
         </div>
         {list.data?.length === 0 && <div className="empty">{t('editor.historyEmpty')}</div>}
         <ul className="ed-versions">
-          {list.data?.map((v) => (
+          {sessions.map((v) => (
             <li key={v.version}>
               <button type="button" className={picked === v.version ? 'on' : ''} onClick={() => setPicked(v.version)}>
-                <span>{t('editor.version', { n: v.version })}</span>
+                <span>
+                  {t('editor.version', { n: v.version })}
+                  {v.changes > 1 && <span className="faint"> · {t('editor.changes', { count: v.changes })}</span>}
+                </span>
                 <span className="faint">
                   {relativeTime(v.created_at)}
                   {v.author ? ` · ${v.author}` : ''}
@@ -332,6 +367,7 @@ function HistoryDrawer({
           </div>
         )}
       </aside>
-    </div>
+      </div>
+    </Portal>
   );
 }

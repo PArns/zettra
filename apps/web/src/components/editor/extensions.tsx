@@ -8,6 +8,8 @@ import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import StarterKit from '@tiptap/starter-kit';
 import Suggestion from '@tiptap/suggestion';
+import { typeLabel } from '../../lib/format';
+import { NodeIcon } from '../ui';
 import {
   AtSign,
   CheckSquare,
@@ -88,6 +90,9 @@ interface MentionItem {
   label: string;
   type: string;
 }
+
+/** A mention row: the type's icon and its translated label, never the raw type key. */
+const mentionMenuItem = (m: MentionItem) => ({ key: m.id, label: m.label, hint: typeLabel(m.type), icon: <NodeIcon type={m.type} size={15} /> });
 
 const mentionItems = async ({ query }: { query: string }): Promise<MentionItem[]> =>
   query.trim() ? (await api.suggest(query)).slice(0, 8).map((s) => ({ id: s.id, label: s.title, type: s.type })) : [];
@@ -191,13 +196,13 @@ export function pageExtensions(t: typeof T): Extensions {
       renderHTML: ({ node }) => ['a', { href: `/n/${node.attrs.id}`, class: 'mention', 'data-mention': node.attrs.id }, `@${node.attrs.label ?? ''}`],
       renderText: ({ node }) => `@${node.attrs.label ?? ''}`,
       suggestions: [
-        { char: '@', items: mentionItems, render: menuRender<MentionItem>((m) => ({ key: m.id, label: m.label, hint: m.type }), () => t('editor.mentionEmpty')) },
+        { char: '@', items: mentionItems, render: menuRender<MentionItem>(mentionMenuItem, () => t('editor.mentionEmpty')) },
         {
           char: '[[',
           allowSpaces: true,
           pluginKey: new PluginKey('pageLink'),
           items: mentionItems,
-          render: menuRender<MentionItem>((m) => ({ key: m.id, label: m.label, hint: m.type }), () => t('editor.mentionEmpty')),
+          render: menuRender<MentionItem>(mentionMenuItem, () => t('editor.mentionEmpty')),
         },
       ],
     }),

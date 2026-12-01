@@ -1134,6 +1134,7 @@ export const de = {
     status: { saved: 'Gespeichert', dirty: 'Ungespeichert', saving: 'Speichert …', conflict: 'Konflikt', error: 'Nicht gespeichert – erneuter Versuch beim nächsten Tippen' },
     history: 'Verlauf',
     historyEmpty: 'Noch keine Versionen.',
+    changes: { one: '1 Änderung', other: '{count} Änderungen' },
     version: 'Version {n}',
     restore: 'Diese Version wiederherstellen',
     restoredFrom: 'aus Version {n}',

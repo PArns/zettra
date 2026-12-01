@@ -1130,6 +1130,7 @@ export const en: Messages = {
     status: { saved: 'Saved', dirty: 'Unsaved', saving: 'Saving …', conflict: 'Conflict', error: 'Not saved – retrying on your next keystroke' },
     history: 'History',
     historyEmpty: 'No versions yet.',
+    changes: { one: '1 change', other: '{count} changes' },
     version: 'Version {n}',
     restore: 'Restore this version',
     restoredFrom: 'from version {n}',
