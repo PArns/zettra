@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useToast } from '../components/ui';
 import { useT } from '../i18n';
-import { confidenceLabel, formatDate, formatMoney, formatNumber } from '../lib/format';
+import { confidenceLabel, formatDate, formatMoney, formatNumber, originLabel } from '../lib/format';
 import { stApi, type FieldValueView, type RefValue, type ResolvedStField, type StValue } from './api';
 
 const isRef = (v: StValue): v is RefValue => !!v && typeof v === 'object';
@@ -67,7 +67,7 @@ function RefInput({ field, initial, onCommit, onCancel }: { field: ResolvedStFie
  * One supertag field value, editable in place (node page properties and table cells).
  * Saving writes a user value the pipeline never overwrites; an empty value clears the field.
  */
-export function FieldValueEdit({ nodeId, field, value }: { nodeId: string; field: ResolvedStField; value: FieldValueView | null }) {
+export function FieldValueEdit({ nodeId, field, value, showConfidence = false }: { nodeId: string; field: ResolvedStField; value: FieldValueView | null; showConfidence?: boolean }) {
   const t = useT();
   const toast = useToast();
   const [editing, setEditing] = useState(false);
@@ -118,19 +118,20 @@ export function FieldValueEdit({ nodeId, field, value }: { nodeId: string; field
   }
 
   return (
-    <span className={`st-value ${unreviewed ? 'unreviewed' : ''}`} title={value ? `${value.origin} · ${confidenceLabel(value.confidence)} · ${value.review}` : undefined}>
+    <span className={`st-value ${unreviewed ? 'unreviewed' : ''}`} title={value ? `${originLabel(value.origin)} · ${confidenceLabel(value.confidence)}` : undefined}>
       <button type="button" className="st-edit" onClick={() => setEditing(true)} aria-label={t('supertags.editField', { field: field.label })}>
         {v === null ? <span className="faint">{t('supertags.empty')}</span> : <Display field={field} v={v} />}
       </button>
+      {unreviewed && showConfidence && <span className="faint st-conf">{confidenceLabel(value!.confidence)}</span>}
       {unreviewed && (
-        <>
+        <span className="st-actions">
           <button type="button" className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => save.mutate(isRef(v) ? { id: v.id } : v)}>
             <Check />
           </button>
           <button type="button" className="icon-btn no" title={t('common.wrong')} aria-label={t('common.wrong')} onClick={() => save.mutate(null)}>
             <X />
           </button>
-        </>
+        </span>
       )}
     </span>
   );

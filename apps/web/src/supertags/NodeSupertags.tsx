@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Check, X } from 'lucide-react';
+import { Banknote, Briefcase, Building2, Calendar, Car, Check, FileText, Hash, House, Landmark, ListChecks, Receipt, Rocket, ShieldCheck, User, X, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useToast } from '../components/ui';
@@ -8,12 +8,47 @@ import { confidenceLabel } from '../lib/format';
 import { stApi, type NodeSupertag } from './api';
 import { FieldValueEdit } from './FieldValue';
 
-/** `#Name` chip; colour from the definition (a token name), dashed while it is a suggestion. */
-export function SupertagChip({ s, children }: { s: { id: string; name: string; icon: string | null; color: string | null }; children?: React.ReactNode }) {
+type TagLook = { key: string; icon: string | null; color: string | null; builtin?: boolean };
+
+/** Built-in supertags: lucide glyph, the emoji they were seeded with, and the node type whose hue they wear. */
+const BUILTIN: Record<string, [LucideIcon, string, string?]> = {
+  invoice: [Receipt, '🧾'],
+  contract: [FileText, '📄'],
+  policy: [ShieldCheck, '🛡️'],
+  payslip: [Banknote, '💶'],
+  authority_letter: [Landmark, '🏛️'],
+  person: [User, '👤', 'person'],
+  org: [Building2, '🏢', 'org'],
+  event: [Calendar, '📅', 'event'],
+  task: [ListChecks, '✅', 'task'],
+  case: [Briefcase, '🗂️', 'other'],
+  project: [Rocket, '🚀'],
+  car: [Car, '🚗'],
+  home: [House, '🏠'],
+};
+
+/**
+ * A supertag's icon tile: a lucide glyph in the type's hue (node-type supertags wear `--t-*`, the
+ * others their own colour). An emoji only shows when the user chose one.
+ */
+export function SupertagIcon({ s, size = 'md' }: { s: TagLook; size?: 'sm' | 'md' }) {
+  const b = s.builtin ? BUILTIN[s.key] : undefined;
+  const emoji = s.icon && s.icon !== b?.[1] ? s.icon : null;
+  const Icon = b?.[0] ?? Hash;
   return (
-    <span className="st-chip" data-color={s.color ?? undefined}>
+    <span className={`st-tile ${size} ${b?.[2] ? `type-${b[2]}` : ''}`} data-color={s.color ?? undefined} aria-hidden="true">
+      {emoji ?? <Icon />}
+    </span>
+  );
+}
+
+/** `#Name` chip with the supertag's icon tile; dashed while it is a suggestion. */
+export function SupertagChip({ s, children }: { s: TagLook & { id: string; name: string }; children?: React.ReactNode }) {
+  return (
+    <span className="st-chip">
       <Link to={`/types/${s.id}`}>
-        {s.icon ? `${s.icon} ` : ''}#{s.name}
+        <SupertagIcon s={s} size="sm" />
+        {s.name}
       </Link>
       {children}
     </span>
@@ -70,7 +105,7 @@ function AddSupertag({ nodeId, applied }: { nodeId: string; applied: string[] })
         <span className="st-menu" role="listbox">
           {options.map((s, i) => (
             <button key={s.id} type="button" role="option" aria-selected={i === sel} className={i === sel ? 'on' : ''} onMouseDown={(e) => e.preventDefault()} onClick={() => add.mutate(s.id)}>
-              {s.icon} #{s.name}
+              <SupertagIcon s={s} size="sm" /> {s.name}
             </button>
           ))}
         </span>
@@ -122,7 +157,7 @@ export function NodeSupertags({ nodeId, nodeType }: { nodeId: string; nodeType: 
         .map((s) => (
           <div className={`st-group ${s.edge?.review === 'unreviewed' ? 'suggested' : ''}`} key={s.id} data-color={s.color ?? undefined}>
             <div className="st-group-head">
-              {s.icon} {s.name}
+              {s.name}
             </div>
             {s.fields.map((f) => (
               <div className="prop" key={f.key}>
@@ -131,7 +166,7 @@ export function NodeSupertags({ nodeId, nodeType }: { nodeId: string; nodeType: 
                   {f.required && !f.value && <span className="st-required" title={t('supertags.required')}>*</span>}
                 </div>
                 <div className="prop-value">
-                  <FieldValueEdit nodeId={nodeId} field={f} value={f.value} />
+                  <FieldValueEdit nodeId={nodeId} field={f} value={f.value} showConfidence />
                 </div>
               </div>
             ))}

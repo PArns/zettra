@@ -40,6 +40,7 @@ import { nodeDragProps, useDropTarget } from '../lib/dnd';
 import { useT } from '../i18n';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, originLabel, reasonLabel, relativeTime, typeLabel } from '../lib/format';
 import { NodeSupertags } from '../supertags/NodeSupertags';
+import { stApi } from '../supertags/api';
 
 type Tab = 'content' | 'links' | 'debug';
 
@@ -84,10 +85,10 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
     <div className={`page wide node-page drop-target ${drop.over ? 'drop-over page-drop' : ''}`} {...drop.props}>
       <Breadcrumb title={d.node.title ?? t('common.untitled')} fallback={{ label: t('nav.inbox'), to: '/inbox' }} />
       <header className="page-head">
-        <span className="page-icon">
-          <TypeIcon />
-        </span>
-        <div className="page-head-text">
+        <div className="page-head-row">
+          <span className="page-icon">
+            <TypeIcon />
+          </span>
           <TitleEditor key={d.node.id} id={d.node.id} title={d.node.title ?? ''} />
         </div>
       </header>
@@ -215,6 +216,7 @@ function Properties({ d }: { d: NodeDetail }) {
     onError: (e) => toast((e as Error).message),
   });
 
+  const stTags = useQuery({ queryKey: ['node-supertags', d.node.id], queryFn: () => stApi.ofNode(d.node.id), enabled: d.node.type !== 'supertag' });
   const topics = d.edges.filter((e) => e.kind === 'about_topic' && e.direction === 'out');
   const tags = d.edges.filter((e) => e.kind === 'tagged_with' && e.direction === 'out');
   const people = d.edges.filter((e) => (e.kind === 'sender' || e.kind === 'recipient') && e.direction === 'out');
@@ -254,11 +256,16 @@ function Properties({ d }: { d: NodeDetail }) {
       </div>
     </div>
   );
+  // A key an applied supertag shows (with its review) is not repeated in the grid; only a
+  // differing unreviewed candidate for it stays, so it can still be decided.
+  const shownBy = new Map<string, string | null>();
+  for (const st of stTags.data ?? []) for (const f of st.fields) if (!shownBy.has(f.key)) shownBy.set(f.key, f.value?.fieldId ?? null);
+  const gridFields = d.fields.filter((f) => !shownBy.has(f.key) || (f.review === 'unreviewed' && f.id !== shownBy.get(f.key)));
   // Fields that only repeat a value shown above (Betrag / Pro Monat / Wiederkehrend) fold away.
   const seen = new Set<string>();
   const primary: Field[] = [];
   const repeats: Field[] = [];
-  for (const f of d.fields) {
+  for (const f of gridFields) {
     const v = `${fieldValue(f)}`;
     if (f.review !== 'rejected' && seen.has(v)) repeats.push(f);
     else {
@@ -266,7 +273,13 @@ function Properties({ d }: { d: NodeDetail }) {
       primary.push(f);
     }
   }
-  const unreviewed = d.fields.filter((f) => f.review === 'unreviewed');
+  // "Alle n Felder bestätigen" counts exactly the unreviewed values on screen: grid rows and supertag rows.
+  const unreviewed = [
+    ...new Set([
+      ...gridFields.filter((f) => f.review === 'unreviewed').map((f) => f.id),
+      ...(stTags.data ?? []).flatMap((st) => st.fields.filter((f) => f.value?.review === 'unreviewed').map((f) => f.value!.fieldId)),
+    ]),
+  ];
 
   const pill = (e: EdgeView, cls: string) => (
     <span key={e.id} className={`pill ${cls} ${e.review}`} title={`${originLabel(e.origin)} · ${confidenceLabel(e.confidence)} · ${e.review}`}>
@@ -353,7 +366,7 @@ function Properties({ d }: { d: NodeDetail }) {
         <div className="prop">
           <div className="prop-key" />
           <div className="prop-value">
-            <button type="button" className="btn sm" onClick={() => unreviewed.forEach((f) => fieldReview.mutate({ id: f.id, verdict: 'confirmed' }))}>
+            <button type="button" className="btn sm" onClick={() => unreviewed.forEach((id) => fieldReview.mutate({ id, verdict: 'confirmed' }))}>
               <Check /> {t('node.confirmAllFields', { count: unreviewed.length })}
             </button>
           </div>

@@ -1,13 +1,13 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, GripVertical, Hash, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { PageHeader, Track, useToast } from '../components/ui';
 import { useT } from '../i18n';
 import { formatDate } from '../lib/format';
 import { FIELD_TYPES, stApi, type FilterOp, type InstanceFilter, type StField, type Supertag } from '../supertags/api';
 import { FieldValueEdit } from '../supertags/FieldValue';
-import { SupertagChip } from '../supertags/NodeSupertags';
+import { SupertagChip, SupertagIcon } from '../supertags/NodeSupertags';
 
 const COLORS = ['amber', 'blue', 'teal', 'green', 'slate', 'violet', 'indigo', 'sky', 'lime', 'orange', 'pink', 'red', 'brown'];
 const PAGE = 50;
@@ -41,9 +41,8 @@ export function TypesPage() {
         <nav className="st-list" aria-label={t('supertags.pageTitle')}>
           {list.data?.map((s) => (
             <Link key={s.id} to={`/types/${s.id}`} className={`st-list-item ${s.id === id ? 'on' : ''} ${s.hidden ? 'hidden' : ''}`} data-color={s.color ?? undefined}>
-              <span>
-                {s.icon} {s.name}
-              </span>
+              <SupertagIcon s={s} />
+              <span className="st-list-name">{s.name}</span>
               <span className="faint">{s.count ?? 0}</span>
             </Link>
           ))}
@@ -57,7 +56,7 @@ export function TypesPage() {
         <div className="st-main">
           {creating && <Editor all={list.data ?? []} onSaved={(nid) => navigate(`/types/${nid}`)} />}
           {current && <Detail key={current.id} s={current} all={list.data ?? []} />}
-          {!creating && !current && <div className="empty">{t('supertags.pick')}</div>}
+          {!creating && !current && <div className="empty st-pick">{t('supertags.pick')}</div>}
         </div>
       </div>
     </div>
@@ -107,6 +106,20 @@ function InstanceTable({ s }: { s: Supertag }) {
     placeholderData: keepPreviousData,
   });
   const cols = data.data?.columns ?? s.allFields;
+  // Fade the edge the table continues past, so a cut-off column reads as "scroll for more".
+  const wrap = useRef<HTMLDivElement>(null);
+  const edges = () => {
+    const el = wrap.current;
+    if (!el) return;
+    el.classList.toggle('more-l', el.scrollLeft > 1);
+    el.classList.toggle('more-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+  };
+  useEffect(() => {
+    edges();
+    const ro = new ResizeObserver(edges);
+    if (wrap.current) ro.observe(wrap.current);
+    return () => ro.disconnect();
+  }, [data.data]);
   const header = (key: string, label: string) => (
     <th key={key} aria-sort={sort.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
       <button type="button" className="st-sort" onClick={() => setSort((p) => ({ key, dir: p.key === key && p.dir === 'desc' ? 'asc' : 'desc' }))}>
@@ -122,7 +135,7 @@ function InstanceTable({ s }: { s: Supertag }) {
         <span className="faint">{t('supertags.count', { count: data.data?.total ?? 0 })}</span>
       </div>
       {data.error && <div className="empty">{(data.error as Error).message}</div>}
-      <div className="panel st-table-wrap">
+      <div className="panel st-table-wrap" ref={wrap} onScroll={edges}>
         <table className="grid st-table">
           <thead>
             <tr>
@@ -234,6 +247,7 @@ function Editor({ s, all, onSaved }: { s?: Supertag; all: Supertag[]; onSaved?: 
   const [parentId, setParentId] = useState(s?.parentId ?? '');
   const [fields, setFields] = useState<StField[]>(s?.fields ?? []);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [showKeys, setShowKeys] = useState(false);
   const inherited = s ? s.allFields.filter((f) => f.from !== s.id) : (all.find((x) => x.id === parentId)?.allFields ?? []);
   const onError = (e: unknown) => toast(t('common.error', { message: (e as Error).message }));
   const body = { name: name.trim(), icon: icon.trim() || null, color, parentId: parentId || null, fields };
@@ -298,11 +312,15 @@ function Editor({ s, all, onSaved }: { s?: Supertag; all: Supertag[]; onSaved?: 
         </label>
         <label>
           {t('supertags.color')}
-          <select className="field" value={color} onChange={(e) => setColor(e.target.value)}>
-            {COLORS.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
+          <span className="st-color-field" data-color={color}>
+            <select className="field" value={color} onChange={(e) => setColor(e.target.value)}>
+              {COLORS.map((c) => (
+                <option key={c} value={c}>
+                  {t(`supertags.colors.${c}` as 'supertags.colors.blue')}
+                </option>
+              ))}
+            </select>
+          </span>
         </label>
         <label>
           {t('supertags.parent')}
@@ -352,7 +370,7 @@ function Editor({ s, all, onSaved }: { s?: Supertag; all: Supertag[]; onSaved?: 
                 patch(i, { label: e.target.value, ...(isNew && e.target.value ? { key: slug(e.target.value) } : {}) });
               }}
             />
-            <code className="faint st-key">{f.key}</code>
+            {showKeys && <code className="faint st-key">{f.key}</code>}
             <select className="field" aria-label={t('supertags.fieldType')} value={f.type} onChange={(e) => patch(i, { type: e.target.value as StField['type'] })}>
               {FIELD_TYPES.map((ty) => (
                 <option key={ty} value={ty}>
@@ -383,9 +401,14 @@ function Editor({ s, all, onSaved }: { s?: Supertag; all: Supertag[]; onSaved?: 
             </button>
           </div>
         ))}
-        <button type="button" className="btn ghost sm" onClick={addField}>
-          <Plus /> {t('supertags.addField')}
-        </button>
+        <div className="st-fields-foot">
+          <button type="button" className="btn ghost sm" onClick={addField}>
+            <Plus /> {t('supertags.addField')}
+          </button>
+          <button type="button" className="btn ghost sm" aria-pressed={showKeys} title={t('supertags.keysHint')} onClick={() => setShowKeys((k) => !k)}>
+            {t('supertags.advanced')}
+          </button>
+        </div>
       </div>
 
       <div className="st-editor-actions">
