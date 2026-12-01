@@ -1,4 +1,5 @@
 import { calendarView } from '../services/calendar-view.js';
+import { caseCandidates, dismissCandidate, suggestForCase, suggestForTitle } from '../services/case-suggest.js';
 import { listMemories, recall, remember, setReview, updateMemory } from '../services/memory.js';
 import { assignCases, CASE_EDGES, createCase, getCase, listCases, rebuildCases, setCaseMember, updateCase } from '../services/cases.js';
 import { messages } from '../i18n.js';
@@ -779,6 +780,17 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({ id: await createCase(ctx, actor, input.title, input.nodeIds) }, 201);
   });
   app.post('/api/cases/rebuild', async (c) => c.json({ cases: await rebuildCases(ctx, actor) }));
+  // Suggestions (nothing is written until the user accepts).
+  app.get('/api/cases/suggest', async (c) => {
+    const q = parse(z.object({ title: z.string().min(2).max(200) }), c.req.query());
+    return c.json(await suggestForTitle(ctx, actor, q.title));
+  });
+  app.get('/api/cases/candidates', async (c) => c.json(await caseCandidates(ctx, actor)));
+  app.post('/api/cases/candidates/:key/dismiss', async (c) => {
+    await dismissCandidate(ctx, actor, parse(z.string().regex(/^[0-9a-f]{16}$/), c.req.param('key')));
+    return c.json({ ok: true });
+  });
+  app.get('/api/cases/:id/suggestions', async (c) => c.json(await suggestForCase(ctx, actor, parse(uuid, c.req.param('id')))));
   app.get('/api/cases/:id', async (c) => {
     const r = await getCase(ctx, actor, parse(uuid, c.req.param('id')), loc(c));
     if (!r) throw new HttpError(404, 'case not found');
