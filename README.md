@@ -1,201 +1,255 @@
 # Zettra
 
-A self-hosted, web-based, collaborative **second brain**: a universal **Briefkasten** (inbox)
-capture layer, **supertag**-driven structure, saved **views**, and AI-assisted **smart
-connections** between nodes.
+A self-hosted, AI-first **personal document graph** with a Jarvis-style start page. Drop in PDFs,
+scans, photos, handwriting, audio, e-mails — Zettra extracts the text (OCR, handwriting,
+transcription), enriches it with document types, fields, deadlines, topics and tags, links
+everything into a graph, makes it instantly searchable and exposes it to agents. Every machine
+decision is applied automatically and can be corrected in the UI ("automatic first, correct later").
 
-> This repository implements the Zettra build specification phase by phase. This branch
-> establishes the **data + service foundation** (spec §1): the monorepo, the full data model,
-> the invariant-encoding pure logic, and the seams for every later phase.
+- Design document: [`docs/design.md`](docs/design.md)
+- Contributor orientation & invariants: [`CLAUDE.md`](CLAUDE.md)
+
+## Status
+
+**Phase 0 + Phase 3 + the first Jarvis features are running end-to-end:**
+
+| Area | State |
+| ---- | ----- |
+| Jarvis dashboard | Reminder feed (overdue / today / this week / later) with done, snooze, not-needed; fixed costs; cancellation windows; new links to confirm; spoken morning brief (browser speech) |
+| Ask | Questions answered **with proof**: deadlines, tasks, fixed costs, contracts and spending are computed from extracted facts (SQL); other questions cite document passages — clicking a citation opens the document with the passage highlighted |
+| Paper-to-action | Invoices → pay task with **GiroCode** (scan with your banking app), authority letters → respond, contracts → "cancel or keep?" before the notice deadline (+ cancellation letter draft), appointments from mails; understands "zu zahlen bis", "sofort/heute fällig", "zahlbar innerhalb von 14 Tagen" |
+| Linking & tagging | Organisation nodes from letterheads, documents sharing contract/customer/invoice numbers or file references are linked with evidence, people/orgs mentioned in text, tags — all reviewable, rejected links never come back |
+| Life domains | Privat / Arbeit / Verein / custom — onboarding asks for your domains and then for **learning sources** (frequent sender domains, organisations, people, tags); classification learns from the graph and re-sorts related items when you correct one; whole workspace filterable per domain |
+| MCP | `/mcp` (streamable HTTP, bearer token), read + write — see [MCP tools](#mcp-tools) |
+| Learning curve | Precision per link kind, field and agent from your confirmations/corrections; weekly feedback |
+| Briefkasten | Web upload / drag & drop anywhere, watched folder (scanner), notes, e-mail files with attachments |
+| Extraction | Text, HTML, PDF text layer, e-mail; images → vision OCR, audio → transcription when a model is connected |
+| Search | Hybrid: German full-text + trigram titles + HNSW vectors, fused with RRF; ⌘K palette; p50 ≈ 20 ms on 20k docs |
+| Privacy | Local models by default; Claude only with `ZETTRA_AI_POLICY=cloud_allowed`; health/insurance topics always stay local |
+| Multi-tenancy | `tenant_id` everywhere, enforced by Postgres row-level security (tested) |
+
+Works without any GPU or model: every feature above has a deterministic fallback; connected models
+(local or Claude) make enrichment and answers smarter. Next: PDF OCR tier, mail/calendar sync,
+cases, version diff, canvas — see design doc §15 and §18.
+
+### Mail, calendars and Google
+
+Under **Verbindungen** you connect any number of IMAP mailboxes, ICS/webcal subscriptions, CalDAV
+calendars and Google accounts (Gmail + Google Calendar via API, OAuth with PKCE). Each account can be
+bound to a life domain with a strength: *Immer* (always — decides alone), *Meistens* (strong hint),
+*Eher* (weak hint), *Keine Angabe*. Passwords and refresh tokens are stored encrypted
+(`ZETTRA_SECRET_KEY` or a generated `DATA_DIR/secret.key`); Zettra only reads. Meeting notes, photos
+and recordings are linked to the calendar event they belong to.
+
+For Google, create an OAuth client (web application) in the Google Cloud Console with the redirect
+URI shown in the super admin (`$PUBLIC_URL/api/oauth/google/callback`), enable the Gmail API and the
+Google Calendar API, and enter client ID + secret in the super admin.
+
+### Cases (Vorgänge)
+
+Mail threads, attachments, letters sharing a contract/policy/customer/file number, invoices,
+meeting notes and invitations assemble into cases on their own ("Telekom Deutschland GmbH ·
+MM-2024-991"), each with a timeline, open tasks and the people involved. Remove what doesn't
+belong — it stays out; rename a case or set its status and the machine leaves it alone.
+`GET /api/cases`, MCP tools `cases` and `get_case`.
+
+### What changed? (version diff)
+
+A letter that shares a contract/policy number with an older document is compared with it: changed
+facts (price, notice period, term, cancel date) and added/removed sentences become the evidence of a
+`follows_up` link. Price-change letters are read for old and new price, the date it takes effect
+and a special right to cancel — the fixed costs use the new price, and Jarvis asks "keep or
+cancel?" by the cancel deadline.
+
+### Spam and unimportant mail
+
+Every e-mail is classified `spam`, `bulk` (newsletters, notifications, promotions) or `normal` from
+the mail server's verdict (`X-Spam-*`, Exchange SCL), failed SPF/DKIM/DMARC, brand names in the
+display name that don't match the sender domain, the junk folder, Gmail categories and mass-mail
+headers. Spam stays searchable on request (`includeSpam=1`) but produces nothing: no fields, tasks,
+links, model calls or imported attachments. Bulk mail produces no tasks or mentions.
+`POST /api/nodes/:id/mail-class {mailClass, rememberSender}` corrects a mail; with
+`rememberSender` it becomes a rule for that sender (only ever by explicit action) and all their
+mails are reclassified. Gmail's own spam folder is not imported.
+
+### Attachment security
+
+Every file (upload, watched folder, mail attachment, MCP upload) passes a security gate before any
+parser touches it:
+
+- **ClamAV** (`clamav` service in compose, `CLAMAV_HOST`/`CLAMAV_PORT`). With `AV_REQUIRED=true`
+  (the compose default) files wait and retry while the scanner is unavailable.
+- **Built-in rules**, also without ClamAV: programs and scripts, disguised names
+  (`Rechnung.pdf.exe`, right-to-left tricks), content that contradicts its extension, disk images,
+  macro documents, password-protected archives and **decompression bombs** (declared size/ratio,
+  overlapping entries, nested archives — read from the ZIP directory, nothing is ever unpacked).
+- Mails are limited to 50 attachments / 200 MB and three levels of mails-in-mails; everything
+  below one top-level mail or archive shares one budget of `MAX_CONTAINER_FILES` (default 1000)
+  files, so a ZIP of ZIPs of ZIPs cannot fan out into millions of entries.
+- **ZIP archives** that pass the gate are opened: every file becomes its own node with its own
+  security check (max. 200 files, 100 MB each, 500 MB per archive, three levels of nesting). Each
+  entry is inflated with a hard output cap, so a header that lies about the size cannot exhaust
+  memory; encrypted entries and path tricks (`../`) are skipped. Word, Excel, PowerPoint and
+  OpenDocument files are read as text the same way.
+
+Results: `clean`, `suspicious` (processed, served only as download), `quarantined` (never parsed,
+download blocked) or `released` (explicit user decision via `POST /api/nodes/:id/security`,
+never overwritten by a later run).
+
+### Super admin
+
+`/admin` (sidebar *Super-Admin*): all tenants with usage and cost, the Anthropic key (stored
+encrypted), the Claude model per purpose (default Claude Haiku 5.5), global and per-tenant monthly
+budgets (when reached, Jarvis continues with local models/rules), per-tenant AI policy and the
+Google OAuth app.
+
+- **Sign in as super admin:** the account created in the first-run setup is the super admin —
+  no token needed. Grant or revoke it for other logins:
+
+  ```bash
+  pnpm --filter @zettra/server superadmin someone@example.org
+  ```
+
+  For scripts, `ZETTRA_ADMIN_TOKEN` (bearer token) still works.
+- **Tenants:** create a tenant with an owner invitation link and demo data in one step; per tenant
+  *Demo-Daten* adds the sample set (once), *Reset-Link* helps a locked-out owner.
+- **Demo data** from the shell: `pnpm --filter @zettra/server seed` (first tenant, once).
+
+### Connect an agent via MCP
+
+Set `MCP_TOKEN` and point any MCP client with streamable-HTTP support at `http://<host>:4000/mcp`
+with the header `Authorization: Bearer <MCP_TOKEN>`. For Claude Code:
+
+```bash
+claude mcp add --transport http zettra http://localhost:4000/mcp --header "Authorization: Bearer $MCP_TOKEN"
+```
+
+#### MCP tools
+
+| Kind | Tools |
+|---|---|
+| Read | `ask` (cited answers; amounts/dates from typed fields), `search`, `get_node`, `neighbors`, `timeline`, `attention`, `list_tasks`, `upcoming_events`, `ledger`, `contracts`, `domains`, `review_queue`; resource `zettra://node/{id}` |
+| Write — new content (stored directly) | `add_note`, `upload_document` (base64, runs the full pipeline), `add_event_note` (notes linked to a calendar event), `create_task` (optional due date + node), `update_task` / `complete_task` (done, dismiss, snooze, rename) |
+| Write — statements about existing content (review queue) | `propose_link`, `propose_tag`, `propose_field` (typed fact), `set_domain`, `review_link` (only on explicit user request) |
+
+Every agent write is `origin = 'agent'` and `unreviewed`; values or connections the user rejected
+before are never re-created.
 
 ## Architecture
 
 ```
-apps/
-  server    NestJS 11 (Fastify) API — entities, migrations, tenant/space scoping, view
-            compiler, AI router, approval policy, embeddings, sync materialization
-  collab    Hocuspocus + Yjs realtime server (separate deployable, Redis-coordinated)
-  client    React 19 + Vite + BlockNote editor
-packages/
-  shared    TS types, enums, DTOs + the pure invariant logic (routing, policy, extractRefs)
-  editor-ext  BlockNote inline reference primitive + suggestion-trigger detection
+packages/core   pure, unit-tested logic: chunking, RRF, German date/field heuristics,
+                taxonomy, merge planner (user decisions win), enrichment contract
+apps/server     Node 22 + Hono + Kysely + pg-boss — REST API, pipeline worker, folder watcher,
+                model router (OpenAI-compatible endpoints: vLLM, Ollama, TEI, Whisper servers)
+apps/web        React 19 + Vite — Jarvis dashboard + Notion-like workspace
 ```
 
-| Layer              | Choice                                                 |
-| ------------------ | ------------------------------------------------------ |
-| Runtime            | Node.js 22                                             |
-| API                | NestJS 11 + Fastify, TypeORM                           |
-| DB                 | PostgreSQL 16 + `pgvector` (HNSW)                      |
-| Cache/queue/pubsub | Redis 7 — BullMQ + Hocuspocus                          |
-| Realtime           | Hocuspocus + Yjs                                       |
-| Frontend           | React 19 + Vite + BlockNote                            |
-| Embeddings         | Ollama `bge-m3` (1024-dim)                             |
-| Reasoning LLM      | AiRouter: local Ollama → remote Claude (privacy-gated) |
+PostgreSQL 18 (pgvector, pg_trgm, RLS) is the single system of record; originals live in a
+content-addressed blob store. No Python: ML runs in model-server containers behind HTTP.
 
-## Core model (spec §5–6)
-
-- **Tenant** — isolation + sharding boundary; every table carries `tenantId`.
-- **Space** — org unit / permission scope / view filter; **never** a sharding boundary.
-- **Block** — the universal primitive; behaviour comes from attached **supertags**.
-- **Supertag** — a tag carrying a typed field schema (with `extends` inheritance).
-- **View** — a saved query over blocks; the **Briefkasten** is the view over untagged blocks.
-- **Hard connections** — stored `block_relation` edges (the real graph).
-- **Soft connections** — live `pgvector` cosine similarity, **never stored**.
-
-## Getting started (Docker)
+## Run with Docker
 
 ```bash
-cp .env.example .env      # then edit secrets (APP_SECRET, POSTGRES_PASSWORD, ANTHROPIC_API_KEY)
-
-# Dev (source-mounted, watch/HMR):
-docker compose up --build
-
-# Prod-style (built images, single public entrypoint on :8080):
-docker compose -f docker-compose.yml up --build
+cp .env.example .env
 ```
-
-`web` (nginx) is the only public entrypoint: it serves the SPA and reverse-proxies
-`/api` → `server` and `/collab` (WebSocket) → `collab`. The API entrypoint runs idempotent
-migrations — including `CREATE EXTENSION vector` and the HNSW index — before boot.
-
-Every long-running service has `restart: unless-stopped`, and all state lives in named volumes
-(`pgdata`, `redisdata`, `ollama`, `uploads`) so **data persists across redeploys**. Ports are
-env-configurable: the API via `PORT`, collab via `COLLAB_PORT`, and the public entrypoint via
-`WEB_PORT` (default 8080).
-
-### Deploying to Coolify
-
-The compose file is Coolify-ready. Create a **Docker Compose** resource pointing at
-`docker-compose.yml`, set the env vars from `.env.example` in Coolify's UI, and attach your
-domain to the **`web`** service (container port 80) — Coolify's Traefik proxy handles TLS and
-routing, so you don't need to publish `WEB_PORT`. The named volumes are managed by Coolify and
-survive redeploys. To add the local LLM on a GPU host, include `docker-compose.gpu.yml` as a
-second compose file.
-
-### Local GPU (NVIDIA / RTX 5080)
-
-Give Ollama the GPU for local embeddings + reasoning:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+docker compose up -d --build
 ```
 
-Needs the NVIDIA driver + Container Toolkit on the host. The RTX 5080 is Blackwell (sm_120), so
-use a recent `ollama/ollama` image (CUDA 12.x). `ollama-pull` fetches `EMBEDDING_MODEL` and
-`LLM_MODEL` on first boot; verify with `docker compose exec ollama nvidia-smi`.
+Open <http://localhost:4000>. On first start Zettra asks you to create your account with a
+one-time setup code from the log:
 
-## Local development (without Docker)
+```bash
+docker compose logs zettra | grep "setup code"
+```
+
+Files dropped into `./data/inbox` are ingested automatically.
+
+**Login:** the web UI and REST API need a session (scrypt-hashed passwords, httpOnly
+`SameSite=Lax` cookie, throttled wrong passwords, cross-origin writes refused). Owners add further
+people under *Account* in the sidebar: an invitation is a one-time link (7 days) where the person
+chooses their own password; a reset link (24 h) sets a new password and ends all sessions. A
+locked-out owner gets a reset link from the super admin. Links carry the token in the URL
+fragment (never in server logs) and are stored hashed. MCP and the super admin keep their own
+bearer tokens.
+`ZETTRA_AUTH=off` disables login — only for tests or a fully trusted network. Behind a reverse
+proxy set `TRUST_PROXY=true` (the proxy must set `X-Forwarded-For`), otherwise all clients share
+the proxy's IP and wrong passwords from one client throttle everyone.
+
+With an NVIDIA GPU, add the local model services (LLM + embeddings via Ollama, PaddleOCR-VL via
+vLLM, Whisper via speaches):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+```
+
+The image and `docker-compose.yml` (pgvector/pgvector:pg18) are tested end-to-end: migrations,
+upload, watched folder, search, tasks, super admin and MCP. Behind a TLS-inspecting proxy pass its CA
+as an optional build secret:
+
+```bash
+docker build --secret id=extra_ca,src=/path/to/proxy-ca.pem -t zettra .
+```
+
+The GPU overlay (`docker-compose.gpu.yml`) has not been run here (no GPU in the build environment).
+
+## Local development
+
+Requirements: Node 22, pnpm 10, PostgreSQL 16+ with `pgvector` and `pg_trgm`. The connecting
+role must be a superuser for the search-tuning migrations (0002/0003); otherwise everything still
+works, only slower.
 
 ```bash
 pnpm install
-pnpm build           # builds @zettra/shared first (workspace dep)
-pnpm typecheck       # strict TS across all packages
-pnpm test            # unit tests for the invariant logic
-pnpm dev             # runs server + collab + client in watch mode
 ```
 
-You still need Postgres (pgvector), Redis and Ollama reachable per `.env`.
+```bash
+createdb zettra
+```
 
-## What's implemented on this branch
+```bash
+pnpm --filter @zettra/core build
+```
 
-- **Phase 1** — monorepo, tooling, Docker topology, health check.
-- **Phase 2** — all entities (§6), pgvector + HNSW migration, seed supertags on tenant
-  creation, tenant-scoped services.
-- **Phase 3** — email+password auth, space membership + the `visibleSpaceIds` permission
-  predicate (§15.2), RLS migration (defense-in-depth).
-- **Phase 4** — BlockNote editor with the custom `reference`/`tag` inline primitive
-  (invariant 4), `#`/`@`/`[` suggestion menus with fuzzy search + create-if-not-exists,
-  and image/file upload (drag-drop + paste).
-- **Phase 5** — Hocuspocus collab server + debounced persistence hook; server-side
-  `materializeRefs` (mention-scoped deletes, invariant 5) and field-value materialization.
-- **Phase 6** — view compiler (typed columns, extendsId resolution) + view CRUD + the
-  table/board/list renderer and the Briefkasten.
-- **Phase 7** — Ollama `bge-m3` embed worker + live similarity query + the "Related" rail.
-- **Phase 8** — capture pipeline: a generic `/capture` endpoint (text / web-clip /
-  IMAP-ready with idempotent `sourceRef`) + upload capture, the `process-capture` worker,
-  AiRouter tag/field proposal.
-- **Phase 9** — mention linker (layer 1), curation worker (layer 3), approval-policy
-  resolution, the review queue with confirm/dismiss.
-- **Phase 10** — dismiss-rate-per-confidence-bucket calibration metric; calendar + gallery
-  layouts; notifications (@-mention, task assignment, review request) with a topbar bell.
-- **Real Yjs↔rows sync** — the collab hook projects settled docs via `ServerBlockNoteEditor`
-  with the shared custom schema, so materialize/embed/curation run on correct content.
-- **Workers** — in-process BullMQ workers (embed, backfill/cleanup fields, capture,
-  curation), gated by `RUN_WORKERS`.
-- **Invariant & pure logic (unit-tested)** — view compiler, `resolveProvider` (AI routing),
-  `resolveThresholds`/`decideLink` (approval), `extractRefs`, mention linker, trigger
-  detection, plus the calendar month grid, agenda grouping/`reconcile`, date extraction, and the
-  OCR extraction/cleanup helpers.
+```bash
+pnpm dev
+```
 
-- **Capture sources** — a generic `/capture` endpoint plus an env-gated **IMAP poller**
-  (idempotent per message-id) and image/file upload capture.
-- **Hybrid search** — dense pgvector kNN + Postgres full-text (tsvector/GIN) fused via
-  Reciprocal Rank Fusion; topbar search box.
-- **Block-level permissions** — a `visibility` override (space/private) enforced at the
-  query layer across every read path.
-- **Signed uploads** — HMAC-signed, tamper-proof served file URLs.
-- **Structured field editing** — an editable field panel that writes `field_value` and
-  reflects in table/board/calendar views.
-- **Dropbox capture** — a drag-and-drop zone in the Briefkasten: dropped audio/images/files
-  land as `source: upload` blocks and text/URLs as captures, both running the auto-tag pipeline.
-- **"For Review" bucket** — captures the AI can't confidently tag are flagged (`block.needsReview`)
-  and surfaced in a triage pane; applying a supertag or marking reviewed resolves them.
-- **Tag folder hierarchy** — `tag.parentId` gives an organizational folder tree (distinct from
-  `extendsId` inheritance), rendered as a collapsible, drag-to-reparent sidebar tree with
-  server-side cycle rejection.
-- **Calendar & reminders** — a permission-scoped agenda endpoint unions pending reminders and
-  date-typed field values into a month **Calendar** surface with per-day markers and conflict
-  highlighting; reminders / Wiedervorlage (table + due-scan job + notification) with a DatePicker.
-- **Today briefing** — a single-column agenda gathered from all sources: overdue/today/upcoming
-  reminders, entities whose date field lands today (via the calendar agenda), and fresh captures.
-- **Mail deadline detection** — deterministic natural-language date extraction (EN/DE: "in 2
-  weeks", "am 24.07.", tomorrow/morgen…) turns captured text into reminders, reconciled against
-  existing reminders so clashing days are flagged (⚠).
-- **AI chat & Ask-AI search** — grounded chat over the index (RAG: query-vector kNN retrieval,
-  privacy-gated + permission-scoped) with source chips; the topbar search offers "Ask AI" to hand
-  the query straight to the chat.
-- **OCR pass** — a flag-gated (`OCR_ENABLED`) embed-worker step recognizes text in uploaded raster
-  images and folds it into `searchText` so scans become findable. Two backends (`OCR_BACKEND`):
-  lazy `tesseract.js` (default) or an Ollama **vision model** (`OCR_VISION_MODEL`).
+API on <http://127.0.0.1:4000>, UI with hot reload on <http://localhost:5173>.
 
-### Design system & UI
+Demo data (invoices, contracts, a tax notice, mails incl. a newsletter and a phishing mail, meeting
+notes — dated relative to today; runs once, `--force` adds it again):
 
-- **TailwindCSS v4 + custom theme** — semantic design tokens (`--bg`, `--surface`, `--accent`,
-  …) defined once in `apps/client/src/index.css` and exposed to utilities via `@theme inline`.
-  Legacy component CSS lives in the `components` cascade layer so the Tailwind kit always wins.
-- **Light / dark / system switcher** — `src/lib/theme.ts` persists the mode and stamps
-  `data-theme` on `<html>`; "system" tracks the OS live via `matchMedia`. The BlockNote editor
-  re-themes reactively. Try `?theme=dark` on any route.
-- **Reusable component kit** (`src/ui/`) — `Button`, `Card`, `Badge`, `Input`/`Field`,
-  `Spinner`, `EmptyState`, `Avatar`, `Segmented`, `ThemeSwitcher`, `IconButton` — all
-  token-driven and theme-aware.
-- **Custom editor blocks** — callout/admonition, blockquote, divider, web-bookmark, **LaTeX
-  math (KaTeX)**, **Mermaid diagrams** (lazy-loaded), and a **collapsible toggle** are real
-  BlockNote block types (inserted from the `/` slash menu), registered in **both** the client
-  React schema and the collab server DOM schema (`@zettra/shared` holds the shared prop schemas)
-  so they survive the Yjs round-trip. BlockNote 0.25 ships none of these.
-- **Content blocks** (`src/blocks/`) — richer widgets rendered as reusable components: a
-  weather widget, a **kanban board** (drag-and-drop), a **table with live formulas** (a
-  hand-written, unit-tested spreadsheet engine — no `eval`), a **cover-image header**, and an
-  interactive checklist.
-- **Component gallery** — open `/?demo=1` for a standalone showcase of every block and kit
-  primitive with sample data (no backend required).
+```bash
+pnpm --filter @zettra/server seed
+```
 
-### Scaling to Citus (ops step, §9)
+Integration tests use `TEST_DATABASE_URL` (default `postgres://postgres@localhost:5432/postgres`)
+and create one database per test file.
 
-The v1 model is single-Postgres with row-level tenancy + RLS. It migrates to Citus **without
-a data-model change** because every table already carries `tenantId`: distribute each table
-on `tenant_id` (`SELECT create_distributed_table('block', 'tenantId')`, …) so a tenant's
-joins and similarity stay co-located on one node. Never distribute by `spaceId` (invariant 6).
-Schema-/DB-per-tenant is only for hard physical-isolation compliance needs.
+### Languages
 
-### Still scheduled (marked `// SPEC-GAP:`)
+The UI is German and English. Text the server writes — the briefing, Ask answers, task titles,
+names of built-in domains and topics — follows the `x-zettra-locale` header the UI sends (else
+`Accept-Language`). Machine-made task titles keep their parameters and are rendered per request;
+titles you edit stay as written. Document content is never translated.
+Environment variables: see `.env.example` and `apps/server/src/config.ts`.
 
-Inline field nodes **inside the prose editor** (editing fields in the rail + views already
-works; embedding an editable field token mid-paragraph is the remaining slice of §11's
-bidirectional sync); sparse BGE-M3 vectors in hybrid search (the RRF fusion is already N-ary;
-the blocker is a sparse-capable serving stack — Ollama's `/api/embeddings` returns dense only);
-promoting the kanban/formula-table widgets from reusable components to first-class BlockNote
-block types (callout, quote, divider, bookmark, math, mermaid and toggle already are).
+```bash
+pnpm typecheck
+```
 
-See `CLAUDE.md` for the binding invariants. `// SPEC-GAP:` comments mark scheduled work.
+```bash
+pnpm test
+```
+
+```bash
+pnpm bench -- 20000
+```
+
+`pnpm test` needs a reachable Postgres (`TEST_DATABASE_URL`, default
+`postgres://postgres@localhost:5432/postgres`); each test file creates its own database.
+`pnpm bench` seeds a synthetic graph into its own tenant and checks the latency budgets of
+design doc §7.5 (add `--vectors` for the HNSW path).

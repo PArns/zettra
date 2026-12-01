@@ -1,0 +1,87 @@
+/**
+ * Life domains (Privat / Arbeit / Verein …): every node belongs to one. The classifier combines
+ * votes — mostly from the graph (what domain do the documents of the same organisation, person,
+ * e-mail domain or tag have?), plus keyword hints, topic priors and explicit rules.
+ */
+
+export interface DomainSeed {
+  key: string;
+  title: string;
+  hints: string[];
+  /** Topic keys that make this domain likely. */
+  topics: string[];
+  /** Fallback when nothing else is known. */
+  isDefault?: boolean;
+}
+
+export const DEFAULT_DOMAINS: DomainSeed[] = [
+  { key: 'privat', title: 'Privat', hints: ['familie', 'urlaub', 'geburtstag', 'privat'], topics: ['wohnen', 'gesundheit', 'familie', 'reisen', 'auto', 'einkauf'], isDefault: true },
+  {
+    key: 'arbeit',
+    title: 'Arbeit',
+    hints: ['arbeitgeber', 'projekt', 'meeting', 'besprechung', 'kunde', 'angebot', 'auftrag', 'sprint', 'quartalsbericht', 'dienstreise', 'reisekosten', 'kollege', 'team', 'deadline', 'jira', 'gehaltsabrechnung', 'lohnabrechnung'],
+    topics: ['arbeit'],
+  },
+  { key: 'verein', title: 'Verein', hints: ['verein', 'mitgliedsbeitrag', 'vorstand', 'mitgliederversammlung', 'satzung', 'kassenwart', 'e.v.', 'ehrenamt', 'training'], topics: [] },
+];
+
+export type VoteSource = 'rule' | 'neighbor' | 'email_domain' | 'keyword' | 'topic' | 'account' | 'default';
+
+export interface DomainVote {
+  domain: string;
+  weight: number;
+  source: VoteSource;
+  reason: string;
+}
+
+export interface DomainDecision {
+  domain: string;
+  confidence: number;
+  reasons: string[];
+}
+
+/**
+ * Aggregates weighted votes. Confidence = share of the winning domain, damped when there is
+ * little evidence overall (a single weak hint must not look certain).
+ */
+export function decideDomain(votes: DomainVote[], fallback = 'privat'): DomainDecision {
+  const totals = new Map<string, number>();
+  for (const v of votes) totals.set(v.domain, (totals.get(v.domain) ?? 0) + Math.max(0, v.weight));
+  const sum = [...totals.values()].reduce((a, b) => a + b, 0);
+  if (sum === 0) return { domain: fallback, confidence: 0.35, reasons: ['Standardbereich'] };
+  const [domain, score] = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]!;
+  const share = score / sum;
+  const evidence = 1 - Math.exp(-sum / 2); // 0 → 0, 2 → 0.63, 5 → 0.92
+  const reasons = votes
+    .filter((v) => v.domain === domain)
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, 3)
+    .map((v) => v.reason);
+  return { domain, confidence: Math.round(Math.min(0.97, share * evidence) * 100) / 100, reasons };
+}
+
+/** Keyword and topic-prior votes (cheap, always available). */
+export function hintVotes(text: string, topicKeys: string[], domains: Array<Pick<DomainSeed, 'key' | 'hints' | 'topics'>>): DomainVote[] {
+  const lower = text.toLowerCase();
+  const votes: DomainVote[] = [];
+  for (const d of domains) {
+    // Whole words plus inflection ("kunde", "kunden") — never compounds ("kundennummer").
+    const hits = d.hints.filter((h) => new RegExp(`(?<![\\p{L}])${h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\p{L}{3})`, 'u').test(lower));
+    if (hits.length) votes.push({ domain: d.key, weight: Math.min(2, 0.6 * hits.length), source: 'keyword', reason: `Stichworte: ${hits.slice(0, 3).join(', ')}` });
+    const topics = d.topics.filter((t) => topicKeys.includes(t));
+    if (topics.length) votes.push({ domain: d.key, weight: 0.5 * topics.length, source: 'topic', reason: `Thema: ${topics.join(', ')}` });
+  }
+  return votes;
+}
+
+/** Extracts e-mail domains ("max@firma.de" → "firma.de"), ignoring big freemail providers. */
+const FREEMAIL = new Set(['gmail.com', 'googlemail.com', 'gmx.de', 'gmx.net', 'web.de', 't-online.de', 'outlook.com', 'hotmail.com', 'yahoo.com', 'yahoo.de', 'icloud.com', 'me.com', 'posteo.de', 'mailbox.org', 'proton.me', 'protonmail.com', 'freenet.de', 'aol.com']);
+export function emailDomains(addresses: string[]): string[] {
+  return [
+    ...new Set(
+      addresses
+        .map((a) => a.toLowerCase().split('@')[1]?.trim())
+        .filter((d): d is string => !!d && !FREEMAIL.has(d)),
+    ),
+  ];
+}

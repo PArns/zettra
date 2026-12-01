@@ -1,0 +1,588 @@
+import { currentLocale } from './i18n';
+/** Thin typed client for the Zettra REST API. */
+
+export interface NodeSummary {
+  id: string;
+  type: string;
+  title: string | null;
+  summary: string | null;
+  status: string;
+  error?: string | null;
+  occurred_at: string | null;
+  created_at: string;
+  content_kind?: string | null;
+  source?: string;
+  original_name?: string | null;
+  /** null when the node has no file. */
+  security?: 'unscanned' | 'clean' | 'suspicious' | 'quarantined' | 'released' | null;
+  /** null when the node is not an e-mail. */
+  mail_class?: 'spam' | 'bulk' | 'normal' | null;
+  /** The case (Vorgang) the node belongs to (list endpoint). */
+  case?: { id: string; title: string | null } | null;
+}
+
+/** Evidence of a `follows_up` edge from a newer document version to the previous one. */
+export interface VersionDiff {
+  changes: Array<{ key: string; from: string | number | null; to: string | number | null; direction?: 'up' | 'down'; ratio?: number }>;
+  added: string[];
+  removed: string[];
+  overlap: number;
+}
+
+export type MailClass = 'spam' | 'bulk' | 'normal';
+export interface SecurityInfo {
+  verdict?: string;
+  flags?: string[];
+  reasons?: string[];
+  av?: { status?: string; signature?: string };
+  scannedAt?: string;
+}
+
+export interface Field {
+  id: string;
+  key: string;
+  value_text: string | null;
+  value_num: string | null;
+  value_date: string | null;
+  origin: string;
+  confidence: number;
+  review: string;
+  evidence: Array<{ quote?: string; reason?: string }>;
+}
+
+export interface EdgeView {
+  id: string;
+  kind: string;
+  direction: 'out' | 'in';
+  origin: string;
+  confidence: number;
+  review: string;
+  other_id: string;
+  other_type: string;
+  other_title: string | null;
+  evidence?: Array<{ reason?: string; quote?: string; agent?: string } & Partial<VersionDiff>>;
+}
+
+export interface Extraction {
+  id: string;
+  step: string;
+  step_version: string;
+  input_hash: string;
+  model: string | null;
+  status: string;
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+  output: unknown;
+}
+
+export interface NodeDetail {
+  node: NodeSummary & {
+    blob_sha256: string | null;
+    mime: string | null;
+    props: Record<string, unknown>;
+    lang: string | null;
+    source_ref: string | null;
+    updated_at: string;
+  };
+  fields: Field[];
+  edges: EdgeView[];
+  pages: Array<{ page?: number; text: string }>;
+  chunks: { count: number; embedded: number };
+  extractions: Extraction[];
+}
+
+export interface ModelInfo {
+  configured: boolean;
+  model?: string;
+  url?: string;
+}
+
+export interface Dashboard {
+  userName: string;
+  counts: Record<string, number>;
+  status: Record<string, number>;
+  reviewPending: number;
+  recent: NodeSummary[];
+  deadlines: Array<{ field_id: string; key: string; due: string; node_id: string; title: string | null; review: string; confidence: number }>;
+  topics: Array<{ id: string; title: string; count: number }>;
+  modelRuns: Array<{ purpose: string; ok: boolean; count: number; avg_ms: number }>;
+  jobs: Record<string, number>;
+  models: Record<'llm' | 'embed' | 'ocr' | 'asr', ModelInfo & { cloud?: boolean }>;
+  now: string;
+}
+
+export interface SearchHit {
+  node: { id: string; type: string; title: string | null; summary: string | null; occurredAt: string | null; status: string };
+  score: number;
+  ranks: Record<string, number>;
+  snippet: string | null;
+  anchor: { page?: number } | null;
+  meta?: SearchMeta | null;
+}
+
+/** Card facts per hit, from /api/search and /api/suggest. */
+export interface SearchMeta {
+  from: { id: string; type: string; title: string | null } | null;
+  amount: number | null;
+  due: string | null;
+  domain: { key: string; title: string } | null;
+  mailClass: MailClass | null;
+  security: NodeSummary['security'];
+  contentKind: string | null;
+  source: string | null;
+  connections: number;
+  thumb: boolean;
+  case?: { id: string; title: string | null } | null;
+}
+
+export interface Suggestion {
+  id: string;
+  type: string;
+  title: string;
+  occurredAt?: string | null;
+  summary?: string | null;
+  meta?: SearchMeta | null;
+}
+
+export interface ReviewQueue {
+  edges: Array<{
+    id: string; kind: string; origin: string; confidence: number; created_at: string;
+    src_id: string; src_title: string | null; src_type: string;
+    dst_id: string; dst_title: string | null; dst_type: string;
+  }>;
+  fields: Array<{
+    id: string; key: string; value_text: string | null; value_num: string | null; value_date: string | null;
+    origin: string; confidence: number; evidence: Array<{ quote?: string }>; node_id: string; node_title: string | null; node_type: string;
+  }>;
+  counts: { edges: number; fields: number };
+}
+
+export interface Topic {
+  id: string;
+  title: string;
+  key: string;
+  parent_id: string | null;
+  count: number;
+}
+
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  kind: 'pay' | 'respond' | 'cancel_review' | 'sign' | 'appointment' | string;
+  due: string | null;
+  bucket: 'overdue' | 'today' | 'week' | 'later' | 'undated';
+  docId: string | null;
+  docTitle: string | null;
+  confidence: number;
+  canPay: boolean;
+}
+
+export interface LinkSuggestion {
+  id: string;
+  kind: string;
+  confidence: number;
+  origin: string;
+  evidence: Array<{ reason?: string; quote?: string; agent?: string }>;
+  src_id: string;
+  src_title: string | null;
+  src_type: string;
+  dst_id: string;
+  dst_title: string | null;
+  dst_type: string;
+}
+
+export interface Ledger {
+  items: Array<{ nodeId: string; title: string | null; issuer: string | null; monthly: number; amount: number | null; interval: string | null; review: string }>;
+  monthlyTotal: number;
+  yearlyTotal: number;
+}
+
+export interface ContractItem {
+  nodeId: string;
+  title: string | null;
+  issuer: string | null;
+  cancelBy: string | null;
+  end: string | null;
+  notice: string | null;
+  monthly: number | null;
+  daysLeft: number | null;
+}
+
+export interface Attention {
+  today: string;
+  tasks: TaskItem[];
+  counts: Record<TaskItem['bucket'], number>;
+  ledger: Ledger;
+  links: LinkSuggestion[];
+  contracts: ContractItem[];
+  newToday: number;
+  events: UpcomingEvent[];
+}
+
+export interface AskResult {
+  question: string;
+  intent: string;
+  answer: string;
+  citations: Array<{ n: number; nodeId: string; title: string; chunkId?: string; quote?: string }>;
+  mode: 'facts' | 'llm' | 'extractive' | 'none';
+  model?: string;
+}
+
+export interface Domain {
+  id: string;
+  key: string;
+  title: string;
+  isDefault: boolean;
+  count: number;
+  rules: { emailDomains: string[]; keywords: string[]; entities: string[] };
+}
+
+export interface LearningSuggestion {
+  kind: 'email_domain' | 'org' | 'person' | 'tag';
+  ref: string;
+  label: string;
+  count: number;
+  guess: string | null;
+  ruleFor: string | null;
+}
+
+export interface QualityRow {
+  task: string;
+  origin: string;
+  confirmed: number;
+  corrected: number;
+  rejected: number;
+  unreviewed: number;
+  precision: number | null;
+}
+
+
+export type DomainMode = 'always' | 'mostly' | 'sometimes' | 'none';
+
+export interface Account {
+  id: string;
+  kind: 'imap' | 'ics' | 'caldav' | 'google';
+  name: string;
+  domain: string | null;
+  domainMode: DomainMode;
+  enabled: boolean;
+  config: Record<string, unknown>;
+  hasSecret: boolean;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  stats: Record<string, unknown>;
+}
+
+export interface ConnectionTest {
+  ok: boolean;
+  message: string;
+  folders?: Array<{ path: string; specialUse?: string }>;
+  calendars?: string[];
+  events?: number;
+}
+
+export interface UpcomingEvent {
+  id: string;
+  title: string | null;
+  start: string;
+  end: string;
+  all_day: boolean;
+  location: string | null;
+  notes: number;
+  attendees: number;
+}
+
+export interface AdminOverview {
+  tenants: Array<{
+    id: string;
+    name: string;
+    createdAt: string;
+    users: number;
+    accounts: number;
+    storageBytes: number;
+    failed: number;
+    quarantined?: number;
+    counts: Record<string, number>;
+    usage: { calls: number; inputTokens: number; outputTokens: number; costUsd: number; errors: number };
+    budgetUsd: number | null;
+    policy: 'local_only' | 'cloud_allowed' | null;
+    effectivePolicy: 'local_only' | 'cloud_allowed';
+  }>;
+  totals: { tenants: number; costUsd: number; calls: number; storageBytes: number };
+  ai: {
+    cloudEnabled: boolean;
+    models: { enrich: string; ask: string };
+    globalBudgetUsd: number | null;
+    hasKey: boolean;
+    keySource: 'admin' | 'env' | null;
+    keyHint: string | null;
+    availableModels: string[];
+    defaultPolicy: string;
+  };
+  google: { configured: boolean; clientId: string | null; redirectUri: string };
+  system: { av?: { configured: boolean; ok: boolean; version?: string; error?: string; required?: boolean }; dbSizeBytes: number; jobs: Array<{ name: string; state: string; n: number }>; models: Record<string, ModelInfo> };
+}
+
+export interface AuthStatus {
+  authEnabled: boolean;
+  setupRequired: boolean;
+  user: { email: string; displayName: string; role: string; superadmin?: boolean } | null;
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  // Server-generated text (briefing, answers, task titles, built-in names) follows the UI language.
+  const headers = new Headers(init?.headers);
+  headers.set('x-zettra-locale', currentLocale());
+  const res = await fetch(path, { ...init, headers });
+  // An ended session (logout elsewhere, password change, expiry) sends the UI back to the login.
+  if (res.status === 401 && !path.startsWith('/api/auth/')) window.dispatchEvent(new Event('zettra:unauthorized'));
+  if (!res.ok) {
+    let message = `${res.status} ${res.statusText}`;
+    try {
+      message = ((await res.json()) as { error?: string }).error ?? message;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(res.status, message);
+  }
+  return res.json() as Promise<T>;
+}
+
+const jsonBody = (body: unknown): RequestInit => ({
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+/** Admin calls: the bearer token when one was entered, else the super-admin session cookie. */
+function adminInit(token: string, init: RequestInit = {}): RequestInit {
+  return { ...init, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(init.headers ?? {}) } };
+}
+
+export interface CalEvent {
+  kind: 'event';
+  id: string;
+  title: string | null;
+  start: string;
+  end: string | null;
+  allDay: boolean;
+  location: string | null;
+  accountId: string | null;
+  accountName: string | null;
+  notes: number;
+}
+export interface CalTask {
+  kind: 'task';
+  id: string;
+  title: string | null;
+  date: string;
+  taskKind: string;
+  done: boolean;
+  nodeId: string | null;
+  nodeTitle: string | null;
+}
+export interface CalDeadline {
+  kind: 'deadline';
+  id: string;
+  key: 'due_date' | 'response_deadline' | 'cancel_by' | 'contract_end' | string;
+  date: string;
+  nodeId: string;
+  nodeTitle: string | null;
+  review: string;
+}
+export interface CalDocument {
+  kind: 'document';
+  id: string;
+  type: string;
+  title: string | null;
+  date: string;
+  source: string | null;
+}
+export interface CalendarRange {
+  from: string;
+  to: string;
+  events: CalEvent[];
+  tasks: CalTask[];
+  deadlines: CalDeadline[];
+  documents: CalDocument[];
+}
+
+export type CaseStatus = 'open' | 'waiting' | 'closed';
+export interface CaseSummary {
+  id: string;
+  title: string | null;
+  status: CaseStatus;
+  statusSource: 'user' | 'auto';
+  members: number;
+  openTasks: number;
+  nextDue: string | null;
+  firstAt: string | null;
+  lastAt: string | null;
+  auto: boolean;
+  unreviewed: number;
+}
+export interface CaseDetail extends CaseSummary {
+  timeline: Array<{
+    id: string;
+    type: string;
+    title: string | null;
+    summary: string | null;
+    date: string | null;
+    membership: { edgeId: string; review: string; origin: string };
+    mailClass: string | null;
+    /** Set by servers that report thumbnails per member; without it no thumbnail is requested. */
+    thumb?: boolean;
+  }>;
+  tasks: Array<{ id: string; title: string; taskKind?: string; due: string | null; done: boolean; nodeId: string }>;
+  parties: Array<{ id: string; type: string; title: string | null; n: number }>;
+}
+
+/** Edge kinds `POST /api/inbox` accepts for `linkKind`. */
+export type DropLinkKind = 'related' | 'notes_of' | 'attachment_of' | 'about_topic' | 'tagged_with' | 'part_of' | 'in_case' | 'follows_up' | 'invoice_for';
+
+const dq = (domain?: string) => (domain && domain !== 'all' ? `domain=${encodeURIComponent(domain)}` : '');
+
+export const api = {
+  accounts: () => request<Account[]>('/api/accounts'),
+  createAccount: (input: Record<string, unknown>) => request<Account>('/api/accounts', { method: 'POST', ...jsonBody(input) }),
+  googleStatus: () => request<{ configured: boolean }>('/api/oauth/google/status'),
+  googleStart: (input: { mail: boolean; calendar: boolean; domain?: string; domainMode?: DomainMode; name?: string }) =>
+    request<{ url: string }>('/api/oauth/google/start', { method: 'POST', ...jsonBody(input) }),
+  testAccount: (input: { kind: string; config: Record<string, unknown>; password?: string }) =>
+    request<ConnectionTest>('/api/accounts/test', { method: 'POST', ...jsonBody(input) }),
+  updateAccount: (id: string, patch: Record<string, unknown>) => request<{ ok: true; reclassified: number }>(`/api/accounts/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
+  deleteAccount: (id: string) => request<{ ok: true }>(`/api/accounts/${id}`, { method: 'DELETE' }),
+  syncAccount: (id: string) => request<Record<string, unknown>>(`/api/accounts/${id}/sync?wait=1`, { method: 'POST' }),
+  upcomingEvents: (days = 7, domain?: string) => request<UpcomingEvent[]>(`/api/events/upcoming?days=${days}${dq(domain) ? `&${dq(domain)}` : ''}`),
+  eventNote: (id: string, text: string) => request<{ nodeId: string }>(`/api/events/${id}/note`, { method: 'POST', ...jsonBody({ text }) }),
+  admin: {
+    overview: (token: string) => request<AdminOverview>('/api/admin/overview', adminInit(token)),
+    updateGoogle: (token: string, patch: { clientId?: string; clientSecret?: string | null }) =>
+      request<{ configured: boolean; clientId: string | null; redirectUri: string }>('/api/admin/google', adminInit(token, { method: 'PUT', body: JSON.stringify(patch) })),
+    updateAi: (token: string, patch: Record<string, unknown>) => request<AdminOverview['ai']>('/api/admin/ai', adminInit(token, { method: 'PUT', body: JSON.stringify(patch) })),
+    testAi: (token: string) => request<{ ok: boolean; model?: string; reply?: string; latencyMs?: number; costUsd?: number; message?: string }>('/api/admin/ai/test', adminInit(token, { method: 'POST' })),
+    updateTenant: (token: string, id: string, patch: Record<string, unknown>) =>
+      request<{ ok: true }>(`/api/admin/tenants/${id}`, adminInit(token, { method: 'PATCH', body: JSON.stringify(patch) })),
+    ownerReset: (token: string, id: string) => request<{ link: string; expiresAt: string }>(`/api/admin/tenants/${id}/owner-reset`, adminInit(token, { method: 'POST' })),
+    createTenant: (token: string, input: { name: string; ownerEmail?: string; demo?: boolean }) =>
+      request<{ id: string; inviteLink?: string; inviteError?: string; seeded?: number }>('/api/admin/tenants', adminInit(token, { method: 'POST', body: JSON.stringify(input) })),
+    seedTenant: (token: string, id: string, force = false) =>
+      request<{ items: number; skipped: boolean }>(`/api/admin/tenants/${id}/seed`, adminInit(token, { method: 'POST', body: JSON.stringify({ force }) })),
+  },
+  cases: (status?: CaseStatus, domain?: string) => {
+    const q = new URLSearchParams();
+    if (status) q.set('status', status);
+    if (domain && domain !== 'all') q.set('domain', domain);
+    return request<CaseSummary[]>(`/api/cases?${q}`);
+  },
+  caseDetail: (id: string) => request<CaseDetail>(`/api/cases/${id}`),
+  updateCase: (id: string, patch: { title?: string | null; status?: CaseStatus | null }) => request<{ ok: true }>(`/api/cases/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
+  createCase: (title: string, nodeIds: string[] = []) => request<{ id: string }>('/api/cases', { method: 'POST', ...jsonBody({ title, nodeIds }) }),
+  addCaseMember: (id: string, nodeId: string) => request<{ ok: true }>(`/api/cases/${id}/members/${nodeId}`, { method: 'PUT' }),
+  removeCaseMember: (id: string, nodeId: string) => request<{ ok: true }>(`/api/cases/${id}/members/${nodeId}`, { method: 'DELETE' }),
+  calendar: (from: string, to: string, domain?: string) => request<CalendarRange>(`/api/calendar?from=${from}&to=${to}${dq(domain) ? `&${dq(domain)}` : ''}`),
+  dashboard: () => request<Dashboard>('/api/dashboard'),
+  attention: (domain?: string) => request<Attention>(`/api/attention?${dq(domain)}`),
+  brief: (domain?: string) => request<{ text: string; lines: string[] }>(`/api/brief?${dq(domain)}`),
+  ask: (question: string, domain?: string) =>
+    request<AskResult>('/api/ask', { method: 'POST', ...jsonBody({ question, ...(domain && domain !== 'all' ? { domain } : {}) }) }),
+  updateTask: (id: string, patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number; due?: string | null }) =>
+    request<{ ok: true }>(`/api/tasks/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
+  cancellation: (id: string) => request<{ letter: string }>(`/api/nodes/${id}/cancellation`),
+  quality: () => request<{ links: QualityRow[]; fields: QualityRow[]; agents: QualityRow[]; weekly: Array<{ week: string; correct: number; wrong: number }> }>('/api/insights/quality'),
+  domains: () => request<Domain[]>('/api/domains'),
+  chooseDomains: (keys: string[], newTitles: string[]) => request<Domain[]>('/api/domains/choose', { method: 'POST', ...jsonBody({ keys, newTitles }) }),
+  learningSuggestions: () => request<LearningSuggestion[]>('/api/domains/suggestions'),
+  learn: (assignments: Array<{ kind: LearningSuggestion['kind']; ref: string; domain: string }>) =>
+    request<{ reclassified: number }>('/api/domains/learn', { method: 'POST', ...jsonBody({ assignments }) }),
+  domainRules: (key: string, rules: { emailDomains?: string[]; keywords?: string[] }) =>
+    request<{ ok: true }>(`/api/domains/${encodeURIComponent(key)}/rules`, { method: 'PATCH', ...jsonBody(rules) }),
+  setDomain: (nodeId: string, domain: string) => request<{ reclassified: number }>(`/api/nodes/${nodeId}/domain`, { method: 'POST', ...jsonBody({ domain }) }),
+  onboarding: () => request<{ domainsDone: boolean }>('/api/onboarding'),
+  completeOnboarding: () => request<{ ok: true }>('/api/onboarding/complete', { method: 'POST' }),
+  authStatus: () => request<AuthStatus>('/api/auth/status'),
+  setup: (input: { code: string; email: string; password: string; displayName?: string }) => request<{ ok: true }>('/api/auth/setup', { method: 'POST', ...jsonBody(input) }),
+  login: (email: string, password: string) => request<{ ok: true }>('/api/auth/login', { method: 'POST', ...jsonBody({ email, password }) }),
+  logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST', ...jsonBody({}) }),
+  changePassword: (current: string, next: string) => request<{ ok: true }>('/api/account/password', { method: 'POST', ...jsonBody({ current, next }) }),
+  people: () =>
+    request<{
+      users: Array<{ id: string; email: string | null; displayName: string; role: string; lastLoginAt: string | null; isYou: boolean }>;
+      invites: Array<{ email: string; role: string; expiresAt: string }>;
+    }>('/api/account/people'),
+  invite: (input: { email: string; role: 'owner' | 'member'; displayName?: string }) =>
+    request<{ link: string; expiresAt: string }>('/api/account/invites', { method: 'POST', ...jsonBody(input) }),
+  resetLink: (userId: string) => request<{ link: string; expiresAt: string }>(`/api/account/users/${userId}/reset`, { method: 'POST', ...jsonBody({}) }),
+  linkInfo: (token: string) => request<{ purpose: 'invite' | 'reset'; email: string; displayName: string | null; tenantName: string }>('/api/auth/link', { method: 'POST', ...jsonBody({ token }) }),
+  acceptLink: (token: string, password: string, displayName?: string) =>
+    request<{ ok: true; email: string }>('/api/auth/accept', { method: 'POST', ...jsonBody({ token, password, ...(displayName ? { displayName } : {}) }) }),
+  addUser: (input: { email: string; password: string; displayName?: string; role: 'owner' | 'member' }) => request<{ id: string }>('/api/account/users', { method: 'POST', ...jsonBody(input) }),
+  nodeCounts: (type: string) => request<{ all: number; normal: number; bulk: number; spam: number; quarantined: number }>(`/api/nodes/counts?type=${encodeURIComponent(type)}`),
+  nodes: (params: { type?: string; limit?: number; mailClass?: MailClass; security?: string; includeSpam?: boolean } = {}) => {
+    const q = new URLSearchParams();
+    if (params.type) q.set('type', params.type);
+    if (params.limit) q.set('limit', String(params.limit));
+    if (params.mailClass) q.set('mailClass', params.mailClass);
+    if (params.security) q.set('security', params.security);
+    if (params.includeSpam) q.set('includeSpam', '1');
+    return request<NodeSummary[]>(`/api/nodes?${q}`);
+  },
+  node: (id: string) => request<NodeDetail>(`/api/nodes/${id}`),
+  updateNode: (id: string, patch: { title?: string; summary?: string }) =>
+    request<{ ok: true }>(`/api/nodes/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
+  deleteNode: (id: string) => request<{ ok: true }>(`/api/nodes/${id}`, { method: 'DELETE' }),
+  reprocess: (id: string) => request<{ ok: true }>(`/api/nodes/${id}/reprocess`, { method: 'POST' }),
+  neighbors: (id: string, depth = 1) =>
+    request<{ nodes: Array<{ id: string; type: string; title: string | null; depth: number }>; edges: Array<{ id: string; src: string; dst: string; kind: string; review: string; confidence: number }> }>(
+      `/api/nodes/${id}/neighbors?depth=${depth}`,
+    ),
+  upload: async (files: File[]) => {
+    const form = new FormData();
+    for (const f of files) form.append('file', f);
+    return request<{ results: Array<{ filename: string; nodeId: string; duplicate: boolean }> }>('/api/inbox', { method: 'POST', body: form });
+  },
+  /** Upload that lands somewhere specific: linked to a node, in a domain and/or tagged (drag & drop targets). */
+  uploadTo: async (files: File[], target: { linkTo?: string; linkKind?: DropLinkKind; domain?: string; tag?: string }) => {
+    const form = new FormData();
+    for (const f of files) form.append('file', f);
+    for (const [k, v] of Object.entries(target)) if (v) form.append(k, v);
+    return request<{ results: Array<{ filename: string; nodeId: string; duplicate: boolean }> }>('/api/inbox', { method: 'POST', body: form });
+  },
+  setMailClass: (id: string, mailClass: MailClass, rememberSender = false) =>
+    request<{ mailClass: MailClass; senderId: string | null; reclassified: number }>(`/api/nodes/${id}/mail-class`, { method: 'POST', ...jsonBody({ mailClass, rememberSender }) }),
+  removeMailRule: (personId: string) => request<{ ok: true }>(`/api/senders/${personId}/mail-rule`, { method: 'DELETE' }),
+  setSecurity: (id: string, action: 'release' | 'quarantine') => request<{ ok: true }>(`/api/nodes/${id}/security`, { method: 'POST', ...jsonBody({ action }) }),
+  tagNode: (id: string, name: string) => request<{ tagId: string }>(`/api/nodes/${id}/tags`, { method: 'POST', ...jsonBody({ name }) }),
+  addEdge: (src: string, dst: string, kind: string) => request<{ id: string }>('/api/edges', { method: 'POST', ...jsonBody({ src, dst, kind }) }),
+  note: (text: string, title?: string) =>
+    request<{ nodeId: string; duplicate: boolean }>('/api/inbox/note', { method: 'POST', ...jsonBody({ text, ...(title ? { title } : {}) }) }),
+  search: (q: string, type?: string, domain?: string) =>
+    request<{ hits: SearchHit[]; signals: string[]; tookMs: number; timings: Record<string, number> }>(
+      `/api/search?q=${encodeURIComponent(q)}${type ? `&type=${type}` : ''}${dq(domain) ? `&${dq(domain)}` : ''}`,
+    ),
+  suggest: (q: string) => request<Suggestion[]>(`/api/suggest?q=${encodeURIComponent(q)}`),
+  topics: () => request<Topic[]>('/api/topics'),
+  review: () => request<ReviewQueue>('/api/review'),
+  reviewEdge: (id: string, verdict: 'confirmed' | 'rejected') =>
+    request<{ ok: true }>(`/api/review/edges/${id}`, { method: 'POST', ...jsonBody({ verdict }) }),
+  reviewField: (id: string, verdict: 'confirmed' | 'rejected' | 'corrected', value?: { text?: string; num?: number; date?: string }) =>
+    request<{ ok: true }>(`/api/review/fields/${id}`, { method: 'POST', ...jsonBody({ verdict, ...(value ? { value } : {}) }) }),
+  jobs: () =>
+    request<Array<{ id: string; state: string; data: { nodeId: string; force?: boolean }; created_on: string; started_on: string | null; completed_on: string | null; retry_count: number; output: unknown }>>(
+      '/api/debug/jobs',
+    ),
+  modelRuns: () =>
+    request<Array<{ id: string; purpose: string; provider: string; model: string; latency_ms: number | null; ok: boolean; error: string | null; created_at: string; input_tokens: number | null; output_tokens: number | null }>>(
+      '/api/debug/model-runs',
+    ),
+};

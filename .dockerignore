@@ -1,10 +1,5 @@
 **/node_modules
 **/dist
-**/.turbo
-**/*.tsbuildinfo
+data
 .git
 .env
-.env.*
-!.env.example
-coverage
-**/.vite

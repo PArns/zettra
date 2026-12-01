@@ -1,0 +1,795 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Briefcase,
+  Calendar,
+  Check,
+  ChevronRight,
+  Clock,
+  Hash,
+  Layers,
+  Link2,
+  List,
+  Network,
+  Paperclip,
+  Link as LinkIcon,
+  QrCode,
+  Pencil,
+  RefreshCw,
+  Sparkles,
+  Tag,
+  Trash,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { domainColor, useDomain } from '../components/domain';
+import { api, type EdgeView, type Field, type NodeDetail } from '../api';
+import { useDropActions } from '../components/drop';
+import { GraphMap } from '../components/GraphMap';
+import { LinkPicker } from '../components/LinkPicker';
+import { NewCaseButton } from '../components/cases';
+import { VersionPanels } from '../components/VersionDiff';
+import { canPreview, DownloadLink, MailClassPanel, SecurityBanner } from '../components/MailSecurity';
+import { iconFor, NodeIcon, StatusPill, useToast } from '../components/ui';
+import { nodeDragProps, useDropTarget } from '../lib/dnd';
+import { useT } from '../i18n';
+import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, relativeTime, typeLabel } from '../lib/format';
+
+type Tab = 'content' | 'links' | 'debug';
+
+export function NodePage() {
+  const t = useT();
+  const { id = '' } = useParams();
+  const [tab, setTab] = useState<Tab>('content');
+  const q = useQuery({
+    queryKey: ['node', id],
+    queryFn: () => api.node(id),
+    refetchInterval: (query) => (query.state.data?.node.status === 'ingesting' ? 1200 : false),
+  });
+
+  if (q.error) return <div className="page"><div className="error-box">{(q.error as Error).message}</div></div>;
+  if (!q.data) return <div className="page muted">{t('common.loading')}</div>;
+  // A case has its own page.
+  if (q.data.node.type === 'case') return <Navigate to={`/case/${q.data.node.id}`} replace />;
+  return <NodeView d={q.data} tab={tab} setTab={setTab} />;
+}
+
+function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab) => void }) {
+  const t = useT();
+  const navigate = useNavigate();
+  const actions = useDropActions();
+  const target = { id: d.node.id, type: d.node.type, title: d.node.title };
+  // The whole page is a drop target: files and nodes dropped anywhere on it attach to this node.
+  const drop = useDropTarget(actions.ontoNode(target));
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [linking, setLinking] = useState(false);
+  const isEntity = ['topic', 'tag', 'person', 'org', 'domain', 'task'].includes(d.node.type);
+  const TypeIcon = iconFor(d.node.type, d.node.content_kind ?? null);
+
+  return (
+    <div className={`page wide node-page drop-target ${drop.over ? 'drop-over page-drop' : ''}`} {...drop.props}>
+      <div className="breadcrumb">
+        <Link to="/inbox">{t('nav.inbox')}</Link>
+        <ChevronRight size={14} />
+        <span>{typeLabel(d.node.type)}</span>
+      </div>
+      <header className="page-head">
+        <span className="page-icon">
+          <TypeIcon />
+        </span>
+        <div className="page-head-text">
+          <TitleEditor key={d.node.id} id={d.node.id} title={d.node.title ?? ''} />
+        </div>
+      </header>
+      <div className="node-actions">
+        <button type="button" className="btn ghost" onClick={() => fileInput.current?.click()}>
+          <Paperclip /> {t('node.attach')}
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            const files = [...(e.target.files ?? [])];
+            if (files.length) void actions.ontoNode(target).files?.run(files);
+            e.target.value = '';
+          }}
+        />
+        <button type="button" className="btn ghost" onClick={() => setLinking(true)}>
+          <Link2 /> {t('node.linkTo')}
+        </button>
+        <button type="button" className="btn ghost" onClick={() => navigate(`/map?n=${d.node.id}`)}>
+          <Network /> {t('node.openMap')}
+        </button>
+        <button type="button" className="btn ghost" onClick={() => navigate(`/?ask=${encodeURIComponent(t('dnd.askQuestion', { title: d.node.title ?? '' }))}`)}>
+          <Sparkles /> {t('node.askJarvis')}
+        </button>
+        {!d.edges.some((e) => e.kind === 'in_case' && e.direction === 'out' && e.review !== 'rejected') && !isEntity && (
+          <NewCaseButton nodeIds={[d.node.id]} className="btn ghost" />
+        )}
+        <span className="node-drop-hint">{t('node.dropHint')}</span>
+      </div>
+      {linking && <LinkPicker source={target} onClose={() => setLinking(false)} />}
+      <CaseBanner d={d} />
+      <VersionPanels d={d} />
+      <SecurityBanner d={d} />
+      {d.node.type === 'event' && <EventPanel d={d} />}
+      {d.node.type === 'email' && d.node.mail_class !== undefined && <MailClassPanel d={d} />}
+      <Properties d={d} />
+      {d.node.summary && !isEntity && (
+        <div className="summary-box">
+          <Sparkles size={16} />
+          <div>{d.node.summary}</div>
+        </div>
+      )}
+
+      <div className="tabs" role="tablist">
+        {!isEntity && (
+          <button role="tab" aria-selected={tab === 'content'} className={`tab ${tab === 'content' ? 'active' : ''}`} onClick={() => setTab('content')}>
+            {t('node.tabs.content')}
+          </button>
+        )}
+        <button role="tab" aria-selected={tab === 'links' || isEntity} className={`tab ${tab === 'links' || isEntity ? 'active' : ''}`} onClick={() => setTab('links')}>
+          {t('node.tabs.links')} <span className="faint tabular">{d.edges.length}</span>
+        </button>
+        {!isEntity && (
+          <button role="tab" aria-selected={tab === 'debug'} className={`tab ${tab === 'debug' ? 'active' : ''}`} onClick={() => setTab('debug')}>
+            {t('node.tabs.debug')}
+          </button>
+        )}
+      </div>
+      {isEntity || tab === 'links' ? <Connections edges={d.edges} rootId={d.node.id} /> : tab === 'content' ? <Content d={d} /> : <Debug d={d} />}
+    </div>
+  );
+}
+
+function TitleEditor({ id, title }: { id: string; title: string }) {
+  const t = useT();
+  const [value, setValue] = useState(title);
+  const qc = useQueryClient();
+  useEffect(() => setValue(title), [title]);
+  const save = useMutation({
+    mutationFn: () => api.updateNode(id, { title: value }),
+    onSuccess: () => qc.invalidateQueries(),
+  });
+  return (
+    <input
+      className="title-input"
+      value={value}
+      placeholder={t('common.untitled')}
+      aria-label={t('inbox.columns.title')}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={() => value !== title && save.mutate()}
+      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+    />
+  );
+}
+
+function ReviewButtons({ onConfirm, onReject, review }: { onConfirm: () => void; onReject: () => void; review: string }) {
+  const t = useT();
+  if (review !== 'unreviewed') return null;
+  return (
+    <span className="actions">
+      <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={onConfirm}>
+        <Check />
+      </button>
+      <button className="icon-btn no" title={t('common.wrong')} aria-label={t('common.wrong')} onClick={onReject}>
+        <X />
+      </button>
+    </span>
+  );
+}
+
+function Properties({ d }: { d: NodeDetail }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const refresh = () => qc.invalidateQueries();
+  const edgeReview = useMutation({
+    mutationFn: ({ id, verdict }: { id: string; verdict: 'confirmed' | 'rejected' }) => api.reviewEdge(id, verdict),
+    onSuccess: (_r, v) => {
+      toast(v.verdict === 'confirmed' ? t('node.confirmedToast') : t('node.removedToast'));
+      void refresh();
+    },
+  });
+  const fieldReview = useMutation({
+    mutationFn: ({ id, verdict, value }: { id: string; verdict: 'confirmed' | 'rejected' | 'corrected'; value?: { text?: string; num?: number; date?: string } }) =>
+      api.reviewField(id, verdict, value),
+    onSuccess: () => void refresh(),
+    onError: (e) => toast((e as Error).message),
+  });
+
+  const topics = d.edges.filter((e) => e.kind === 'about_topic' && e.direction === 'out');
+  const tags = d.edges.filter((e) => e.kind === 'tagged_with' && e.direction === 'out');
+  const people = d.edges.filter((e) => (e.kind === 'sender' || e.kind === 'recipient') && e.direction === 'out');
+
+  const correct = (f: Field) => {
+    const current = f.value_date ? f.value_date.slice(0, 10) : (f.value_text ?? f.value_num ?? '');
+    const input = window.prompt(t('node.correctPrompt', { field: fieldLabel(f.key) }), String(current));
+    if (input === null || input.trim() === '') return;
+    const value = f.value_date ? { date: input.trim() } : f.value_num !== null ? { num: Number(input.replace(',', '.')) } : { text: input.trim() };
+    fieldReview.mutate({ id: f.id, verdict: 'corrected', value });
+  };
+
+  const pill = (e: EdgeView, cls: string) => (
+    <span key={e.id} className={`pill ${cls} ${e.review}`} title={`${e.origin} · ${confidenceLabel(e.confidence)} · ${e.review}`}>
+      <Link to={`/n/${e.other_id}`}>{e.other_title}</Link>
+      {e.review === 'unreviewed' && (
+        <>
+          <span className="x" onClick={() => edgeReview.mutate({ id: e.id, verdict: 'confirmed' })}>
+            <Check size={12} />
+          </span>
+          <span className="x" onClick={() => edgeReview.mutate({ id: e.id, verdict: 'rejected' })}>
+            <X size={12} />
+          </span>
+        </>
+      )}
+    </span>
+  );
+
+  return (
+    <div className="props">
+      <DomainRow d={d} />
+      {d.fields.some((f) => f.key === 'iban' && f.review !== 'rejected') && (
+        <div className="prop">
+          <div className="prop-key">
+            <QrCode /> {t('node.props.pay')}
+          </div>
+          <div className="prop-value">
+            <details>
+              <summary>{t('node.props.showGiro')}</summary>
+              <img src={`/api/nodes/${d.node.id}/girocode.svg`} alt="GiroCode" className="girocode" />
+            </details>
+          </div>
+        </div>
+      )}
+      <div className="prop">
+        <div className="prop-key">
+          <Clock /> {t('node.props.status')}
+        </div>
+        <div className="prop-value">
+          <StatusPill status={d.node.status} />
+          {d.node.error && <span className="faint" style={{ fontSize: 12 }}>{d.node.error}</span>}
+        </div>
+      </div>
+      <div className="prop">
+        <div className="prop-key">
+          <Calendar /> {t('node.props.date')}
+        </div>
+        <div className="prop-value">{formatDate(d.node.occurred_at)}</div>
+      </div>
+      {topics.length > 0 && (
+        <div className="prop">
+          <div className="prop-key">
+            <Tag /> {t('node.props.topics')}
+          </div>
+          <div className="prop-value">{topics.map((e) => pill(e, 'topic'))}</div>
+        </div>
+      )}
+      {!['tag', 'domain'].includes(d.node.type) && (
+        <div className="prop">
+          <div className="prop-key">
+            <Hash /> {t('node.props.tags')}
+          </div>
+          <div className="prop-value">
+            {tags.map((e) => (
+              <TagDrop key={e.id} name={e.other_title ?? ''}>
+                {pill(e, 'tag')}
+              </TagDrop>
+            ))}
+            <AddTag nodeId={d.node.id} />
+          </div>
+        </div>
+      )}
+      {people.length > 0 && (
+        <div className="prop">
+          <div className="prop-key">
+            <LinkIcon /> {t('node.props.people')}
+          </div>
+          <div className="prop-value">{people.map((e) => pill(e, 'person'))}</div>
+        </div>
+      )}
+      {d.fields.map((f) => (
+        <div className="prop" key={f.id}>
+          <div className="prop-key" title={f.key}>
+            <span className={`dot ${f.review}`} /> {fieldLabel(f.key)}
+          </div>
+          <div className="prop-value" title={`${f.origin} · ${confidenceLabel(f.confidence)}${f.evidence?.[0]?.quote ? ` · ${t('common.quote', { text: f.evidence[0].quote })}` : ''}`}>
+            <span style={f.review === 'rejected' ? { textDecoration: 'line-through', opacity: 0.5 } : undefined}>{fieldValue(f)}</span>
+            {f.review === 'unreviewed' && <span className="faint" style={{ fontSize: 12 }}>{confidenceLabel(f.confidence)}</span>}
+            {f.review === 'corrected' && <span className="faint" style={{ fontSize: 12 }}>{t('node.corrected')}</span>}
+            <span className="actions">
+              {f.review === 'unreviewed' && (
+                <>
+                  <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => fieldReview.mutate({ id: f.id, verdict: 'confirmed' })}>
+                    <Check />
+                  </button>
+                  <button className="icon-btn no" title={t('common.wrong')} aria-label={t('common.wrong')} onClick={() => fieldReview.mutate({ id: f.id, verdict: 'rejected' })}>
+                    <X />
+                  </button>
+                </>
+              )}
+              <button className="icon-btn" title={t('node.correct')} aria-label={t('node.correct')} onClick={() => correct(f)}>
+                <Pencil />
+              </button>
+            </span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Content({ d }: { d: NodeDetail }) {
+  const t = useT();
+  const [params] = useSearchParams();
+  const hl = params.get('hl');
+  const url = `/api/nodes/${d.node.id}/file`;
+  const mime = d.node.mime ?? '';
+  // Unscanned, suspicious, released and quarantined files are offered as downloads only.
+  const preview = d.node.blob_sha256 && !canPreview(d.node) ? (
+    <div className="download-only">
+      <DownloadLink id={d.node.id} quarantined={d.node.security === 'quarantined'} />
+      <span className="faint">{t('security.noPreview')}</span>
+    </div>
+  ) : d.node.blob_sha256 ? (
+    mime === 'application/pdf' ? (
+      <iframe src={url} title={t('node.original')} />
+    ) : mime.startsWith('image/') ? (
+      <img src={url} alt={t('node.original')} />
+    ) : mime.startsWith('audio/') ? (
+      <audio controls src={url} style={{ width: '100%' }} />
+    ) : mime.startsWith('video/') ? (
+      <video controls src={url} style={{ width: '100%' }} />
+    ) : null
+  ) : null;
+  const text = (
+    <div>
+      {d.pages.length === 0 && <div className="empty">{t('node.noText')}</div>}
+      {d.pages.map((p, i) => (
+        <div key={i}>
+          {p.page !== undefined && d.pages.length > 1 && <div className="page-label">{t('node.pageN', { page: p.page })}</div>}
+          <div className="doc-text">
+            <HighlightedText text={p.text} needle={hl} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+  if (!preview) return text;
+  return (
+    <div className="split">
+      <div className="preview">{preview}</div>
+      {text}
+    </div>
+  );
+}
+
+function Connections({ edges, rootId }: { edges: EdgeView[]; rootId: string }) {
+  const t = useT();
+  const [view, setView] = useState<'map' | 'list'>(() => {
+    try {
+      return localStorage.getItem('zettra.linksView') === 'list' ? 'list' : 'map';
+    } catch {
+      return 'map';
+    }
+  });
+  const pickView = (v: 'map' | 'list') => {
+    setView(v);
+    try {
+      localStorage.setItem('zettra.linksView', v);
+    } catch {
+      /* storage blocked */
+    }
+  };
+  const toggle = (
+    <div className="segmented view-toggle" role="group" aria-label={t('node.tabs.links')}>
+      <button type="button" className={view === 'map' ? 'on' : ''} aria-pressed={view === 'map'} onClick={() => pickView('map')}>
+        <Network size={13} /> {t('node.viewMap')}
+      </button>
+      <button type="button" className={view === 'list' ? 'on' : ''} aria-pressed={view === 'list'} onClick={() => pickView('list')}>
+        <List size={13} /> {t('node.viewList')}
+      </button>
+    </div>
+  );
+  const qc = useQueryClient();
+  const review = useMutation({
+    mutationFn: ({ id, verdict }: { id: string; verdict: 'confirmed' | 'rejected' }) => api.reviewEdge(id, verdict),
+    onSuccess: () => qc.invalidateQueries(),
+  });
+  const groups = useMemo(() => {
+    const m = new Map<string, EdgeView[]>();
+    for (const e of edges) {
+      const label = edgeLabel(e.kind, e.direction);
+      m.set(label, [...(m.get(label) ?? []), e]);
+    }
+    return [...m.entries()];
+  }, [edges, t]);
+  if (view === 'map')
+    return (
+      <div>
+        {toggle}
+        <GraphMap rootId={rootId} mapKey={`node-${rootId}`} className="map-embed" />
+      </div>
+    );
+  if (edges.length === 0)
+    return (
+      <div>
+        {toggle}
+        <div className="empty">{t('node.noLinks')}</div>
+      </div>
+    );
+  return (
+    <div>
+      {toggle}
+      {groups.map(([label, list]) => (
+        <div key={label}>
+          <h3>
+            {label} <span className="faint">{list.length}</span>
+          </h3>
+          <div className="rows panel">
+            {list.map((e) => (
+              <div key={e.id} className="row prop" style={e.review === 'rejected' ? { opacity: 0.45 } : undefined} {...nodeDragProps({ id: e.other_id, type: e.other_type, title: e.other_title })}>
+                <NodeIcon type={e.other_type} />
+                <Link to={`/n/${e.other_id}`} className="row-title" style={e.review === 'rejected' ? { textDecoration: 'line-through' } : undefined}>
+                  {e.other_title ?? t('common.untitled')}
+                </Link>
+                <span className={`dot ${e.review}`} title={e.review} />
+                <span className="row-meta">
+                  {e.evidence?.[0]?.reason ? `${e.evidence[0].reason}${e.evidence[0].quote ? ` ${t('common.quote', { text: e.evidence[0].quote })}` : ''} · ` : ''}
+                  {e.origin === 'agent' ? t('node.agent', { name: e.evidence?.[0]?.agent ?? '' }) : e.origin} · {confidenceLabel(e.confidence)}
+                </span>
+                <ReviewButtons
+                  review={e.review}
+                  onConfirm={() => review.mutate({ id: e.id, verdict: 'confirmed' })}
+                  onReject={() => review.mutate({ id: e.id, verdict: 'rejected' })}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Debug({ d }: { d: NodeDetail }) {
+  const t = useT();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const reprocess = useMutation({
+    mutationFn: () => api.reprocess(d.node.id),
+    onSuccess: () => {
+      toast(t('node.reprocessing'));
+      void qc.invalidateQueries();
+    },
+  });
+  const del = useMutation({
+    mutationFn: () => api.deleteNode(d.node.id),
+    onSuccess: () => {
+      void qc.invalidateQueries();
+      navigate('/inbox');
+    },
+  });
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+        <button className="btn" onClick={() => reprocess.mutate()}>
+          <RefreshCw /> {t('node.reprocess')}
+        </button>
+        <button className="btn danger" onClick={() => window.confirm(t('node.confirmDelete')) && del.mutate()}>
+          <Trash /> {t('node.delete')}
+        </button>
+      </div>
+      <div className="table-wrap panel">
+        <div className="table-scroll">
+      <table className="grid kv">
+        <tbody>
+          <tr><td className="muted">ID</td><td className="mono">{d.node.id}</td></tr>
+          <tr><td className="muted">MIME</td><td className="mono">{d.node.mime ?? '—'} ({d.node.content_kind ?? '—'})</td></tr>
+          <tr><td className="muted">Blob</td><td className="mono">{d.node.blob_sha256 ?? '—'}</td></tr>
+          <tr><td className="muted">{t('node.meta.source')}</td><td className="mono">{d.node.source}{d.node.source_ref ? ` · ${d.node.source_ref}` : ''}</td></tr>
+          <tr><td className="muted">{t('node.meta.language')}</td><td>{d.node.lang ?? '—'}</td></tr>
+          <tr><td className="muted">{t('node.meta.chunks')}</td><td>{t('node.meta.chunksValue', { count: d.chunks.count, embedded: d.chunks.embedded })}</td></tr>
+          <tr><td className="muted">{t('node.meta.updated')}</td><td>{relativeTime(d.node.updated_at)}</td></tr>
+        </tbody>
+      </table>
+        </div>
+      </div>
+      <h3>{t('node.extractions')}</h3>
+      {d.extractions.map((x) => (
+        <details key={x.id} style={{ marginBottom: 8 }}>
+          <summary>
+            <b>{x.step}</b> <span className="faint">{x.step_version}</span> · <span className={`status ${x.status === 'succeeded' ? 'ready' : x.status === 'skipped' ? 'ingesting' : 'failed'}`}>{x.status}</span>{' '}
+            <span className="faint">{x.model ?? ''} · {relativeTime(x.started_at)}</span>
+            {x.error && <span style={{ color: 'var(--danger-ink)', marginLeft: 8 }}>{x.error}</span>}
+          </summary>
+          <pre className="json">{JSON.stringify(x.output, null, 2)}</pre>
+        </details>
+      ))}
+      <h3>{t('node.rawProps')}</h3>
+      <pre className="json">{JSON.stringify(d.node.props, null, 2)}</pre>
+    </div>
+  );
+}
+
+const DOMAIN_TYPES = ['document', 'email', 'note', 'task', 'event', 'transcript', 'case', 'canvas'];
+
+function DomainRow({ d }: { d: NodeDetail }) {
+  const t = useT();
+  const { domains } = useDomain();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const current = d.edges.find((e) => e.kind === 'in_domain' && e.direction === 'out' && e.review !== 'rejected');
+  const set = useMutation({
+    mutationFn: (key: string) => api.setDomain(d.node.id, key),
+    onSuccess: (r) => {
+      toast(r.reclassified > 0 ? t('node.domain.rememberedN', { count: r.reclassified }) : t('node.domain.remembered'));
+      void qc.invalidateQueries();
+    },
+  });
+  if (!DOMAIN_TYPES.includes(d.node.type) || domains.length === 0) return null;
+  const reason = current?.evidence?.map((e) => e.reason).filter(Boolean).join(' · ');
+  return (
+    <div className="prop">
+      <div className="prop-key">
+        <Layers /> {t('node.props.domain')}
+      </div>
+      <div className="prop-value">
+        <div className="seg">
+          {domains.map((dm) => {
+            const on = current?.other_id === dm.id;
+            return (
+              <button key={dm.key} className={on ? 'on' : ''} style={on ? { background: domainColor(dm.key), color: '#fff' } : undefined} onClick={() => set.mutate(dm.key)}>
+                {dm.title}
+              </button>
+            );
+          })}
+        </div>
+        {current && (
+          <span className="faint" style={{ fontSize: 12 }}>
+            {current.origin === 'user'
+              ? t('node.domain.setByYou')
+              : `${current.review === 'unreviewed' ? t('node.domain.auto') : t('node.domain.confirmed')} · ${confidenceLabel(current.confidence)}${reason ? ` · ${reason}` : ''}`}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Wraps the first occurrence of `needle` (whitespace-insensitive) in <mark> and scrolls to it. */
+function HighlightedText({ text, needle }: { text: string; needle: string | null }) {
+  const ref = useRef<HTMLElement>(null);
+  const range = useMemo(() => {
+    if (!needle) return null;
+    const probe = needle.replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (probe.length < 6) return null;
+    const flat = text.replace(/\s+/g, ' ');
+    const idx = flat.toLowerCase().indexOf(probe.toLowerCase());
+    if (idx < 0) return null;
+    // Map back from the flattened index to the original string.
+    let orig = 0;
+    let flatPos = 0;
+    while (flatPos < idx && orig < text.length) {
+      if (/\s/.test(text[orig]!)) {
+        while (orig < text.length && /\s/.test(text[orig]!)) orig++;
+        flatPos++;
+      } else {
+        orig++;
+        flatPos++;
+      }
+    }
+    const end = Math.min(text.length, orig + Math.max(needle.length, 120));
+    return [orig, end] as const;
+  }, [text, needle]);
+  useEffect(() => {
+    if (range) ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [range]);
+  if (!range) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, range[0])}
+      <mark ref={ref} className="cited">
+        {text.slice(range[0], range[1])}
+      </mark>
+      {text.slice(range[1])}
+    </>
+  );
+}
+
+function EventPanel({ d }: { d: NodeDetail }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [text, setText] = useState('');
+  const p = d.node.props as { start?: string; end?: string; allDay?: boolean; location?: string | null; description?: string | null; url?: string | null };
+  const add = useMutation({
+    mutationFn: () => api.eventNote(d.node.id, text),
+    onSuccess: () => {
+      setText('');
+      toast(t('node.event.noteSaved'));
+      void qc.invalidateQueries();
+    },
+  });
+  const when = (() => {
+    if (!p.start) return '—';
+    if (p.allDay) return formatDate(p.start);
+    const s = new Date(p.start);
+    const e = p.end ? new Date(p.end) : undefined;
+    return t('node.event.when', { day: formatLongDate(s), time: `${formatTime(s)}${e ? `–${formatTime(e)}` : ''}` });
+  })();
+  const people = d.edges.filter((e) => e.kind === 'participant' && e.direction === 'out');
+  const notes = d.edges.filter((e) => e.kind === 'notes_of' && e.direction === 'in' && e.review !== 'rejected');
+  const mails = d.edges.filter((e) => e.kind === 'invitation_for' && e.direction === 'in');
+  return (
+    <div className="event-panel panel">
+      <div className="event-when">
+        <Calendar size={16} /> {when}
+        {p.location && <span className="faint"> · {p.location}</span>}
+      </div>
+      {people.length > 0 && (
+        <div className="event-people">
+          {people.map((e) => (
+            <Link key={e.id} to={`/n/${e.other_id}`} className="pill person">
+              {e.other_title}
+            </Link>
+          ))}
+        </div>
+      )}
+      {p.description && <div className="event-desc">{p.description}</div>}
+      <h3>
+        {t('node.event.notes')} {notes.length > 0 && <span className="faint">{notes.length}</span>}
+      </h3>
+      <div className="rows">
+        {notes.map((n) => (
+          <div key={n.id} className="row">
+            <NodeIcon type={n.other_type} />
+            <Link to={`/n/${n.other_id}`} className="row-title">
+              {n.other_title}
+            </Link>
+            <span className="row-meta">
+              {n.origin === 'user' ? t('node.event.linkedByYou') : t('node.event.auto', { reasons: n.evidence?.map((x) => x.reason).join(' · ') ?? '' })}
+            </span>
+            {n.review === 'unreviewed' && <ReviewButtonsInline id={n.id} />}
+          </div>
+        ))}
+        {notes.length === 0 && <div className="empty" style={{ padding: '4px 0' }}>{t('node.event.noNotes')}</div>}
+      </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (text.trim()) add.mutate();
+        }}
+        className="event-form"
+      >
+        <textarea
+          className="field"
+          style={{ flex: 1, minHeight: 60 }}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={t('node.event.notePlaceholder')}
+          aria-label={t('node.event.notePlaceholder')}
+        />
+        <button className="btn primary" disabled={!text.trim() || add.isPending}>
+          {t('common.save')}
+        </button>
+      </form>
+      {mails.length > 0 && (
+        <>
+          <h3>{t('node.event.invitation')}</h3>
+          {mails.map((m) => (
+            <Link key={m.id} to={`/n/${m.other_id}`} className="row">
+              <NodeIcon type="email" /> <span className="row-title">{m.other_title}</span>
+            </Link>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ReviewButtonsInline({ id }: { id: string }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const review = useMutation({
+    mutationFn: (verdict: 'confirmed' | 'rejected') => api.reviewEdge(id, verdict),
+    onSuccess: () => void qc.invalidateQueries(),
+  });
+  return (
+    <>
+      <button className="icon-btn ok" title={t('common.confirm')} aria-label={t('common.confirm')} onClick={() => review.mutate('confirmed')}>
+        <Check />
+      </button>
+      <button className="icon-btn no" title={t('node.event.notBelong')} aria-label={t('node.event.notBelong')} onClick={() => review.mutate('rejected')}>
+        <X />
+      </button>
+    </>
+  );
+}
+
+/** A tag pill that takes drops: nodes get the tag, files are uploaded with it. */
+function TagDrop({ name, children }: { name: string; children: React.ReactNode }) {
+  const actions = useDropActions();
+  const drop = useDropTarget(name ? actions.ontoTagName(name) : null);
+  return (
+    <span className={`drop-target tag-drop ${drop.over ? 'drop-over' : ''}`} {...drop.props}>
+      {children}
+    </span>
+  );
+}
+
+/** Inline "+ Tag" field: tags this node by name (the tag is created if new). */
+function AddTag({ nodeId }: { nodeId: string }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const add = useMutation({
+    mutationFn: () => api.tagNode(nodeId, name.trim()),
+    onSuccess: () => {
+      setName('');
+      setOpen(false);
+      void qc.invalidateQueries();
+    },
+    onError: (e) => toast(t('common.error', { message: (e as Error).message })),
+  });
+  if (!open)
+    return (
+      <button type="button" className="add-chip" onClick={() => setOpen(true)}>
+        + {t('node.addTag')}
+      </button>
+    );
+  return (
+    <form
+      className="add-tag"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (name.trim()) add.mutate();
+      }}
+    >
+      <input
+        className="field"
+        autoFocus
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onBlur={() => !name.trim() && setOpen(false)}
+        onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
+        placeholder={t('node.addTagPlaceholder')}
+        aria-label={t('node.addTag')}
+      />
+    </form>
+  );
+}
+
+/** "Teil von Vorgang …": one line per case this node belongs to; each also takes drops for its case. */
+function CaseBanner({ d }: { d: NodeDetail }) {
+  const cases = d.edges.filter((e) => e.kind === 'in_case' && e.direction === 'out' && e.review !== 'rejected');
+  if (cases.length === 0) return null;
+  return (
+    <div className="case-banners">
+      {cases.map((e) => (
+        <CaseBannerItem key={e.id} e={e} />
+      ))}
+    </div>
+  );
+}
+
+function CaseBannerItem({ e }: { e: EdgeView }) {
+  const t = useT();
+  const actions = useDropActions();
+  const drop = useDropTarget(actions.ontoCase({ id: e.other_id, type: 'case', title: e.other_title }));
+  return (
+    <Link to={`/case/${e.other_id}`} className={`case-banner drop-target ${e.review === 'unreviewed' ? 'unreviewed' : ''} ${drop.over ? 'drop-over' : ''}`} {...drop.props}>
+      <Briefcase />
+      <span>
+        {t('cases.partOf')} <b>{e.other_title ?? t('common.untitled')}</b>
+      </span>
+      {e.review === 'unreviewed' && <span className="chip-tone thread">{t('cases.suggested')}</span>}
+      <ChevronRight className="cb-arrow" />
+    </Link>
+  );
+}

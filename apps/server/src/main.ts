@@ -1,43 +1,56 @@
-import 'reflect-metadata';
-import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
-import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
-import multipart from '@fastify/multipart';
-import { Logger } from 'nestjs-pino';
-import { AppDataSource } from './database/data-source';
-import { AppModule } from './app.module';
-import { loadConfig } from './config/configuration';
-import { mountBetterAuth } from './modules/auth/better-auth.mount';
+import { readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { serve } from '@hono/node-server';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { createApi, firstRunSetupCode } from './api/app.js';
+import { purgeSessions, setupRequired } from './services/auth.js';
+import { createAppContext } from './app-context.js';
+import { loadConfig } from './config.js';
+import { startWorker } from './worker.js';
 
-/**
- * Server entrypoint (§13.3): run idempotent migrations BEFORE booting the app (this includes
- * CREATE EXTENSION vector and the HNSW index). Then start the Fastify HTTP server under the
- * `/api` prefix that nginx routes to (§13.1).
- */
-async function bootstrap(): Promise<void> {
-  await AppDataSource.initialize();
-  await AppDataSource.runMigrations();
-  await AppDataSource.destroy();
+const config = loadConfig();
+const { ctx, actor, close } = await createAppContext(config);
+const stops: Array<() => void | Promise<void>> = [];
 
-  const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), {
-    bufferLogs: true,
-  });
-  app.useLogger(app.get(Logger));
-  // Multipart for image/file uploads (§8.3). 25 MB cap.
-  await app.register(multipart, { limits: { fileSize: 25 * 1024 * 1024 } });
-  app.setGlobalPrefix('api');
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
-  app.enableShutdownHooks();
-
-  const config = loadConfig();
-
-  // Better Auth (email+password, Google/Apple, admin + organization) serves /api/auth/* when
-  // opted in. The default `legacy` path keeps the built-in JWT flow untouched.
-  if (config.auth.provider === 'better-auth') {
-    await mountBetterAuth(app.getHttpAdapter().getInstance());
+if (config.ROLE === 'api' || config.ROLE === 'all') {
+  const app = createApi(ctx, actor);
+  if (config.WEB_DIST_DIR) {
+    // Production: serve the built web UI and fall back to index.html for client routes.
+    const root = resolve(config.WEB_DIST_DIR);
+    app.use('/*', serveStatic({ root }));
+    // Client-side routes get index.html (read per request, so a rebuilt UI needs no restart);
+    // missing files and API paths get a real 404 instead of HTML.
+    app.get('*', async (c) =>
+      c.req.path.startsWith('/api/') || /\.[a-z0-9]{2,5}$/i.test(c.req.path)
+        ? c.notFound()
+        : c.html(await readFile(join(root, 'index.html'), 'utf8'), 200, { 'cache-control': 'no-cache' }),
+    );
   }
-
-  await app.listen(config.port, '0.0.0.0');
+  const server = serve({ fetch: app.fetch, port: config.PORT, hostname: config.HOST }, (info) =>
+    console.log(`[api] listening on http://${info.address}:${info.port}`),
+  );
+  if (config.ZETTRA_AUTH === 'off') {
+    console.warn('[auth] ZETTRA_AUTH=off — the UI and API are open to anyone who can reach this port');
+  } else if (await setupRequired(ctx)) {
+    console.log(`[auth] first-run setup: open the web UI and enter the setup code ${firstRunSetupCode(ctx)}`);
+  }
+  const purge = setInterval(() => void purgeSessions(ctx).catch(() => undefined), 6 * 3600_000);
+  stops.push(() => clearInterval(purge));
+  stops.push(() => new Promise<void>((r) => server.close(() => r())));
 }
 
-void bootstrap();
+if (config.ROLE === 'worker' || config.ROLE === 'all') {
+  stops.push(await startWorker(ctx, actor));
+}
+
+let shuttingDown = false;
+async function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[main] ${signal} — shutting down`);
+  for (const stop of stops) await stop();
+  await close();
+  process.exit(0);
+}
+process.on('SIGINT', () => void shutdown('SIGINT'));
+process.on('SIGTERM', () => void shutdown('SIGTERM'));

@@ -1,42 +1,8 @@
-# Dependencies
 node_modules/
-.pnpm-store/
-
-# Build output
 dist/
-build/
-*.tsbuildinfo
-
-# Turbo
-.turbo/
-
-# Env — never commit real secrets
 .env
-.env.local
-.env.*.local
-
-# Logs
+data/
 *.log
-npm-debug.log*
-pnpm-debug.log*
-
-# Editor / OS
 .DS_Store
-.idea/
-.vscode/*
-!.vscode/extensions.json
-
-# Test coverage
 coverage/
-
-# Vite
-apps/client/dist/
-apps/client/.vite/
-
-# Ollama / docker volumes (if bind-mounted locally)
-.volumes/
-
-# Local Claude Code / impeccable harness tooling (installed per-developer, not product code).
-# Delete this line and commit .claude/skills to share the design detector with the team + CI.
-.claude/
-.impeccable/
+apps/server/src/cli/_*.ts

@@ -1,0 +1,837 @@
+import { calendarView } from '../services/calendar-view.js';
+import { assignCases, CASE_EDGES, createCase, getCase, listCases, rebuildCases, setCaseMember, updateCase } from '../services/cases.js';
+import { messages } from '../i18n.js';
+import { setMailClass } from '../services/mail.js';
+import { thumbnail } from '../services/thumbs.js';
+import {
+  addUser,
+  changePassword,
+  completeSetup,
+  createInvite,
+  createReset,
+  linkInfo,
+  listPeople,
+  redeemLink,
+  login,
+  logout,
+  MIN_PASSWORD,
+  SESSION_COOKIE,
+  SESSION_DAYS,
+  sessionUser,
+  setupRequired,
+  type SessionUser,
+} from '../services/auth.js';
+import { builtinTitle, EDGE_KINDS, MAIL_CLASSES, resolveLocale, type Locale } from '@zettra/core';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { getConnInfo } from '@hono/node-server/conninfo';
+import { Hono } from 'hono';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { z } from 'zod';
+import type { Actor, AppContext } from '../context.js';
+import { sql } from 'kysely';
+import { newId, withTenant } from '../db/db.js';
+import { dashboard, recentJobs } from '../services/dashboard.js';
+import { ingest, reprocess } from '../services/ingest.js';
+import {
+  addEdge,
+  deleteNode,
+  getNode,
+  listNodes,
+  listTopics,
+  neighbors,
+  reviewEdge,
+  reviewField,
+  reviewQueue,
+  tagNode,
+  updateNode,
+} from '../services/nodes.js';
+import { search, suggest } from '../services/search.js';
+import { handleMcp } from '../mcp.js';
+import { createAdminApi } from './admin.js';
+import { accountInput, createAccount, deleteAccount, domainMode, listAccounts, updateAccount } from '../connectors/accounts.js';
+import { upcomingEvents } from '../connectors/calendar.js';
+import { enqueueSync, reclassifyAfterAccountChange, syncAccount, testConnection } from '../connectors/sync.js';
+import { completeGoogleAuth, startGoogleAuth } from '../connectors/google.js';
+import { inDomainSql } from '../services/domains.js';
+import { ask } from '../services/ask.js';
+import {
+  applyLearning,
+  chooseDomains,
+  completeOnboarding,
+  domainIdForKey,
+  learningSuggestions,
+  listDomains,
+  onboardingState,
+  reclassifyAll,
+  setDomain,
+  updateDomainRules,
+} from '../services/domains.js';
+import { attention, brief, cancellationDraft, contracts, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../services/jarvis.js';
+
+const uuid = z.string().uuid();
+
+/** The language for generated text: the app's explicit choice, else the browser's. */
+const loc = (c: { req: { header: (name: string) => string | undefined } }): Locale =>
+  resolveLocale(c.req.header('x-zettra-locale'), c.req.header('accept-language'));
+
+class HttpError extends Error {
+  constructor(
+    readonly status: 400 | 403 | 404 | 413,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+  const r = schema.safeParse(value);
+  if (!r.success) throw new HttpError(400, r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+  return r.data;
+}
+
+/** Content types a browser could execute; served as downloads in a sandbox only. */
+const ACTIVE_CONTENT = /^(text\/html|application\/xhtml|image\/svg|text\/xml|application\/xml|application\/javascript|text\/javascript)/i;
+
+/** First-run setup code: fixed via ZETTRA_SETUP_CODE or random per process, printed to the log. */
+let setupCode: string | undefined;
+export function firstRunSetupCode(ctx: AppContext): string {
+  setupCode ??= ctx.config.ZETTRA_SETUP_CODE ?? randomBytes(6).toString('hex').replace(/(.{4})(.{4})(.{4})/, '$1-$2-$3');
+  return setupCode;
+}
+
+/**
+ * REST API for the product UI. With ZETTRA_AUTH=on (the default) every /api route except health,
+ * the auth routes and the token-guarded admin API needs a session; the acting tenant/user comes
+ * from the session through an async context, so handlers simply use `actor`.
+ */
+export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variables: { user?: SessionUser } }> {
+  const app = new Hono<{ Variables: { user?: SessionUser } }>();
+  const current = new AsyncLocalStorage<Actor>();
+  const actor: Actor = {
+    get tenantId() {
+      return (current.getStore() ?? defaultActor).tenantId;
+    },
+    get userId() {
+      return (current.getStore() ?? defaultActor).userId;
+    },
+    get spaceId() {
+      return (current.getStore() ?? defaultActor).spaceId;
+    },
+  };
+  const authOn = ctx.config.ZETTRA_AUTH === 'on';
+  const secureCookie = (c: { req: { url: string; header: (n: string) => string | undefined } }) =>
+    c.req.url.startsWith('https:') || c.req.header('x-forwarded-proto') === 'https' || (ctx.config.PUBLIC_URL ?? '').startsWith('https:');
+  const clientIp = (c: Parameters<typeof getConnInfo>[0]) => {
+    // Behind a reverse proxy every request comes from the proxy; with TRUST_PROXY its
+    // X-Forwarded-For names the real client (the proxy must set it, not pass it through).
+    if (ctx.config.TRUST_PROXY) {
+      const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
+      if (forwarded) return forwarded;
+    }
+    try {
+      return getConnInfo(c).remote.address ?? 'unknown';
+    } catch {
+      return 'local';
+    }
+  };
+
+  app.onError((err, c) => {
+    if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
+    console.error('[api]', err);
+    return c.json({ error: 'internal error' }, 500);
+  });
+
+  // ---- authentication --------------------------------------------------------------------
+  const PUBLIC = new Set(['/api/health', '/api/auth/status', '/api/auth/login', '/api/auth/setup', '/api/auth/logout', '/api/auth/link', '/api/auth/accept']);
+  app.use('/api/*', async (c, next) => {
+    if (!authOn) return current.run(defaultActor, next);
+    const path = c.req.path;
+    // Mutating requests must come from this origin (the session cookie is SameSite=Lax as well).
+    const origin = c.req.header('origin');
+    const originHost = (() => {
+      try {
+        return origin ? new URL(origin).host : undefined;
+      } catch {
+        return 'unparsable'; // e.g. "Origin: null" from sandboxed pages — never same-origin
+      }
+    })();
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && origin && originHost !== new URL(c.req.url).host && origin !== ctx.config.PUBLIC_URL) {
+      return c.json({ error: 'cross-origin request refused' }, 403);
+    }
+    const user = await sessionUser(ctx, getCookie(c, SESSION_COOKIE));
+    if (user) c.set('user', user);
+    // The admin API checks its own bearer token or a super-admin session.
+    if (path.startsWith('/api/admin')) return next();
+    if (PUBLIC.has(path)) return user ? current.run(user.actor, next) : next();
+    if (!user) return c.json({ error: 'unauthorized' }, 401);
+    return current.run(user.actor, next);
+  });
+
+  app.get('/api/auth/status', async (c) => {
+    const user = c.get('user');
+    return c.json({
+      authEnabled: authOn,
+      setupRequired: authOn ? await setupRequired(ctx) : false,
+      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin } : null,
+    });
+  });
+
+  const openSession = (c: Parameters<typeof setCookie>[0], token: string) =>
+    setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: 'Lax', secure: secureCookie(c), path: '/', maxAge: SESSION_DAYS * 86_400 });
+
+  app.post('/api/auth/setup', async (c) => {
+    if (!authOn || !(await setupRequired(ctx))) throw new HttpError(404, 'setup is already done');
+    const input = parse(
+      z.object({ code: z.string().min(1).max(40), email: z.email().max(200), password: z.string().min(MIN_PASSWORD).max(200), displayName: z.string().max(80).optional() }),
+      await c.req.json(),
+    );
+    const a = Buffer.from(input.code.trim().toLowerCase());
+    const b = Buffer.from(firstRunSetupCode(ctx).toLowerCase());
+    if (a.length !== b.length || !timingSafeEqual(a, b)) throw new HttpError(403, 'wrong setup code');
+    if (!(await completeSetup(ctx, defaultActor, input))) throw new HttpError(404, 'setup is already done');
+    const r = await login(ctx, { email: input.email, password: input.password, ip: clientIp(c), ...(c.req.header('user-agent') ? { userAgent: c.req.header('user-agent')! } : {}) });
+    if ('token' in r) openSession(c, r.token);
+    return c.json({ ok: true }, 201);
+  });
+
+  app.post('/api/auth/login', async (c) => {
+    const input = parse(z.object({ email: z.string().min(1).max(200), password: z.string().min(1).max(200) }), await c.req.json());
+    const r = await login(ctx, { email: input.email, password: input.password, ip: clientIp(c), ...(c.req.header('user-agent') ? { userAgent: c.req.header('user-agent')! } : {}) });
+    if ('error' in r) return c.json({ error: r.error === 'throttled' ? 'too many attempts, try again later' : 'wrong e-mail or password' }, r.error === 'throttled' ? 429 : 401);
+    openSession(c, r.token);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/auth/logout', async (c) => {
+    const token = getCookie(c, SESSION_COOKIE);
+    if (token) await logout(ctx, token);
+    deleteCookie(c, SESSION_COOKIE, { path: '/' });
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/account/password', async (c) => {
+    const user = c.get('user');
+    if (!user) throw new HttpError(404, 'login is disabled');
+    const input = parse(z.object({ current: z.string().min(1).max(200), next: z.string().min(MIN_PASSWORD).max(200) }), await c.req.json());
+    if (!(await changePassword(ctx, user.actor.userId, input.current, input.next))) throw new HttpError(403, 'current password is wrong');
+    // The password change ended all sessions — open a fresh one for this browser.
+    const r = await login(ctx, { email: user.email, password: input.next, ip: clientIp(c) });
+    if ('token' in r) openSession(c, r.token);
+    return c.json({ ok: true });
+  });
+
+  // ---- invitations and password resets (one-time links; the token travels in the URL fragment) ----
+  const linkUrl = (c: { req: { url: string } }, token: string) => `${(ctx.config.PUBLIC_URL ?? new URL(c.req.url).origin).replace(/\/$/, '')}/accept#token=${token}`;
+  const owner = (c: { get: (k: 'user') => SessionUser | undefined }) => {
+    const user = c.get('user');
+    if (!user || user.role !== 'owner') throw new HttpError(403, 'only owners can manage people');
+    return user;
+  };
+
+  app.get('/api/account/people', async (c) => c.json(await listPeople(ctx, owner(c).actor)));
+  app.post('/api/account/invites', async (c) => {
+    const user = owner(c);
+    const input = parse(z.object({ email: z.email().max(200), role: z.enum(['owner', 'member']).default('member'), displayName: z.string().max(80).optional() }), await c.req.json());
+    const r = await createInvite(ctx, user.actor, { email: input.email, role: input.role, ...(input.displayName ? { displayName: input.displayName } : {}) });
+    if (!r) throw new HttpError(400, 'e-mail is already in use');
+    return c.json({ link: linkUrl(c, r.token), expiresAt: r.expiresAt }, 201);
+  });
+  app.post('/api/account/users/:id/reset', async (c) => {
+    const user = owner(c);
+    const r = await createReset(ctx, user.actor.tenantId, parse(uuid, c.req.param('id')), user.actor.userId);
+    if (!r) throw new HttpError(404, 'user not found');
+    return c.json({ link: linkUrl(c, r.token), expiresAt: r.expiresAt }, 201);
+  });
+  app.post('/api/auth/link', async (c) => {
+    const input = parse(z.object({ token: z.string().min(10).max(200) }), await c.req.json());
+    const info = await linkInfo(ctx, input.token);
+    if (!info) throw new HttpError(404, 'link is invalid or expired');
+    return c.json(info);
+  });
+  app.post('/api/auth/accept', async (c) => {
+    const input = parse(z.object({ token: z.string().min(10).max(200), password: z.string().min(MIN_PASSWORD).max(200), displayName: z.string().max(80).optional() }), await c.req.json());
+    const email = await redeemLink(ctx, input.token, input.password, input.displayName);
+    if (!email) throw new HttpError(404, 'link is invalid or expired');
+    const r = await login(ctx, { email, password: input.password, ip: clientIp(c), ...(c.req.header('user-agent') ? { userAgent: c.req.header('user-agent')! } : {}) });
+    if ('token' in r) openSession(c, r.token);
+    return c.json({ ok: true, email });
+  });
+
+  app.post('/api/account/users', async (c) => {
+    const user = c.get('user');
+    if (!user || user.role !== 'owner') throw new HttpError(403, 'only owners can add users');
+    const input = parse(
+      z.object({ email: z.email().max(200), password: z.string().min(MIN_PASSWORD).max(200), displayName: z.string().max(80).optional(), role: z.enum(['owner', 'member']).default('member') }),
+      await c.req.json(),
+    );
+    const id = await addUser(ctx, user.actor, { email: input.email, password: input.password, role: input.role, ...(input.displayName ? { displayName: input.displayName } : {}) });
+    if (!id) throw new HttpError(400, 'e-mail is already in use');
+    return c.json({ id }, 201);
+  });
+
+  app.get('/api/health', async (c) => {
+    await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').limit(1).execute());
+    return c.json({ ok: true, role: ctx.config.ROLE });
+  });
+
+  app.get('/api/dashboard', async (c) => c.json(await dashboard(ctx, actor)));
+
+  // ---- Super admin (platform operator) -------------------------------------------------------
+  app.route('/api/admin', createAdminApi(ctx));
+
+  // ---- MCP (agents) ------------------------------------------------------------------------
+  app.all('/mcp', (c) => handleMcp(ctx, actor, c.req.raw));
+
+  // ---- Jarvis ------------------------------------------------------------------------------
+  const domainOf = async (key: string | undefined) =>
+    key && key !== 'all' ? withTenant(ctx.db, actor.tenantId, (tx) => domainIdForKey(tx, key)) : undefined;
+
+  app.post('/api/ask', async (c) => {
+    const input = parse(z.object({ question: z.string().min(2).max(1000), domain: z.string().max(60).optional() }), await c.req.json());
+    return c.json(await ask(ctx, actor, input.question, await domainOf(input.domain), loc(c)));
+  });
+  app.get('/api/attention', async (c) => c.json(await attention(ctx, actor, await domainOf(c.req.query('domain')), loc(c))));
+  app.get('/api/brief', async (c) => c.json(await brief(ctx, actor, await domainOf(c.req.query('domain')), loc(c))));
+  app.get('/api/tasks', async (c) => c.json(await openTasks(ctx, actor, undefined, await domainOf(c.req.query('domain')), loc(c))));
+  app.patch('/api/tasks/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const patch = parse(
+      z.object({
+        done: z.boolean().optional(),
+        dismissed: z.boolean().optional(),
+        snoozeDays: z.number().int().min(1).max(365).optional(),
+        title: z.string().max(300).optional(),
+        due: z.iso.date().nullable().optional(),
+      }),
+      await c.req.json(),
+    );
+    const clean = {
+      ...(patch.done !== undefined ? { done: patch.done } : {}),
+      ...(patch.dismissed !== undefined ? { dismissed: patch.dismissed } : {}),
+      ...(patch.snoozeDays !== undefined ? { snoozeDays: patch.snoozeDays } : {}),
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.due !== undefined ? { due: patch.due } : {}),
+    };
+    if (!(await updateTask(ctx, actor, id, clean))) throw new HttpError(404, 'task not found');
+    return c.json({ ok: true });
+  });
+  app.get('/api/ledger', async (c) => c.json(await ledger(ctx, actor, await domainOf(c.req.query('domain')))));
+  app.get('/api/contracts', async (c) => c.json(await contracts(ctx, actor, await domainOf(c.req.query('domain')))));
+  app.get('/api/insights/quality', async (c) => c.json(await quality(ctx, actor)));
+  app.get('/api/nodes/:id/girocode.svg', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const svg = await giroCodeSvg(ctx, actor, id).catch((err: Error) => {
+      throw new HttpError(400, err.message);
+    });
+    if (!svg) throw new HttpError(404, 'no IBAN on this document');
+    return c.body(svg, 200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" });
+  });
+  app.get('/api/nodes/:id/cancellation', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const letter = await cancellationDraft(ctx, actor, id);
+    if (!letter) throw new HttpError(404, 'node not found');
+    return c.json({ letter });
+  });
+
+  // ---- Connections (admin): mail + calendar accounts ----------------------------------------
+  app.get('/api/accounts', async (c) => c.json(await listAccounts(ctx, actor)));
+  app.post('/api/accounts', async (c) => {
+    const input = parse(accountInput, await c.req.json());
+    const account = await createAccount(ctx, actor, input);
+    await enqueueSync(ctx, actor, account.id);
+    return c.json(account, 201);
+  });
+  // Google (Gmail + Calendar API): OAuth start → Google consent → callback creates the account.
+  app.get('/api/oauth/google/status', (c) => c.json({ configured: !!ctx.platform.googleClient() }));
+  app.post('/api/oauth/google/start', async (c) => {
+    const input = parse(
+      z.object({
+        mail: z.boolean().default(true),
+        calendar: z.boolean().default(true),
+        domain: z.string().max(60).optional(),
+        domainMode: domainMode.optional(),
+        name: z.string().max(80).optional(),
+        sinceDays: z.number().int().min(1).max(3650).optional(),
+      }),
+      await c.req.json(),
+    );
+    try {
+      return c.json({ url: startGoogleAuth(ctx, actor, input) });
+    } catch (err) {
+      throw new HttpError(400, (err as Error).message);
+    }
+  });
+  app.get('/api/oauth/google/callback', async (c) => {
+    const error = c.req.query('error');
+    if (error) return c.redirect(`/connections?google=error&message=${encodeURIComponent(error)}`);
+    try {
+      const r = await completeGoogleAuth(ctx, c.req.query('code') ?? '', c.req.query('state') ?? '');
+      await enqueueSync(ctx, r.actor, r.accountId);
+      return c.redirect('/connections?google=connected');
+    } catch (err) {
+      return c.redirect(`/connections?google=error&message=${encodeURIComponent((err as Error).message)}`);
+    }
+  });
+
+  app.post('/api/accounts/test', async (c) => {
+    const input = parse(z.object({ kind: z.enum(['imap', 'ics', 'caldav']), config: z.record(z.string(), z.unknown()), password: z.string().max(500).optional() }), await c.req.json());
+    return c.json(await testConnection({ kind: input.kind, config: input.config, ...(input.password ? { password: input.password } : {}) }));
+  });
+  app.patch('/api/accounts/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const patch = parse(
+      z.object({
+        name: z.string().min(1).max(80).optional(),
+        domain: z.string().max(60).nullable().optional(),
+        domainMode: domainMode.optional(),
+        enabled: z.boolean().optional(),
+        password: z.string().min(1).max(500).optional(),
+        folders: z.array(z.string().min(1).max(200)).max(20).optional(),
+      }),
+      await c.req.json(),
+    );
+    const ok = await updateAccount(ctx, actor, id, {
+      ...(patch.name ? { name: patch.name } : {}),
+      ...(patch.domain !== undefined ? { domain: patch.domain } : {}),
+      ...(patch.domainMode ? { domainMode: patch.domainMode } : {}),
+      ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+      ...(patch.password ? { password: patch.password } : {}),
+      ...(patch.folders ? { config: { folders: patch.folders } } : {}),
+    });
+    if (!ok) throw new HttpError(404, 'account not found');
+    const reclassified = patch.domain !== undefined || patch.domainMode ? (await reclassifyAfterAccountChange(ctx, actor)).reclassified : 0;
+    return c.json({ ok: true, reclassified });
+  });
+  app.delete('/api/accounts/:id', async (c) => {
+    if (!(await deleteAccount(ctx, actor, parse(uuid, c.req.param('id'))))) throw new HttpError(404, 'account not found');
+    return c.json({ ok: true });
+  });
+  app.post('/api/accounts/:id/sync', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    // ?wait=1 runs inline (admin "Jetzt synchronisieren" with immediate result), else queued.
+    if (c.req.query('wait') === '1') {
+      try {
+        return c.json(await syncAccount(ctx, actor, id));
+      } catch (err) {
+        throw new HttpError(400, (err as Error).message);
+      }
+    }
+    await enqueueSync(ctx, actor, id);
+    return c.json({ queued: true }, 202);
+  });
+
+  // ---- Events ------------------------------------------------------------------------------
+  app.get('/api/calendar', async (c) => {
+    const q = parse(z.object({ from: z.iso.date(), to: z.iso.date(), domain: z.string().optional() }), c.req.query());
+    if (q.to < q.from) throw new HttpError(400, 'to must not be before from');
+    if ((Date.parse(q.to) - Date.parse(q.from)) / 86_400_000 > 400) throw new HttpError(400, 'range too large (max 400 days)');
+    return c.json(await calendarView(ctx, actor, q.from, q.to, await domainOf(q.domain), loc(c)));
+  });
+  app.get('/api/events/upcoming', async (c) => {
+    const days = parse(z.coerce.number().int().min(1).max(60).default(7), c.req.query('days'));
+    const domainId = await domainOf(c.req.query('domain'));
+    return c.json(await upcomingEvents(ctx, actor, days, domainId ? (a) => inDomainSql(a, domainId) : undefined));
+  });
+  app.post('/api/events/:id/note', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ text: z.string().min(1).max(200_000), title: z.string().max(300).optional() }), await c.req.json());
+    const event = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['title']).where('id', '=', id).where('type', '=', 'event').executeTakeFirst());
+    if (!event) throw new HttpError(404, 'event not found');
+    const r = await ingest(ctx, actor, {
+      bytes: new TextEncoder().encode(input.text),
+      filename: 'note.md',
+      mime: 'text/markdown',
+      source: 'note',
+      type: 'note',
+      title: input.title ?? messages(loc(c)).notesFor(event.title ?? messages(loc(c)).event()),
+      link: { nodeId: id, kind: 'notes_of' },
+    });
+    return c.json(r, 201);
+  });
+
+  // ---- Domains + onboarding ----------------------------------------------------------------
+  app.get('/api/domains', async (c) => {
+    const l = loc(c);
+    return c.json((await listDomains(ctx, actor)).map((d) => ({ ...d, title: builtinTitle(d.key, d.title, l) ?? d.title })));
+  });
+  app.get('/api/domains/suggestions', async (c) => c.json(await learningSuggestions(ctx, actor)));
+  app.post('/api/domains/choose', async (c) => {
+    const input = parse(z.object({ keys: z.array(z.string().max(60)).max(20), newTitles: z.array(z.string().min(1).max(40)).max(10).default([]) }), await c.req.json());
+    return c.json(await chooseDomains(ctx, actor, input.keys, input.newTitles));
+  });
+  app.post('/api/domains/learn', async (c) => {
+    const input = parse(
+      z.object({ assignments: z.array(z.object({ kind: z.enum(['email_domain', 'org', 'person', 'tag']), ref: z.string().max(200), domain: z.string().max(60) })).max(500) }),
+      await c.req.json(),
+    );
+    return c.json(await applyLearning(ctx, actor, input.assignments));
+  });
+  app.post('/api/domains/reclassify', async (c) => c.json(await reclassifyAll(ctx, actor)));
+  app.patch('/api/domains/:key/rules', async (c) => {
+    const rules = parse(
+      z.object({ emailDomains: z.array(z.string().max(200)).max(200).optional(), keywords: z.array(z.string().max(100)).max(200).optional(), entities: z.array(uuid).max(500).optional() }),
+      await c.req.json(),
+    );
+    const clean = {
+      ...(rules.emailDomains ? { emailDomains: rules.emailDomains } : {}),
+      ...(rules.keywords ? { keywords: rules.keywords } : {}),
+      ...(rules.entities ? { entities: rules.entities } : {}),
+    };
+    if (!(await updateDomainRules(ctx, actor, c.req.param('key'), clean))) throw new HttpError(404, 'domain not found');
+    return c.json({ ok: true });
+  });
+  app.post('/api/nodes/:id/domain', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ domain: z.string().max(60) }), await c.req.json());
+    const r = await setDomain(ctx, actor, id, input.domain);
+    if (!r) throw new HttpError(404, 'unknown domain');
+    return c.json(r);
+  });
+  app.get('/api/onboarding', async (c) => c.json(await onboardingState(ctx, actor)));
+  app.post('/api/onboarding/complete', async (c) => {
+    await completeOnboarding(ctx, actor);
+    return c.json({ ok: true });
+  });
+
+  // ---- Briefkasten ------------------------------------------------------------------------
+  app.post('/api/inbox', async (c) => {
+    const body = await c.req.parseBody({ all: true });
+    const raw = body.file ?? body.files;
+    const files = (Array.isArray(raw) ? raw : raw ? [raw] : []).filter((f): f is File => typeof f !== 'string');
+    if (files.length === 0) throw new HttpError(400, 'no files in field "file"');
+    // Drop targets (drag & drop): optional link to an existing node, a life domain and/or a tag.
+    const field = (k: string) => (typeof body[k] === 'string' ? (body[k] as string) : undefined);
+    const target = parse(
+      z.object({
+        linkTo: uuid.optional(),
+        linkKind: z.enum(['related', 'notes_of', 'attachment_of', 'about_topic', 'tagged_with', 'part_of', 'in_case', 'follows_up', 'invoice_for']).optional(),
+        domain: z.string().max(60).optional(),
+        tag: z.string().min(1).max(60).optional(),
+      }),
+      { linkTo: field('linkTo'), linkKind: field('linkKind'), domain: field('domain'), tag: field('tag') },
+    );
+    if (target.linkTo) {
+      const exists = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('id', '=', target.linkTo!).where('deleted_at', 'is', null).executeTakeFirst());
+      if (!exists) throw new HttpError(404, 'linkTo node not found');
+    }
+    const max = ctx.config.MAX_UPLOAD_MB * 1024 * 1024;
+    const results = [];
+    for (const f of files) {
+      if (f.size > max) throw new HttpError(413, `${f.name} exceeds ${ctx.config.MAX_UPLOAD_MB} MB`);
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const r = await ingest(ctx, actor, { bytes, filename: f.name, mime: f.type || undefined, source: 'upload' });
+      if (target.linkTo && target.linkTo !== r.nodeId) await addEdge(ctx, actor, r.nodeId, target.linkTo, target.linkKind ?? 'related');
+      if (target.domain && !(await setDomain(ctx, actor, r.nodeId, target.domain))) throw new HttpError(400, 'unknown domain');
+      if (target.tag) await tagNode(ctx, actor, r.nodeId, target.tag);
+      results.push({ filename: f.name, ...r });
+    }
+    return c.json({ results }, 201);
+  });
+
+  app.post('/api/inbox/note', async (c) => {
+    const input = parse(z.object({ text: z.string().min(1).max(1_000_000), title: z.string().max(300).optional() }), await c.req.json());
+    const bytes = new TextEncoder().encode(input.text);
+    const r = await ingest(ctx, actor, {
+      bytes,
+      filename: 'note.md',
+      mime: 'text/markdown',
+      source: 'note',
+      type: 'note',
+      ...(input.title ? { title: input.title } : {}),
+    });
+    return c.json(r, 201);
+  });
+
+  // ---- Nodes -----------------------------------------------------------------------------
+  app.get('/api/nodes', async (c) => {
+    const q = parse(
+      z.object({
+        type: z.string().optional(),
+        limit: z.coerce.number().int().min(1).max(200).optional(),
+        before: z.string().datetime().optional(),
+        status: z.string().optional(),
+        mailClass: z.enum(MAIL_CLASSES).optional(),
+        security: z.enum(['clean', 'suspicious', 'quarantined', 'released', 'unscanned']).optional(),
+        includeSpam: z.enum(['1', 'true']).optional(),
+      }),
+      c.req.query(),
+    );
+    return c.json(
+      await listNodes(ctx, actor, {
+        ...(q.mailClass ? { mailClass: q.mailClass } : {}),
+        ...(q.security ? { security: q.security } : {}),
+        ...(q.includeSpam ? { includeSpam: true } : {}),
+        ...(q.type ? { types: q.type.split(',') } : {}),
+        ...(q.limit ? { limit: q.limit } : {}),
+        ...(q.before ? { before: q.before } : {}),
+        ...(q.status ? { status: q.status } : {}),
+      }),
+    );
+  });
+
+  /** Counts for the inbox class filter (one grouped query over the typed columns). */
+  app.get('/api/nodes/counts', async (c) => {
+    const types = (c.req.query('type') ?? 'document,note,email').split(',').filter(Boolean);
+    const row = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+      (
+        await sql<{ all: number; normal: number; bulk: number; spam: number; quarantined: number }>`
+          select count(*) filter (where mail_class is distinct from 'spam')::int as all,
+                 count(*) filter (where mail_class = 'normal')::int as normal,
+                 count(*) filter (where mail_class = 'bulk')::int as bulk,
+                 count(*) filter (where mail_class = 'spam')::int as spam,
+                 count(*) filter (where security = 'quarantined')::int as quarantined
+          from node where deleted_at is null and type = any(${types}::text[])`.execute(tx)
+      ).rows[0]!,
+    );
+    return c.json(row);
+  });
+
+  app.get('/api/nodes/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const node = await getNode(ctx, actor, id);
+    if (!node) throw new HttpError(404, 'node not found');
+    return c.json(node);
+  });
+
+  app.patch('/api/nodes/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const patch = parse(
+      z.object({
+        title: z.string().max(300).optional(),
+        summary: z.string().max(5000).optional(),
+        occurredAt: z.string().datetime({ offset: true }).nullable().optional(),
+      }),
+      await c.req.json(),
+    );
+    const clean = {
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.summary !== undefined ? { summary: patch.summary } : {}),
+      ...(patch.occurredAt !== undefined ? { occurredAt: patch.occurredAt } : {}),
+    };
+    if (!(await updateNode(ctx, actor, id, clean))) throw new HttpError(404, 'node not found');
+    return c.json({ ok: true });
+  });
+
+  app.delete('/api/nodes/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    if (!(await deleteNode(ctx, actor, id))) throw new HttpError(404, 'node not found');
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/nodes/:id/reprocess', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    await reprocess(ctx, actor, id);
+    return c.json({ ok: true }, 202);
+  });
+
+  app.get('/api/nodes/:id/file', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const node = await withTenant(ctx.db, actor.tenantId, (tx) =>
+      tx.selectFrom('node').select(['blob_sha256', 'mime', 'original_name', 'security']).where('id', '=', id).executeTakeFirst(),
+    );
+    if (!node?.blob_sha256) throw new HttpError(404, 'no file');
+    // Quarantined files are only handed out on explicit request, and then always as a download.
+    if (node.security === 'quarantined' && c.req.query('confirm') !== 'quarantined') throw new HttpError(403, 'file is quarantined');
+    const bytes = await ctx.blobs.get(node.blob_sha256);
+    const risky = node.security === 'quarantined' || node.security === 'suspicious' || node.security === 'unscanned' || node.security === 'released';
+    const mime = risky ? 'application/octet-stream' : (node.mime ?? 'application/octet-stream');
+    const active = risky || ACTIVE_CONTENT.test(mime);
+    const name = encodeURIComponent(node.original_name ?? 'file');
+    return c.body(new Uint8Array(bytes), 200, {
+      'content-type': risky ? 'application/octet-stream' : active ? 'text/plain; charset=utf-8' : mime,
+      'content-disposition': `${active ? 'attachment' : 'inline'}; filename*=UTF-8''${name}`,
+      'x-content-type-options': 'nosniff',
+      // Sandbox everything except formats the browser renders natively (its PDF viewer needs plugins).
+      ...(/^(application\/pdf|image\/(png|jpe?g|gif|webp|avif)|audio\/|video\/)/i.test(mime) ? {} : { 'content-security-policy': 'sandbox' }),
+      'cache-control': 'private, max-age=31536000, immutable',
+    });
+  });
+
+  app.get('/api/nodes/:id/thumb', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const img = await thumbnail(ctx, actor, id);
+    if (!img) throw new HttpError(404, 'no preview');
+    return c.body(new Uint8Array(img), 200, { 'content-type': 'image/webp', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' });
+  });
+
+  /**
+   * The user's verdict on an e-mail (spam / bulk / normal), optionally as a rule for the sender —
+   * an explicit action, so it may become a rule (invariant 14). Leaving "spam" re-runs the full
+   * pipeline (tasks, links, attachments).
+   */
+  app.post('/api/nodes/:id/mail-class', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ mailClass: z.enum(MAIL_CLASSES), rememberSender: z.boolean().optional() }), await c.req.json());
+    const r = await setMailClass(ctx, actor, id, input.mailClass, input.rememberSender ?? false);
+    if (!r) throw new HttpError(404, 'e-mail not found');
+    return c.json(r);
+  });
+  app.delete('/api/senders/:id/mail-rule', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    await withTenant(ctx.db, actor.tenantId, (tx) => tx.updateTable('node').set({ props: sql`props - 'mailClass'` }).where('id', '=', id).where('type', '=', 'person').execute());
+    return c.json({ ok: true });
+  });
+
+  /** Explicit user decision on a file's security status: release a false positive or quarantine by hand. */
+  app.post('/api/nodes/:id/security', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ action: z.enum(['release', 'quarantine']) }), await c.req.json());
+    const ok = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+      const node = await tx.selectFrom('node').select(['security', 'blob_sha256']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
+      if (!node?.blob_sha256) return false;
+      await tx
+        .updateTable('node')
+        .set({
+          security: input.action === 'release' ? 'released' : 'quarantined',
+          status: input.action === 'quarantine' ? 'quarantined' : 'ingesting',
+          props: sql`props || jsonb_build_object('securityDecision', jsonb_build_object('action', ${input.action}::text, 'from', ${node.security}::text, 'at', now()))`,
+          updated_at: new Date(),
+        })
+        .where('id', '=', id)
+        .execute();
+      await tx
+        .insertInto('feedback')
+        .values({ id: newId(), tenant_id: actor.tenantId, user_id: actor.userId || null, target_type: 'node', target_id: id, verdict: input.action === 'release' ? 'released' : 'quarantined', note: `security was ${node.security}` })
+        .execute();
+      // Released: run the pipeline now (the stored scan is reused, the gate respects the release).
+      if (input.action === 'release') await ctx.queue.enqueuePipeline(tx, { tenantId: actor.tenantId, nodeId: id });
+      return true;
+    });
+    if (!ok) throw new HttpError(404, 'no file');
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/nodes/:id/neighbors', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const depth = parse(z.coerce.number().int().min(1).max(3).default(1), c.req.query('depth'));
+    return c.json(await neighbors(ctx, actor, id, depth));
+  });
+
+  app.post('/api/nodes/:id/tags', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ name: z.string().min(1).max(60) }), await c.req.json());
+    const r = await tagNode(ctx, actor, id, input.name);
+    if (!r) throw new HttpError(404, 'node not found');
+    return c.json(r, 201);
+  });
+  app.post('/api/edges', async (c) => {
+    const input = parse(z.object({ src: uuid, dst: uuid, kind: z.enum(EDGE_KINDS) }), await c.req.json());
+    const id = await addEdge(ctx, actor, input.src, input.dst, input.kind);
+    // A link the user draws can join two matters into one case.
+    if ((CASE_EDGES as readonly string[]).includes(input.kind)) await withTenant(ctx.db, actor.tenantId, (tx) => assignCases(tx, actor, input.src));
+    return c.json({ id }, 201);
+  });
+
+  // ---- Cases (Vorgänge) --------------------------------------------------------------------
+  const caseStatus = z.enum(['open', 'waiting', 'closed']);
+  app.get('/api/cases', async (c) => {
+    const q = parse(z.object({ status: caseStatus.optional(), domain: z.string().max(60).optional() }), c.req.query());
+    const domainId = await domainOf(q.domain);
+    return c.json(await listCases(ctx, actor, { ...(q.status ? { status: q.status } : {}), ...(domainId ? { domainId } : {}) }));
+  });
+  app.post('/api/cases', async (c) => {
+    const input = parse(z.object({ title: z.string().min(1).max(200), nodeIds: z.array(uuid).max(200).default([]) }), await c.req.json());
+    return c.json({ id: await createCase(ctx, actor, input.title, input.nodeIds) }, 201);
+  });
+  app.post('/api/cases/rebuild', async (c) => c.json({ cases: await rebuildCases(ctx, actor) }));
+  app.get('/api/cases/:id', async (c) => {
+    const r = await getCase(ctx, actor, parse(uuid, c.req.param('id')), loc(c));
+    if (!r) throw new HttpError(404, 'case not found');
+    return c.json(r);
+  });
+  app.patch('/api/cases/:id', async (c) => {
+    const input = parse(z.object({ title: z.string().min(1).max(200).nullable().optional(), status: caseStatus.nullable().optional() }), await c.req.json());
+    const ok = await updateCase(ctx, actor, parse(uuid, c.req.param('id')), {
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.status !== undefined ? { status: input.status } : {}),
+    });
+    if (!ok) throw new HttpError(404, 'case not found');
+    return c.json({ ok: true });
+  });
+  app.put('/api/cases/:id/members/:nodeId', async (c) => {
+    if (!(await setCaseMember(ctx, actor, parse(uuid, c.req.param('id')), parse(uuid, c.req.param('nodeId')), true))) throw new HttpError(404, 'not found');
+    return c.json({ ok: true });
+  });
+  app.delete('/api/cases/:id/members/:nodeId', async (c) => {
+    if (!(await setCaseMember(ctx, actor, parse(uuid, c.req.param('id')), parse(uuid, c.req.param('nodeId')), false))) throw new HttpError(404, 'not found');
+    return c.json({ ok: true });
+  });
+
+  // ---- Review (automatic first, correct later) -------------------------------------------
+  app.get('/api/review', async (c) => {
+    const limit = parse(z.coerce.number().int().min(1).max(200).default(50), c.req.query('limit'));
+    return c.json(await reviewQueue(ctx, actor, limit));
+  });
+
+  app.post('/api/review/edges/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ verdict: z.enum(['confirmed', 'rejected']), note: z.string().max(1000).optional() }), await c.req.json());
+    if (!(await reviewEdge(ctx, actor, id, input.verdict, input.note))) throw new HttpError(404, 'edge not found');
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/review/fields/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(
+      z.object({
+        verdict: z.enum(['confirmed', 'rejected', 'corrected']),
+        value: z.object({ text: z.string().optional(), num: z.number().optional(), date: z.string().optional() }).optional(),
+      }),
+      await c.req.json(),
+    );
+    try {
+      if (!(await reviewField(ctx, actor, id, input.verdict, input.value))) throw new HttpError(404, 'field not found');
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, (err as Error).message);
+    }
+    return c.json({ ok: true });
+  });
+
+  // ---- Search ----------------------------------------------------------------------------
+  app.get('/api/search', async (c) => {
+    const q = parse(
+      z.object({
+        q: z.string().max(500).default(''),
+        type: z.string().optional(),
+        limit: z.coerce.number().int().min(1).max(100).optional(),
+        domain: z.string().max(60).optional(),
+        mailClass: z.enum(MAIL_CLASSES).optional(),
+        includeSpam: z.enum(['1', 'true']).optional(),
+      }),
+      c.req.query(),
+    );
+    const domainId = await domainOf(q.domain);
+    return c.json(
+      await search(ctx, actor, {
+        q: q.q,
+        ...(q.mailClass ? { mailClass: q.mailClass } : {}),
+        ...(q.includeSpam ? { includeSpam: true } : {}),
+        ...(domainId ? { domainId } : {}),
+        ...(q.type ? { types: q.type.split(',') } : {}),
+        ...(q.limit ? { limit: q.limit } : {}),
+      }),
+    );
+  });
+
+  app.get('/api/suggest', async (c) => c.json(await suggest(ctx, actor, c.req.query('q') ?? '')));
+
+  app.get('/api/topics', async (c) => {
+    const l = loc(c);
+    return c.json((await listTopics(ctx, actor)).map((t) => ({ ...t, title: builtinTitle(t.key, t.title, l) ?? t.title })));
+  });
+
+  // ---- Debug -----------------------------------------------------------------------------
+  app.get('/api/debug/jobs', async (c) => c.json(await recentJobs(ctx, actor)));
+
+  app.get('/api/debug/model-runs', async (c) =>
+    c.json(
+      await withTenant(ctx.db, actor.tenantId, (tx) =>
+        tx.selectFrom('model_run').selectAll().orderBy('created_at', 'desc').limit(100).execute(),
+      ),
+    ),
+  );
+
+  return app;
+}

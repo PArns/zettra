@@ -1,0 +1,347 @@
+import { sql } from 'kysely';
+import type { Actor, AppContext } from '../context.js';
+import { json, newId, withTenant, type Tx } from '../db/db.js';
+
+export async function listNodes(
+  ctx: AppContext,
+  actor: Actor,
+  opts: { types?: string[]; limit?: number; before?: string; status?: string; mailClass?: string; security?: string; includeSpam?: boolean },
+) {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    let q = tx
+      .selectFrom('node')
+      .select(['id', 'type', 'title', 'summary', 'status', 'error', 'occurred_at', 'created_at', 'content_kind', 'source', 'original_name', 'security', 'mail_class'])
+      // The case (Vorgang) a row belongs to, for a chip in lists.
+      .select(
+        sql<{ id: string; title: string | null } | null>`(select json_build_object('id', c.id, 'title', c.title) from edge e join node c on c.id = e.dst and c.type = 'case' and c.deleted_at is null
+           where e.src = node.id and e.kind = 'in_case' and e.review <> 'rejected' order by e.created_at limit 1)`.as('case'),
+      )
+      .where('deleted_at', 'is', null)
+      .orderBy('created_at', 'desc')
+      .orderBy('id', 'desc')
+      .limit(Math.min(opts.limit ?? 50, 200));
+    if (opts.types?.length) q = q.where('type', 'in', opts.types);
+    if (opts.status) q = q.where('status', '=', opts.status);
+    if (opts.security) q = q.where('security', '=', opts.security);
+    if (opts.mailClass) q = q.where('mail_class', '=', opts.mailClass);
+    else if (!opts.includeSpam) q = q.where(sql<boolean>`mail_class is distinct from 'spam'`);
+    if (opts.before) q = q.where('created_at', '<', new Date(opts.before));
+    return q.execute();
+  });
+}
+
+export async function getNode(ctx: AppContext, actor: Actor, id: string) {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const node = await tx.selectFrom('node').selectAll().where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
+    if (!node) return undefined;
+
+    const fields = await tx
+      .selectFrom('node_field')
+      .select(['id', 'key', 'value_text', 'value_num', 'value_date', 'value_node', 'value_bool', 'origin', 'confidence', 'review', 'evidence', 'updated_at'])
+      .where('node_id', '=', id)
+      .orderBy('key')
+      .execute();
+
+    const edges = await sql<{
+      id: string;
+      kind: string;
+      direction: 'out' | 'in';
+      origin: string;
+      confidence: number;
+      review: string;
+      evidence: unknown;
+      other_id: string;
+      other_type: string;
+      other_title: string | null;
+    }>`
+      select e.id, e.kind, 'out' as direction, e.origin, e.confidence, e.review, e.evidence,
+             n.id as other_id, n.type as other_type, n.title as other_title
+      from edge e join node n on n.id = e.dst and n.deleted_at is null
+      where e.src = ${id}
+      union all
+      select e.id, e.kind, 'in' as direction, e.origin, e.confidence, e.review, e.evidence,
+             n.id as other_id, n.type as other_type, n.title as other_title
+      from edge e join node n on n.id = e.src and n.deleted_at is null
+      where e.dst = ${id}
+      order by kind, other_title
+      limit 500`.execute(tx);
+
+    const extractions = await tx
+      .selectFrom('extraction')
+      .select(['id', 'step', 'step_version', 'input_hash', 'model', 'status', 'error', 'started_at', 'finished_at', 'output'])
+      .where('node_id', '=', id)
+      .orderBy('started_at', 'desc')
+      .execute();
+
+    const chunkStats = await tx
+      .selectFrom('chunk')
+      .select([sql<number>`count(*)::int`.as('count'), sql<number>`count(embedding)::int`.as('embedded')])
+      .where('node_id', '=', id)
+      .executeTakeFirstOrThrow();
+
+    // The readable text = the newest successful text-producing extraction.
+    const textSource = extractions.find((x) => x.status === 'succeeded' && Array.isArray(x.output?.pages));
+    const pages = (textSource?.output?.pages ?? []) as Array<{ page?: number; text: string }>;
+
+    return {
+      node,
+      fields,
+      edges: edges.rows,
+      pages,
+      chunks: chunkStats,
+      extractions: extractions.map((x) => ({
+        ...x,
+        // Keep the debug payload light; page texts are returned separately.
+        output: x.output?.pages ? { ...x.output, pages: `[${(x.output.pages as unknown[]).length} pages]` } : x.output,
+      })),
+    };
+  });
+}
+
+export async function updateNode(
+  ctx: AppContext,
+  actor: Actor,
+  id: string,
+  patch: { title?: string; summary?: string; occurredAt?: string | null },
+) {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const node = await tx.selectFrom('node').select(['title', 'summary', 'occurred_at', 'props']).where('id', '=', id).executeTakeFirst();
+    if (!node) return false;
+    const props = { ...(node.props ?? {}) } as Record<string, unknown>;
+    // Mark user-owned attributes so pipeline re-runs never overwrite them (invariant 5).
+    if (patch.title !== undefined) props.titleSource = 'user';
+    if (patch.summary !== undefined) props.summarySource = 'user';
+    if (patch.occurredAt !== undefined) props.dateSource = 'user';
+    await tx
+      .updateTable('node')
+      .set({
+        ...(patch.title !== undefined ? { title: patch.title } : {}),
+        ...(patch.summary !== undefined ? { summary: patch.summary } : {}),
+        ...(patch.occurredAt !== undefined ? { occurred_at: patch.occurredAt } : {}),
+        props: json(props),
+        updated_at: new Date(),
+      })
+      .where('id', '=', id)
+      .execute();
+    await recordFeedback(tx, actor, 'node', id, 'partial', { title: node.title, summary: node.summary }, patch);
+    return true;
+  });
+}
+
+export async function deleteNode(ctx: AppContext, actor: Actor, id: string) {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const r = await tx.updateTable('node').set({ deleted_at: new Date() }).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
+    return Number(r.numUpdatedRows) > 0;
+  });
+}
+
+async function recordFeedback(
+  tx: Tx,
+  actor: Actor,
+  targetType: string,
+  targetId: string,
+  verdict: 'correct' | 'wrong' | 'partial',
+  previous: unknown,
+  correction: unknown,
+  note?: string,
+) {
+  await tx
+    .insertInto('feedback')
+    .values({
+      id: newId(),
+      tenant_id: actor.tenantId,
+      user_id: actor.userId,
+      target_type: targetType,
+      target_id: targetId,
+      verdict,
+      previous: json(previous),
+      correction: correction === undefined ? null : json(correction),
+      note: note ?? null,
+    })
+    .execute();
+}
+
+export type EdgeVerdict = 'confirmed' | 'rejected';
+
+/** Review an edge. Rejected edges stay stored (negative signal) but leave the active graph. */
+export async function reviewEdge(ctx: AppContext, actor: Actor, edgeId: string, verdict: EdgeVerdict, note?: string) {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const edge = await tx.selectFrom('edge').selectAll().where('id', '=', edgeId).executeTakeFirst();
+    if (!edge) return false;
+    await tx.updateTable('edge').set({ review: verdict, updated_at: new Date() }).where('id', '=', edgeId).execute();
+    await recordFeedback(
+      tx,
+      actor,
+      'edge',
+      edgeId,
+      verdict === 'confirmed' ? 'correct' : 'wrong',
+      { kind: edge.kind, src: edge.src, dst: edge.dst, origin: edge.origin, confidence: edge.confidence, review: edge.review },
+      undefined,
+      note,
+    );
+    return true;
+  });
+}
+
+/** Review a field; `corrected` stores the user's value and keeps the wrong one in feedback. */
+export async function reviewField(
+  ctx: AppContext,
+  actor: Actor,
+  fieldId: string,
+  verdict: 'confirmed' | 'rejected' | 'corrected',
+  value?: { text?: string; num?: number; date?: string },
+) {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const field = await tx.selectFrom('node_field').selectAll().where('id', '=', fieldId).executeTakeFirst();
+    if (!field) return false;
+    const previous = { key: field.key, text: field.value_text, num: field.value_num, date: field.value_date, origin: field.origin, confidence: field.confidence };
+    if (verdict === 'corrected') {
+      const v = value ?? {};
+      const count = Number(v.text !== undefined) + Number(v.num !== undefined) + Number(v.date !== undefined);
+      if (count !== 1) throw new Error('a correction needs exactly one of text, num, date');
+      await tx
+        .updateTable('node_field')
+        .set({
+          value_text: v.text ?? null,
+          value_num: v.num ?? null,
+          value_date: v.date ?? null,
+          value_node: null,
+          value_bool: null,
+          review: 'corrected',
+          origin: 'user',
+          confidence: 1,
+          updated_at: new Date(),
+        })
+        .where('id', '=', fieldId)
+        .execute();
+    } else {
+      await tx.updateTable('node_field').set({ review: verdict, updated_at: new Date() }).where('id', '=', fieldId).execute();
+    }
+    await recordFeedback(tx, actor, 'node_field', fieldId, verdict === 'confirmed' ? 'correct' : 'wrong', previous, value);
+    return true;
+  });
+}
+
+/** Manual link created by the user — confirmed by definition. */
+export async function addEdge(ctx: AppContext, actor: Actor, src: string, dst: string, kind: string) {
+  if (src === dst) throw new Error('cannot link a node to itself');
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const id = newId();
+    await tx
+      .insertInto('edge')
+      .values({ id, tenant_id: actor.tenantId, src, dst, kind, origin: 'user', confidence: 1, review: 'confirmed' })
+      .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doUpdateSet({ review: 'confirmed', origin: 'user', updated_at: new Date() }))
+      .execute();
+    return id;
+  });
+}
+
+/** Tags a node by tag name (created if new) — an explicit user action, so confirmed. */
+export async function tagNode(ctx: AppContext, actor: Actor, nodeId: string, name: string): Promise<{ tagId: string } | undefined> {
+  const tag = name.trim().toLowerCase();
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const node = await tx.selectFrom('node').select('id').where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst();
+    if (!node) return undefined;
+    let tagId = (
+      await tx.selectFrom('node').select('id').where('type', '=', 'tag').where(sql<boolean>`lower(title) = ${tag}`).where('deleted_at', 'is', null).executeTakeFirst()
+    )?.id;
+    if (!tagId) {
+      tagId = newId();
+      await tx
+        .insertInto('node')
+        .values({ id: tagId, tenant_id: actor.tenantId, space_id: actor.spaceId, owner_id: actor.userId || null, type: 'tag', title: tag, source: 'user', source_ref: `tag:${tag}`, status: 'ready', props: json({}) })
+        .execute();
+    }
+    await tx
+      .insertInto('edge')
+      .values({ id: newId(), tenant_id: actor.tenantId, src: nodeId, dst: tagId, kind: 'tagged_with', origin: 'user', confidence: 1, review: 'confirmed' })
+      .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doUpdateSet({ review: 'confirmed', origin: 'user', updated_at: new Date() }))
+      .execute();
+    return { tagId };
+  });
+}
+
+/** Unreviewed machine output, most uncertain first (design doc §5.3). */
+export async function reviewQueue(ctx: AppContext, actor: Actor, limit = 50) {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const edges = await sql<{
+      id: string; kind: string; origin: string; confidence: number; created_at: Date;
+      src_id: string; src_title: string | null; src_type: string;
+      dst_id: string; dst_title: string | null; dst_type: string;
+    }>`
+      select e.id, e.kind, e.origin, e.confidence, e.created_at,
+             s.id as src_id, s.title as src_title, s.type as src_type,
+             d.id as dst_id, d.title as dst_title, d.type as dst_type
+      from edge e
+      join node s on s.id = e.src and s.deleted_at is null
+      join node d on d.id = e.dst and d.deleted_at is null
+      where e.review = 'unreviewed' and e.origin in ('model', 'heuristic')
+      order by e.confidence asc, e.created_at desc
+      limit ${limit}`.execute(tx);
+    const fields = await sql<{
+      id: string; key: string; value_text: string | null; value_num: string | null; value_date: Date | null;
+      origin: string; confidence: number; evidence: unknown; node_id: string; node_title: string | null; node_type: string;
+    }>`
+      select f.id, f.key, f.value_text, f.value_num, f.value_date, f.origin, f.confidence, f.evidence,
+             n.id as node_id, n.title as node_title, n.type as node_type
+      from node_field f join node n on n.id = f.node_id and n.deleted_at is null
+      where f.review = 'unreviewed'
+      order by f.confidence asc, f.created_at desc
+      limit ${limit}`.execute(tx);
+    const counts = await sql<{ edges: number; fields: number }>`
+      select (select count(*)::int from edge where review = 'unreviewed' and origin in ('model','heuristic')) as edges,
+             (select count(*)::int from node_field where review = 'unreviewed') as fields`.execute(tx);
+    return { edges: edges.rows, fields: fields.rows, counts: counts.rows[0]! };
+  });
+}
+
+export async function listTopics(ctx: AppContext, actor: Actor) {
+  return withTenant(ctx.db, actor.tenantId, async (tx) =>
+    (
+      await sql<{ id: string; title: string; key: string; parent_id: string | null; count: number }>`
+        select t.id, t.title, t.props->>'key' as key,
+               (select p.dst from edge p where p.src = t.id and p.kind = 'child_of' limit 1) as parent_id,
+               (select count(*)::int from edge e join node d on d.id = e.src and d.deleted_at is null
+                 where e.dst = t.id and e.kind = 'about_topic' and e.review <> 'rejected') as count
+        from node t
+        where t.type = 'topic' and t.deleted_at is null
+        order by t.title`.execute(tx)
+    ).rows,
+  );
+}
+
+/** Neighbourhood for graph explorer / mind map: recursive walk, rejected edges excluded. */
+export async function neighbors(ctx: AppContext, actor: Actor, id: string, depth = 1, limit = 200) {
+  const d = Math.max(1, Math.min(depth, 3));
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const walk = await sql<{ node_id: string; depth: number }>`
+      with recursive walk(node_id, depth, path) as (
+        select ${id}::uuid, 0, array[${id}::uuid]
+        union all
+        select case when e.src = w.node_id then e.dst else e.src end, w.depth + 1,
+               w.path || case when e.src = w.node_id then e.dst else e.src end
+        from walk w
+        join edge e on (e.src = w.node_id or e.dst = w.node_id) and e.review <> 'rejected'
+        where w.depth < ${d}
+          and not (case when e.src = w.node_id then e.dst else e.src end) = any(w.path)
+      )
+      select node_id, min(depth)::int as depth from walk group by node_id order by depth limit ${limit}`.execute(tx);
+    const ids = walk.rows.map((r) => r.node_id);
+    if (ids.length === 0) return { nodes: [], edges: [] };
+    const nodes = await tx
+      .selectFrom('node')
+      .select(['id', 'type', 'title', 'status'])
+      .where('id', 'in', ids)
+      .where('deleted_at', 'is', null)
+      .execute();
+    const depthOf = new Map(walk.rows.map((r) => [r.node_id, r.depth]));
+    const edges = await tx
+      .selectFrom('edge')
+      .select(['id', 'src', 'dst', 'kind', 'review', 'confidence', 'origin'])
+      .where('src', 'in', ids)
+      .where('dst', 'in', ids)
+      .where('review', '<>', 'rejected')
+      .execute();
+    return { nodes: nodes.map((n) => ({ ...n, depth: depthOf.get(n.id) ?? 0 })), edges };
+  });
+}
