@@ -4,6 +4,7 @@ import type { Actor, AppContext } from './context.js';
 import { runPipeline } from './pipeline/pipeline.js';
 import { PIPELINE_QUEUE, type PipelineJob } from './queue.js';
 import { ingest } from './services/ingest.js';
+import { enqueueAllSyncs, SYNC_QUEUE, syncAccount, type SyncJob } from './connectors/sync.js';
 
 export async function startWorker(ctx: AppContext, actor: Actor): Promise<() => void> {
   await ctx.queue.boss.work<PipelineJob>(PIPELINE_QUEUE, { batchSize: 1, localConcurrency: 2 }, async ([job]) => {
@@ -11,7 +12,19 @@ export async function startWorker(ctx: AppContext, actor: Actor): Promise<() => 
     const outcome = await runPipeline(ctx, job.data.tenantId, job.data.nodeId, job.data.force ?? false);
     return outcome;
   });
-  const stopWatcher = ctx.config.INBOX_DIR ? startFolderWatcher(ctx, actor, ctx.config.INBOX_DIR) : () => {};
+  await ctx.queue.boss.work<SyncJob>(SYNC_QUEUE, { batchSize: 1 }, async ([job]) => {
+    if (!job) return;
+    return syncAccount(ctx, { ...actor, tenantId: job.data.tenantId }, job.data.accountId);
+  });
+  // Mail + calendar: periodic sync of all enabled accounts (pg-boss singleton per account).
+  const minutes = ctx.config.SYNC_INTERVAL_MIN;
+  const syncTimer = minutes > 0 ? setInterval(() => void enqueueAllSyncs(ctx, actor).catch((e) => console.error('[sync]', e)), minutes * 60_000) : undefined;
+  if (minutes > 0) void enqueueAllSyncs(ctx, actor).catch((e) => console.error('[sync]', e));
+  const stopFolder = ctx.config.INBOX_DIR ? startFolderWatcher(ctx, actor, ctx.config.INBOX_DIR) : () => {};
+  const stopWatcher = () => {
+    stopFolder();
+    if (syncTimer) clearInterval(syncTimer);
+  };
   console.log(`[worker] processing "${PIPELINE_QUEUE}"${ctx.config.INBOX_DIR ? `, watching ${ctx.config.INBOX_DIR}` : ''}`);
   return stopWatcher;
 }

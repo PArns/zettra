@@ -3,6 +3,8 @@ import {
   buildEnrichPrompt,
   chunkPages,
   deterministicFacts,
+  eventText,
+  type CalendarEvent,
   matchHints,
   DEFAULT_TOPICS,
   ENRICH_PROMPT_VERSION,
@@ -17,6 +19,10 @@ import { json, newId, vectorLiteral, withTenant, type Tx } from '../db/db.js';
 import { ingestInTx } from '../services/ingest.js';
 import { applyEnrichment } from './apply.js';
 import { applyGraph } from './graph.js';
+import { linkNotesForEvent } from './meetings.js';
+import { upsertEvents } from '../connectors/calendar.js';
+import { classifyDomain } from '../services/domains.js';
+import { sql } from 'kysely';
 import { EXTRACT_VERSION, extractContent, identify, type ExtractResult } from './extract.js';
 
 const CHUNK_VERSION = 'chunk-v1';
@@ -58,6 +64,11 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
   const actor: Actor = { tenantId, userId: node.owner_id ?? '', spaceId: node.space_id };
   const policy: PrivacyPolicy = 'local_only'; // SPEC-GAP: per account/source/topic policy (design doc §9)
   const report = (r: ModelCallReport) => logModelRun(ctx, tenantId, r);
+
+  if (node.type === 'event' && !node.blob_sha256) {
+    await runEventSteps(ctx, actor, nodeId, node.title, node.props as Record<string, unknown>, outcome, policy, report);
+    return;
+  }
 
   // ---- identify + extract -------------------------------------------------------------
   let pages: PageText[] = [];
@@ -101,41 +112,12 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
       });
       outcome.steps.push({ step: extract.step, status: extract.status, ...(extract.reason ? { note: extract.reason } : {}) });
       if (extract.email) await applyEmail(ctx, actor, nodeId, extract);
+      if (extract.calendar?.length) await applyCalendarFile(ctx, actor, nodeId, extract.calendar);
     }
   }
 
   // ---- chunk + embed --------------------------------------------------------------------
-  const chunks = chunkPages(pages);
-  await withTenant(ctx.db, tenantId, async (tx) => {
-    await tx.deleteFrom('chunk').where('node_id', '=', nodeId).execute();
-    for (let i = 0; i < chunks.length; i += 200) {
-      const batch = chunks.slice(i, i + 200);
-      await tx
-        .insertInto('chunk')
-        .values(
-          batch.map((c) => ({
-            id: newId(),
-            tenant_id: tenantId,
-            node_id: nodeId,
-            extraction_id: extractionId,
-            ord: c.ord,
-            text: c.text,
-            anchor: json(c.anchor),
-            embedding: null,
-            embedding_model: null,
-          })),
-        )
-        .execute();
-    }
-  });
-  outcome.steps.push({ step: CHUNK_VERSION, status: 'succeeded', note: `${chunks.length} chunks` });
-
-  if (chunks.length > 0 && ctx.router.available('embed')) {
-    await embedNode(ctx, tenantId, nodeId, policy, report);
-    outcome.steps.push({ step: 'embed', status: 'succeeded' });
-  } else {
-    outcome.steps.push({ step: 'embed', status: 'skipped', note: ctx.router.available('embed') ? 'no text' : 'no embedding model configured' });
-  }
+  await writeChunks(ctx, tenantId, nodeId, pages, extractionId, outcome, policy, report);
 
   // ---- enrich ---------------------------------------------------------------------------
   const fullText = pages.map((p) => p.text).join('\n\n');
@@ -205,6 +187,48 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
     await tx.updateTable('node').set({ status: 'ready', error: null, updated_at: new Date() }).where('id', '=', nodeId).execute();
   });
   outcome.steps.push({ step: 'apply', status: 'succeeded' });
+}
+
+async function writeChunks(
+  ctx: AppContext,
+  tenantId: string,
+  nodeId: string,
+  pages: PageText[],
+  extractionId: string | null,
+  outcome: PipelineOutcome,
+  policy: PrivacyPolicy,
+  report: (r: ModelCallReport) => Promise<void>,
+): Promise<void> {
+  const chunks = chunkPages(pages);
+  await withTenant(ctx.db, tenantId, async (tx) => {    await tx.deleteFrom('chunk').where('node_id', '=', nodeId).execute();
+    for (let i = 0; i < chunks.length; i += 200) {
+      const batch = chunks.slice(i, i + 200);
+      await tx
+        .insertInto('chunk')
+        .values(
+          batch.map((c) => ({
+            id: newId(),
+            tenant_id: tenantId,
+            node_id: nodeId,
+            extraction_id: extractionId,
+            ord: c.ord,
+            text: c.text,
+            anchor: json(c.anchor),
+            embedding: null,
+            embedding_model: null,
+          })),
+        )
+        .execute();
+    }
+  });
+  outcome.steps.push({ step: CHUNK_VERSION, status: 'succeeded', note: `${chunks.length} chunks` });
+
+  if (chunks.length > 0 && ctx.router.available('embed')) {
+    await embedNode(ctx, tenantId, nodeId, policy, report);
+    outcome.steps.push({ step: 'embed', status: 'succeeded' });
+  } else {
+    outcome.steps.push({ step: 'embed', status: 'skipped', note: ctx.router.available('embed') ? 'no text' : 'no embedding model configured' });
+  }
 }
 
 async function saveExtraction(
@@ -282,6 +306,12 @@ async function embedNode(
 /** Mail facts are deterministic: sender/recipients/thread become confirmed connector edges. */
 async function applyEmail(ctx: AppContext, actor: Actor, nodeId: string, extract: ExtractResult): Promise<void> {
   const email = extract.email!;
+  if (email.bulk) {
+    // Newsletters & notifications: searchable, but no tasks, mentions or attachment pipeline noise.
+    await withTenant(ctx.db, actor.tenantId, (tx) =>
+      tx.updateTable('node').set({ props: sql`props || '{"bulk": true}'::jsonb` }).where('id', '=', nodeId).execute(),
+    );
+  }
   // Attachments go through the Briefkasten themselves (own node, own pipeline).
   for (const att of email.attachments) {
     const stored = await ctx.blobs.put(att.bytes);
@@ -386,3 +416,77 @@ async function logModelRun(ctx: AppContext, tenantId: string, r: ModelCallReport
   ).catch((err) => console.error('[model_run]', err));
 }
 
+
+/** Events (from calendar sync or .ics files): index, people, domain, matching meeting notes. */
+async function runEventSteps(
+  ctx: AppContext,
+  actor: Actor,
+  nodeId: string,
+  title: string | null,
+  props: Record<string, unknown>,
+  outcome: PipelineOutcome,
+  policy: PrivacyPolicy,
+  report: (r: ModelCallReport) => Promise<void>,
+): Promise<void> {
+  type Party = { email: string; name?: string };
+  const organizer = (props.organizer as Party | null) ?? undefined;
+  const attendees = (props.attendees as Party[] | undefined) ?? [];
+  const text = eventText({
+    title: title ?? '',
+    ...(props.location ? { location: String(props.location) } : {}),
+    ...(props.description ? { description: String(props.description) } : {}),
+    ...(organizer ? { organizer } : {}),
+    attendees,
+  });
+  await writeChunks(ctx, actor.tenantId, nodeId, [{ text }], null, outcome, policy, report);
+  await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    for (const p of [organizer, ...attendees].filter((x): x is Party => !!x)) {
+      const personId = await personFor(tx, actor, { address: p.email, ...(p.name ? { name: p.name } : {}) });
+      await tx
+        .insertInto('edge')
+        .values({ id: newId(), tenant_id: actor.tenantId, src: nodeId, dst: personId, kind: 'participant', origin: 'connector', confidence: 1, review: 'confirmed', evidence: json([]) })
+        .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doNothing())
+        .execute();
+    }
+    await classifyDomain(tx, actor, nodeId, text);
+    const linked = await linkNotesForEvent(tx, actor, nodeId);
+    await tx.updateTable('node').set({ status: 'ready', error: null, updated_at: new Date() }).where('id', '=', nodeId).execute();
+    outcome.steps.push({ step: 'event', status: 'succeeded', note: `${attendees.length} Teilnehmer, ${linked} Notizen verknüpft` });
+  });
+}
+
+/**
+ * An .ics file or calendar invitation in a mail: its events become event nodes — or, when the
+ * calendar sync already knows the occurrence (same UID/key), the existing event is linked.
+ */
+async function applyCalendarFile(ctx: AppContext, actor: Actor, nodeId: string, events: CalendarEvent[]): Promise<void> {
+  const parentEmail = await withTenant(ctx.db, actor.tenantId, (tx) =>
+    tx
+      .selectFrom('edge')
+      .innerJoin('node as m', 'm.id', 'edge.dst')
+      .select('m.id')
+      .where('edge.src', '=', nodeId)
+      .where('edge.kind', '=', 'attachment_of')
+      .where('m.type', '=', 'email')
+      .executeTakeFirst(),
+  );
+  const keys = events.map((e) => e.key);
+  const known = await withTenant(ctx.db, actor.tenantId, (tx) =>
+    tx.selectFrom('node').select(['id', 'source_ref']).where('type', '=', 'event').where('deleted_at', 'is', null).where('source_ref', 'in', keys.length ? keys : ['-']).execute(),
+  );
+  const knownByKey = new Map(known.map((k) => [k.source_ref, k.id]));
+  const fresh = events.filter((e) => !knownByKey.has(e.key));
+  const res = await upsertEvents(ctx, actor, fresh, { source: parentEmail ? 'invite' : `ics:${nodeId}`, derivedFrom: nodeId });
+  const eventIds = [...knownByKey.values(), ...res.ids];
+  if (parentEmail) {
+    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+      for (const id of eventIds) {
+        await tx
+          .insertInto('edge')
+          .values({ id: newId(), tenant_id: actor.tenantId, src: parentEmail.id, dst: id, kind: 'invitation_for', origin: 'connector', confidence: 1, review: 'confirmed', evidence: json([{ reason: 'Kalendereinladung im Anhang' }]) })
+          .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doNothing())
+          .execute();
+      }
+    });
+  }
+}

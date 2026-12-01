@@ -32,6 +32,9 @@ export class JobQueue {
     }).catch((err: Error) => {
       if (!/exists/i.test(err.message)) throw err;
     });
+    await this.boss.createQueue('sync', { retryLimit: 1, expireInSeconds: 1800 }).catch((err: Error) => {
+      if (!/exists/i.test(err.message)) throw err;
+    });
     // Tenant transactions run as `zettra_app`; let that role enqueue jobs.
     await sql`grant usage on schema pgboss to zettra_app`.execute(db);
     await sql`grant select, insert, update on all tables in schema pgboss to zettra_app`.execute(db);

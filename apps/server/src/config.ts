@@ -40,6 +40,11 @@ const schema = z.object({
     .default('gesundheit,versicherung-kranken')
     .transform((v) => v.split(',').map((x) => x.trim()).filter(Boolean)),
 
+  /** 32-byte key (hex/base64) for connector secrets; generated into DATA_DIR/secret.key if unset. */
+  ZETTRA_SECRET_KEY: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
+  /** Minutes between automatic mail/calendar syncs (0 = manual only). */
+  SYNC_INTERVAL_MIN: z.coerce.number().min(0).default(10),
+
   /** Bearer token for the MCP endpoint (/mcp). Unset = MCP disabled. */
   MCP_TOKEN: z.string().optional().transform((v) => (v && v.trim().length >= 16 ? v.trim() : undefined)),
 });

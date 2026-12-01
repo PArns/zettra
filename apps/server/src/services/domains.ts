@@ -3,6 +3,11 @@ import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
 
+export type DomainMode = 'always' | 'mostly' | 'sometimes' | 'none';
+/** "always" outweighs every other signal; user corrections on single items still win. */
+const ACCOUNT_WEIGHT: Record<DomainMode, number> = { always: 1000, mostly: 5, sometimes: 1.5, none: 0 };
+const MODE_LABEL: Record<DomainMode, string> = { always: 'immer', mostly: 'meistens', sometimes: 'eher', none: 'keine Angabe' };
+
 /** Node types that carry a domain. Entities (orgs, people, tags) span domains and stay neutral. */
 export const DOMAIN_TYPES = ['document', 'email', 'note', 'task', 'event', 'transcript', 'case', 'canvas'];
 
@@ -165,6 +170,19 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
       const d = byId.get(l.domain_id);
       if (d) votes.push({ domain: d.key, weight: Math.min(3, l.n), source: 'email_domain', reason: `@${md}: ${l.n} bestätigte ${d.title}-Mails` });
     }
+  }
+
+  // 2a) The connector account it came from, with the strength the user chose:
+  //     always (decides alone) · mostly (strong prior) · sometimes (weak hint) · none.
+  const acc = await sql<{ name: string; domain: string | null; mode: string | null }>`
+    select a.name, a.config->>'domain' as domain, a.config->>'domainMode' as mode
+    from node n join account a on a.id::text = n.props->>'accountId'
+    where n.id = ${nodeId}`.execute(tx);
+  for (const a of acc.rows) {
+    const d = domains.find((x) => x.key === a.domain);
+    const mode = (a.mode ?? 'mostly') as DomainMode;
+    if (!d || mode === 'none') continue;
+    votes.push({ domain: d.key, weight: ACCOUNT_WEIGHT[mode], source: 'account', reason: `Konto „${a.name}“ → ${d.title} (${MODE_LABEL[mode]})` });
   }
 
   // 2b) Entity rules: "Acme GmbH → Arbeit", "Turnverein → Verein".

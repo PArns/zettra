@@ -10,8 +10,12 @@ export interface IngestInput {
   sourceRef?: string;
   /** For attachments: the parent node and the edge kind child → parent. */
   parent?: { nodeId: string; kind: 'attachment_of' | 'derived_from' };
-  type?: 'document' | 'note';
+  type?: 'document' | 'note' | 'email';
   title?: string;
+  /** Extra props (e.g. the connector account and folder the item came from). */
+  props?: Record<string, unknown>;
+  /** Edge from the new node to an existing node, created by the user (e.g. "note for this event"). */
+  link?: { nodeId: string; kind: 'notes_of' };
 }
 
 export interface IngestResult {
@@ -71,9 +75,16 @@ export async function ingestInTx(
       mime: input.mime ?? null,
       original_name: input.filename ?? null,
       status: 'ingesting',
-      ...(input.title ? { props: JSON.stringify({ titleSource: 'user' }) } : {}),
+      props: JSON.stringify({ ...(input.props ?? {}), ...(input.title ? { titleSource: 'user' } : {}) }),
     })
     .execute();
+  if (input.link) {
+    await tx
+      .insertInto('edge')
+      .values({ id: newId(), tenant_id: actor.tenantId, src: nodeId, dst: input.link.nodeId, kind: input.link.kind, origin: 'user', confidence: 1, review: 'confirmed', evidence: JSON.stringify([{ reason: 'Von dir verknüpft' }]) })
+      .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doNothing())
+      .execute();
+  }
   if (input.parent) await linkParent(tx, actor, nodeId, input.parent);
   await ctx.queue.enqueuePipeline(tx, { tenantId: actor.tenantId, nodeId });
   return { nodeId, duplicate: false };

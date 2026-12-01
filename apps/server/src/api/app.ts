@@ -19,6 +19,10 @@ import {
 } from '../services/nodes.js';
 import { search, suggest } from '../services/search.js';
 import { handleMcp } from '../mcp.js';
+import { accountInput, createAccount, deleteAccount, domainMode, listAccounts, updateAccount } from '../connectors/accounts.js';
+import { upcomingEvents } from '../connectors/calendar.js';
+import { enqueueSync, reclassifyAfterAccountChange, syncAccount, testConnection } from '../connectors/sync.js';
+import { inDomainSql } from '../services/domains.js';
 import { ask } from '../services/ask.js';
 import {
   applyLearning,
@@ -119,6 +123,84 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
     const letter = await cancellationDraft(ctx, actor, id);
     if (!letter) throw new HttpError(404, 'node not found');
     return c.json({ letter });
+  });
+
+  // ---- Connections (admin): mail + calendar accounts ----------------------------------------
+  app.get('/api/accounts', async (c) => c.json(await listAccounts(ctx, actor)));
+  app.post('/api/accounts', async (c) => {
+    const input = parse(accountInput, await c.req.json());
+    const account = await createAccount(ctx, actor, input);
+    await enqueueSync(ctx, actor, account.id);
+    return c.json(account, 201);
+  });
+  app.post('/api/accounts/test', async (c) => {
+    const input = parse(z.object({ kind: z.enum(['imap', 'ics', 'caldav']), config: z.record(z.string(), z.unknown()), password: z.string().max(500).optional() }), await c.req.json());
+    return c.json(await testConnection({ kind: input.kind, config: input.config, ...(input.password ? { password: input.password } : {}) }));
+  });
+  app.patch('/api/accounts/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const patch = parse(
+      z.object({
+        name: z.string().min(1).max(80).optional(),
+        domain: z.string().max(60).nullable().optional(),
+        domainMode: domainMode.optional(),
+        enabled: z.boolean().optional(),
+        password: z.string().min(1).max(500).optional(),
+        folders: z.array(z.string().min(1).max(200)).max(20).optional(),
+      }),
+      await c.req.json(),
+    );
+    const ok = await updateAccount(ctx, actor, id, {
+      ...(patch.name ? { name: patch.name } : {}),
+      ...(patch.domain !== undefined ? { domain: patch.domain } : {}),
+      ...(patch.domainMode ? { domainMode: patch.domainMode } : {}),
+      ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+      ...(patch.password ? { password: patch.password } : {}),
+      ...(patch.folders ? { config: { folders: patch.folders } } : {}),
+    });
+    if (!ok) throw new HttpError(404, 'account not found');
+    const reclassified = patch.domain !== undefined || patch.domainMode ? (await reclassifyAfterAccountChange(ctx, actor)).reclassified : 0;
+    return c.json({ ok: true, reclassified });
+  });
+  app.delete('/api/accounts/:id', async (c) => {
+    if (!(await deleteAccount(ctx, actor, parse(uuid, c.req.param('id'))))) throw new HttpError(404, 'account not found');
+    return c.json({ ok: true });
+  });
+  app.post('/api/accounts/:id/sync', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    // ?wait=1 runs inline (admin "Jetzt synchronisieren" with immediate result), else queued.
+    if (c.req.query('wait') === '1') {
+      try {
+        return c.json(await syncAccount(ctx, actor, id));
+      } catch (err) {
+        throw new HttpError(400, (err as Error).message);
+      }
+    }
+    await enqueueSync(ctx, actor, id);
+    return c.json({ queued: true }, 202);
+  });
+
+  // ---- Events ------------------------------------------------------------------------------
+  app.get('/api/events/upcoming', async (c) => {
+    const days = parse(z.coerce.number().int().min(1).max(60).default(7), c.req.query('days'));
+    const domainId = await domainOf(c.req.query('domain'));
+    return c.json(await upcomingEvents(ctx, actor, days, domainId ? (a) => inDomainSql(a, domainId) : undefined));
+  });
+  app.post('/api/events/:id/note', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ text: z.string().min(1).max(200_000), title: z.string().max(300).optional() }), await c.req.json());
+    const event = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['title']).where('id', '=', id).where('type', '=', 'event').executeTakeFirst());
+    if (!event) throw new HttpError(404, 'event not found');
+    const r = await ingest(ctx, actor, {
+      bytes: new TextEncoder().encode(input.text),
+      filename: 'note.md',
+      mime: 'text/markdown',
+      source: 'note',
+      type: 'note',
+      title: input.title ?? `Notizen: ${event.title ?? 'Termin'}`,
+      link: { nodeId: id, kind: 'notes_of' },
+    });
+    return c.json(r, 201);
   });
 
   // ---- Domains + onboarding ----------------------------------------------------------------

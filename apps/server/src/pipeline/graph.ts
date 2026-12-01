@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import type { Actor } from '../context.js';
 import { json, newId, type Tx } from '../db/db.js';
 import { classifyDomain, DOMAIN_TYPES, listDomainsTx } from '../services/domains.js';
+import { linkMeetingForNode, NOTE_TYPES } from './meetings.js';
 
 /** Field keys whose equal values connect documents ("same contract", "same file reference"). */
 const REFERENCE_KEYS: Record<string, string> = {
@@ -36,7 +37,8 @@ const iso = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : undefined);
  * goes through planMerge, so user decisions survive re-runs.
  */
 export async function applyGraph(tx: Tx, actor: Actor, nodeId: string, origin: 'model' | 'heuristic', fullText: string): Promise<void> {
-  const node = await tx.selectFrom('node').select(['id', 'type', 'title']).where('id', '=', nodeId).executeTakeFirstOrThrow();
+  const node = await tx.selectFrom('node').select(['id', 'type', 'title', 'props']).where('id', '=', nodeId).executeTakeFirstOrThrow();
+  const bulk = !!(node.props as { bulk?: boolean }).bulk;
   const fields = (await tx
     .selectFrom('node_field')
     .select(['key', 'value_text', 'value_num', 'value_date', 'review'])
@@ -76,7 +78,7 @@ export async function applyGraph(tx: Tx, actor: Actor, nodeId: string, origin: '
   }
 
   // ---- mentions of known organisations and people -----------------------------------------
-  if (fullText.length > 0) {
+  if (fullText.length > 0 && !bulk) {
     const mentioned = await sql<{ id: string; title: string }>`
       select id, title from node
       where type in ('org', 'person') and deleted_at is null and title is not null and length(title) >= 5
@@ -143,7 +145,9 @@ export async function applyGraph(tx: Tx, actor: Actor, nodeId: string, origin: '
       .execute();
   }
 
-  await applyTasks(tx, actor, nodeId, node.title, fields, fullText, origin);
+  // Newsletters and notifications never create tasks.
+  await applyTasks(tx, actor, nodeId, node.title, fields, fullText, origin, bulk);
+  if (NOTE_TYPES.includes(node.type)) await linkMeetingForNode(tx, actor, nodeId);
 
   // Domain (Privat / Arbeit / Verein …) — for the node and the tasks derived from it.
   if (DOMAIN_TYPES.includes(node.type)) {
@@ -195,9 +199,10 @@ async function applyTasks(
   fields: FieldRow[],
   text: string,
   origin: 'model' | 'heuristic',
+  bulk = false,
 ): Promise<void> {
   const f = (key: string) => fields.find((x) => x.key === key);
-  const actions = detectActions({
+  const actions = bulk ? [] : detectActions({
     text,
     docType: f('doc_type')?.value_text ?? null,
     title,

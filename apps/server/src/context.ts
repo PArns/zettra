@@ -3,6 +3,7 @@ import type { ModelRouter } from './ai/model-router.js';
 import type { Config } from './config.js';
 import type { Db } from './db/db.js';
 import type { JobQueue } from './queue.js';
+import type { SecretBox } from './secrets.js';
 
 /** Everything a service needs; built once in main.ts and passed down explicitly. */
 export interface AppContext {
@@ -11,6 +12,7 @@ export interface AppContext {
   blobs: BlobStore;
   router: ModelRouter;
   queue: JobQueue;
+  secrets: SecretBox;
 }
 
 /** The tenant/user/space a request or job acts for. */

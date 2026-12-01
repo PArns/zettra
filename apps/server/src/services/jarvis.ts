@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant } from '../db/db.js';
 import { inDomainSql } from './domains.js';
+import { upcomingEvents } from '../connectors/calendar.js';
 
 /**
  * Jarvis: the proactive layer on top of the graph — what needs attention, what it costs, what
@@ -234,11 +235,12 @@ export async function recentLinks(ctx: AppContext, actor: Actor, limit = 6, doma
 
 export async function attention(ctx: AppContext, actor: Actor, domainId?: string) {
   const today = localToday();
-  const [tasks, money, links, radar] = await Promise.all([
+  const [tasks, money, links, radar, events] = await Promise.all([
     openTasks(ctx, actor, today, domainId),
     ledger(ctx, actor, domainId),
     recentLinks(ctx, actor, 6, domainId),
     contracts(ctx, actor, domainId),
+    upcomingEvents(ctx, actor, 7, domainId ? (a) => inDomainSql(a, domainId) : undefined),
   ]);
   const counts = { overdue: 0, today: 0, week: 0, later: 0, undated: 0 } as Record<Bucket, number>;
   for (const t of tasks) counts[t.bucket]++;
@@ -247,7 +249,7 @@ export async function attention(ctx: AppContext, actor: Actor, domainId?: string
       await sql<{ n: number }>`select count(*)::int as n from node n where n.deleted_at is null and n.type in ('document','email','note') and n.created_at > now() - interval '24 hours' and ${domainId ? inDomainSql('n', domainId) : sql<boolean>`true`}`.execute(tx)
     ).rows[0]!.n,
   );
-  return { today, tasks, counts, ledger: money, links, contracts: radar.filter((c) => c.daysLeft !== null && c.daysLeft >= 0 && c.daysLeft <= 90), newToday };
+  return { today, tasks, counts, ledger: money, links, contracts: radar.filter((c) => c.daysLeft !== null && c.daysLeft >= 0 && c.daysLeft <= 90), newToday, events };
 }
 
 const eur = (n: number) => `${n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Euro`;
@@ -264,6 +266,12 @@ export async function brief(ctx: AppContext, actor: Actor, domainId?: string) {
   const overdue = a.tasks.filter((t) => t.bucket === 'overdue');
   const todays = a.tasks.filter((t) => t.bucket === 'today');
   const week = a.tasks.filter((t) => t.bucket === 'week');
+  const todaysEvents = a.events.filter((e) => e.start.slice(0, 10) === a.today || (e.start <= `${a.today}T23:59` && e.start >= `${a.today}T00:00`));
+  if (todaysEvents.length) {
+    const fmt = (e: (typeof todaysEvents)[number]) =>
+      e.all_day ? e.title : `${new Date(e.start).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} ${e.title}`;
+    lines.push(`Heute ${todaysEvents.length === 1 ? 'hast du einen Termin' : `hast du ${todaysEvents.length} Termine`}: ${todaysEvents.slice(0, 3).map(fmt).join('; ')}.`);
+  }
   if (overdue.length) lines.push(`Überfällig ${overdue.length === 1 ? 'ist' : 'sind'} ${overdue.length}: ${list(overdue)}.`);
   if (todays.length) lines.push(`Heute fällig: ${list(todays)}.`);
   if (week.length) lines.push(`Diese Woche steht an: ${list(week)}${week.length > 3 ? ` und ${week.length - 3} weitere` : ''}.`);

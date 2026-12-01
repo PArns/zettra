@@ -1,4 +1,4 @@
-import { contentKindOf, htmlToText, normalizeWhitespace, type ContentKind, type PageText } from '@zettra/core';
+import { contentKindOf, eventText, htmlToText, isBulkMail, normalizeWhitespace, parseIcs, type CalendarEvent, type ContentKind, type PageText } from '@zettra/core';
 import { fileTypeFromBuffer } from 'file-type';
 import { simpleParser, type AddressObject } from 'mailparser';
 import type { ModelCallReporter, ModelRouter, PrivacyPolicy } from '../ai/model-router.js';
@@ -13,9 +13,15 @@ export async function identify(bytes: Uint8Array, filename: string | undefined, 
   let mime = sniffed?.mime ?? (declaredMime && declaredMime !== 'application/octet-stream' ? declaredMime : undefined);
   // Office formats are zip containers; trust the extension for the class.
   let kind = contentKindOf(mime, filename);
-  if (kind === 'unknown' && !sniffed && looksLikeText(bytes)) {
-    kind = /^(From|Received|Return-Path|Message-ID|MIME-Version):/im.test(decodeHead(bytes)) ? 'email' : 'text';
-    mime = kind === 'email' ? 'message/rfc822' : 'text/plain';
+  if ((kind === 'unknown' || kind === 'text') && !sniffed && looksLikeText(bytes)) {
+    const head = decodeHead(bytes);
+    if (/^BEGIN:VCALENDAR/im.test(head)) {
+      kind = 'calendar';
+      mime = 'text/calendar';
+    } else if (kind === 'unknown') {
+      kind = /^(From|Received|Return-Path|Message-ID|MIME-Version):/im.test(head) ? 'email' : 'text';
+      mime = kind === 'email' ? 'message/rfc822' : 'text/plain';
+    }
   }
   return { mime, kind };
 }
@@ -46,7 +52,10 @@ export interface ExtractResult {
   output: Record<string, unknown>;
   title?: string;
   occurredAt?: string;
+  /** Events of an .ics file / invitation, expanded within a wide window. */
+  calendar?: CalendarEvent[];
   email?: {
+    bulk: boolean;
     messageId?: string;
     inReplyTo?: string;
     references: string[];
@@ -82,6 +91,18 @@ export async function extractContent(
       return extractPdf(bytes);
     case 'email':
       return extractEmail(bytes);
+    case 'calendar': {
+      const now = Date.now();
+      const events = parseIcs(decodeText(bytes), { from: new Date(now - 2 * 366 * 86400000), to: new Date(now + 2 * 366 * 86400000), maxPerSeries: 100 });
+      return {
+        step: 'calendar',
+        status: 'succeeded',
+        pages: [{ text: events.slice(0, 50).map(eventText).join('\n\n') }],
+        output: { events: events.length },
+        calendar: events,
+        ...(events[0] ? { title: events.length === 1 ? events[0].title : `${events.length} Termine` } : {}),
+      };
+    }
     case 'image':
       return extractImage(bytes, ident.mime ?? 'image/png', ctx);
     case 'audio':
@@ -147,6 +168,14 @@ async function extractPdf(bytes: Uint8Array): Promise<ExtractResult> {
   }
 }
 
+function headerText(v: unknown): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === 'string') return v;
+  if (typeof v === 'object' && 'text' in (v as object)) return String((v as { text: unknown }).text);
+  if (typeof v === 'object' && 'value' in (v as object)) return String((v as { value: unknown }).value);
+  return String(v);
+}
+
 function parties(a: AddressObject | AddressObject[] | undefined): MailParty[] {
   const list = Array.isArray(a) ? a : a ? [a] : [];
   return list.flatMap((o) =>
@@ -174,6 +203,10 @@ async function extractEmail(bytes: Uint8Array): Promise<ExtractResult> {
     ...(mail.subject ? { title: mail.subject } : {}),
     ...(mail.date ? { occurredAt: mail.date.toISOString() } : {}),
     email: {
+      bulk: isBulkMail(
+        Object.fromEntries(['list-unsubscribe', 'list-id', 'precedence', 'auto-submitted'].map((k) => [k, headerText(mail.headers.get(k))])),
+        parties(mail.from)[0]?.address,
+      ),
       ...(mail.messageId ? { messageId: mail.messageId } : {}),
       ...(mail.inReplyTo ? { inReplyTo: mail.inReplyTo } : {}),
       references,
@@ -183,7 +216,7 @@ async function extractEmail(bytes: Uint8Array): Promise<ExtractResult> {
       attachments: mail.attachments
         .filter((a) => a.contentDisposition !== 'inline' || !a.contentType.startsWith('image/'))
         .map((a) => ({
-          filename: a.filename ?? 'attachment',
+          filename: a.filename ?? (a.contentType === 'text/calendar' ? 'einladung.ics' : 'attachment'),
           mime: a.contentType,
           bytes: new Uint8Array(a.content),
         })),

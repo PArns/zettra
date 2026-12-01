@@ -13,3 +13,5 @@ export * from './actions.js';
 export * from './girocode.js';
 export * from './ask.js';
 export * from './domain.js';
+export * from './calendar.js';
+export * from './meeting.js';

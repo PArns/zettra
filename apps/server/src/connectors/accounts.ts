@@ -1,0 +1,150 @@
+import { z } from 'zod';
+import type { Actor, AppContext } from '../context.js';
+import { json, newId, withTenant } from '../db/db.js';
+
+/**
+ * Connector accounts (design doc §11): IMAP mailboxes, ICS/webcal subscriptions and CalDAV
+ * calendars. Each account can be bound to a life domain ("Arbeits-Postfach" → Arbeit), which is
+ * the strongest domain signal for everything it delivers. Secrets are encrypted; the API never
+ * returns them.
+ */
+
+export const imapConfig = z.object({
+  host: z.string().min(1).max(255),
+  port: z.number().int().min(1).max(65535).default(993),
+  secure: z.boolean().default(true),
+  user: z.string().min(1).max(255),
+  folders: z.array(z.string().min(1).max(200)).max(20).default(['INBOX']),
+  /** First sync only imports this many days back. */
+  sinceDays: z.number().int().min(1).max(3650).default(90),
+});
+
+export const icsConfig = z.object({ url: z.string().url().max(2000) });
+
+export const caldavConfig = z.object({ serverUrl: z.string().url().max(2000), user: z.string().min(1).max(255) });
+
+export const domainMode = z.enum(['always', 'mostly', 'sometimes', 'none']);
+const common = { name: z.string().min(1).max(80), domain: z.string().max(60).optional(), domainMode: domainMode.default('mostly') };
+export const accountInput = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('imap'), ...common, password: z.string().min(1).max(500), config: imapConfig }),
+  z.object({ kind: z.literal('ics'), ...common, config: icsConfig }),
+  z.object({ kind: z.literal('caldav'), ...common, password: z.string().min(1).max(500), config: caldavConfig }),
+]);
+export type AccountInput = z.infer<typeof accountInput>;
+
+export interface AccountView {
+  id: string;
+  kind: string;
+  name: string;
+  domain: string | null;
+  domainMode: string;
+  enabled: boolean;
+  config: Record<string, unknown>;
+  hasSecret: boolean;
+  lastSyncAt: Date | null;
+  lastError: string | null;
+  stats: Record<string, unknown>;
+}
+
+export interface AccountRow {
+  id: string;
+  kind: string;
+  name: string;
+  config: Record<string, unknown>;
+  secret_ref: string | null;
+  cursor: Record<string, unknown>;
+}
+
+function view(r: { id: string; kind: string; name: string; config: unknown; secret_ref: string | null; last_sync_at: Date | null; last_error: string | null; cursor: unknown }): AccountView {
+  const config = { ...(r.config as Record<string, unknown>) };
+  const meta = { domain: (config.domain as string | undefined) ?? null, domainMode: (config.domainMode as string | undefined) ?? 'mostly', enabled: config.enabled !== false };
+  delete config.domain;
+  delete config.domainMode;
+  delete config.enabled;
+  return {
+    id: r.id,
+    kind: r.kind,
+    name: r.name,
+    ...meta,
+    config,
+    hasSecret: !!r.secret_ref,
+    lastSyncAt: r.last_sync_at,
+    lastError: r.last_error,
+    stats: ((r.cursor as Record<string, unknown>)?.stats as Record<string, unknown>) ?? {},
+  };
+}
+
+export async function listAccounts(ctx: AppContext, actor: Actor): Promise<AccountView[]> {
+  return withTenant(ctx.db, actor.tenantId, async (tx) =>
+    (await tx.selectFrom('account').select(['id', 'kind', 'name', 'config', 'secret_ref', 'last_sync_at', 'last_error', 'cursor']).orderBy('created_at').execute()).map(view),
+  );
+}
+
+export async function createAccount(ctx: AppContext, actor: Actor, input: AccountInput): Promise<AccountView> {
+  const id = newId();
+  const secret = 'password' in input ? ctx.secrets.encrypt(input.password) : null;
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const row = await tx
+      .insertInto('account')
+      .values({
+        id,
+        tenant_id: actor.tenantId,
+        kind: input.kind,
+        name: input.name,
+        config: json({ ...input.config, ...(input.domain ? { domain: input.domain } : {}), domainMode: input.domainMode, enabled: true }),
+        secret_ref: secret,
+        privacy: 'local_only',
+      })
+      .returning(['id', 'kind', 'name', 'config', 'secret_ref', 'last_sync_at', 'last_error', 'cursor'])
+      .executeTakeFirstOrThrow();
+    return view(row);
+  });
+}
+
+export async function updateAccount(
+  ctx: AppContext,
+  actor: Actor,
+  id: string,
+  patch: { name?: string; domain?: string | null; domainMode?: z.infer<typeof domainMode>; enabled?: boolean; password?: string; config?: Record<string, unknown> },
+) {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const row = await tx.selectFrom('account').select(['config']).where('id', '=', id).executeTakeFirst();
+    if (!row) return false;
+    const config = { ...(row.config as Record<string, unknown>) };
+    if (patch.domain !== undefined) {
+      if (patch.domain) config.domain = patch.domain;
+      else delete config.domain;
+    }
+    if (patch.enabled !== undefined) config.enabled = patch.enabled;
+    if (patch.domainMode) config.domainMode = patch.domainMode;
+    if (patch.config) Object.assign(config, patch.config);
+    await tx
+      .updateTable('account')
+      .set({
+        config: json(config),
+        ...(patch.name ? { name: patch.name } : {}),
+        ...(patch.password ? { secret_ref: ctx.secrets.encrypt(patch.password) } : {}),
+      })
+      .where('id', '=', id)
+      .execute();
+    return true;
+  });
+}
+
+export async function deleteAccount(ctx: AppContext, actor: Actor, id: string) {
+  // Synced items stay (they are the user's documents); only the connection goes away.
+  return withTenant(ctx.db, actor.tenantId, async (tx) => Number((await tx.deleteFrom('account').where('id', '=', id).executeTakeFirst()).numDeletedRows) > 0);
+}
+
+export async function loadAccount(ctx: AppContext, actor: Actor, id: string): Promise<AccountRow | undefined> {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const r = await tx.selectFrom('account').select(['id', 'kind', 'name', 'config', 'secret_ref', 'cursor']).where('id', '=', id).executeTakeFirst();
+    return r ? { ...r, config: r.config as Record<string, unknown>, cursor: (r.cursor ?? {}) as Record<string, unknown> } : undefined;
+  });
+}
+
+export async function saveSyncState(ctx: AppContext, actor: Actor, id: string, cursor: Record<string, unknown>, error: string | null) {
+  await withTenant(ctx.db, actor.tenantId, (tx) =>
+    tx.updateTable('account').set({ cursor: json(cursor), last_sync_at: new Date(), last_error: error }).where('id', '=', id).execute(),
+  );
+}

@@ -7,6 +7,7 @@ import type { Actor, AppContext } from './context.js';
 import { createDb } from './db/db.js';
 import { migrate } from './db/migrate.js';
 import { JobQueue } from './queue.js';
+import { SecretBox } from './secrets.js';
 
 /** Builds the shared context: migrates, bootstraps the default tenant, starts the queue. */
 export async function createAppContext(config: Config): Promise<{ ctx: AppContext; actor: Actor; close: () => Promise<void> }> {
@@ -20,6 +21,7 @@ export async function createAppContext(config: Config): Promise<{ ctx: AppContex
     blobs: new FsBlobStore(resolve(config.DATA_DIR)),
     router: new ModelRouter(config),
     queue,
+    secrets: await SecretBox.load(config.ZETTRA_SECRET_KEY, config.DATA_DIR),
   };
   const actor = await ensureDefaultTenant(db);
   return {

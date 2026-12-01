@@ -47,6 +47,8 @@ export const EDGE_KINDS = [
   'due_for',
   'child_of',
   'in_domain',
+  'notes_of',
+  'invitation_for',
 ] as const;
 export type EdgeKind = (typeof EDGE_KINDS)[number];
 
@@ -77,6 +79,7 @@ export const CONTENT_KINDS = [
   'text',
   'html',
   'office',
+  'calendar',
   'unknown',
 ] as const;
 export type ContentKind = (typeof CONTENT_KINDS)[number];
