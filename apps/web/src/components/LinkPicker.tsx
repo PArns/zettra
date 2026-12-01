@@ -11,7 +11,18 @@ import { NodeIcon } from './ui';
  * The keyboard and click alternative to dragging one node onto another: search a node and link
  * it to `source`. The kind follows the target (an event gets notes, a topic membership, …).
  */
-export function LinkPicker({ source, onClose }: { source: TargetNode; onClose: () => void }) {
+export function LinkPicker({
+  source,
+  onClose,
+  onPick,
+  placeholder,
+}: {
+  source: TargetNode;
+  onClose: () => void;
+  /** Replaces the default "link source → target", e.g. "add target to this case". */
+  onPick?: (target: { id: string; type: string; title: string }) => void;
+  placeholder?: string;
+}) {
   const t = useT();
   const actions = useDropActions();
   const [q, setQ] = useState('');
@@ -23,6 +34,11 @@ export function LinkPicker({ source, onClose }: { source: TargetNode; onClose: (
   useEffect(() => setSel(0), [q]);
 
   const pick = (target: { id: string; type: string; title: string }) => {
+    if (onPick) {
+      onPick(target);
+      onClose();
+      return;
+    }
     // Linking source → target is what dropping the source on the target does.
     const action = actions.ontoNode(target).node?.({ id: source.id, type: source.type, title: source.title });
     void action?.run();
@@ -52,7 +68,7 @@ export function LinkPicker({ source, onClose }: { source: TargetNode; onClose: (
       >
         <div className="palette-input">
           <Link2 />
-          <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('linker.placeholder', { title: source.title ?? t('common.untitled') })} aria-label={t('linker.title')} />
+          <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder ?? t('linker.placeholder', { title: source.title ?? t('common.untitled') })} aria-label={t('linker.title')} />
         </div>
         <div className="palette-list">
           {items.map((s, i) => (

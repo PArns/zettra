@@ -17,6 +17,8 @@ import { Inbox } from './pages/Inbox';
 import { Insights } from './pages/Insights';
 import { CalendarPage } from './pages/CalendarPage';
 import { MapPage } from './pages/MapPage';
+import { CasesPage } from './pages/CasesPage';
+import { CasePage } from './pages/CasePage';
 import { Connections } from './pages/Connections';
 import { AdminPage } from './pages/AdminPage';
 import { NodePage } from './pages/NodePage';
@@ -66,6 +68,8 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/insights" element={<Insights />} />
               <Route path="/calendar" element={<CalendarPage />} />
               <Route path="/map" element={<MapPage />} />
+              <Route path="/cases" element={<CasesPage />} />
+              <Route path="/case/:id" element={<CasePage />} />
               <Route path="/connections" element={<Connections />} />
               <Route path="/admin" element={<AdminPage />} />
               <Route path="*" element={<NotFound />} />

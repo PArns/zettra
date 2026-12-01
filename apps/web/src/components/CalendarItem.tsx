@@ -1,4 +1,4 @@
-import { AlarmClockCheck, CalendarDays, CheckSquare2, Flag, Square } from 'lucide-react';
+import { AlarmClockCheck, CalendarDays, CheckSquare2, Flag, Square, TrendingUp } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useT } from '../i18n';
 import { accountHue, isOverdue, itemHref, itemTitle, type CalItem } from '../lib/calendar';
@@ -38,7 +38,7 @@ export function CalendarItem({ item, compact = false }: { item: CalItem; compact
     meta = item.allDay ? t('calendar.allDay') : formatTime(new Date(item.start));
     style = { ['--src' as string]: String(accountHue(item)) };
   } else if (item.kind === 'task') {
-    icon = item.done ? <CheckSquare2 /> : isOverdue(item) ? <AlarmClockCheck /> : <Square />;
+    icon = item.done ? <CheckSquare2 /> : item.taskKind === 'price_change' ? <TrendingUp /> : isOverdue(item) ? <AlarmClockCheck /> : <Square />;
   } else if (item.kind === 'deadline') {
     icon = <Flag />;
     meta = fieldLabel(item.key);

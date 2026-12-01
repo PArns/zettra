@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
+  Briefcase,
   CalendarDays,
   Folder,
   Globe,
@@ -125,7 +126,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const isJarvis = location.pathname === '/';
 
   const bannerText =
-    drag.hint ?? (drag.mode === 'files' ? t('dnd.filesInbox') : drag.mode === 'task' ? t('dnd.taskIdle') : drag.mode === 'node' ? t('dnd.nodeIdle') : null);
+    drag.hint ?? (drag.mode === 'files' ? t('dnd.filesInbox') : drag.mode === 'task' ? t('dnd.taskIdle') : drag.mode === 'member' ? t('cases.drop.memberIdle') : drag.mode === 'node' ? t('dnd.nodeIdle') : null);
 
   return (
     <div className={`app ${isJarvis ? 'is-jarvis' : ''}`}>
@@ -173,6 +174,9 @@ export function Shell({ children }: { children: ReactNode }) {
             </NavLink>
             <NavLink to="/calendar" className={navClass}>
               <CalendarDays /> <span className="label">{t('nav.calendar')}</span>
+            </NavLink>
+            <NavLink to="/cases" className={navClass}>
+              <Briefcase /> <span className="label">{t('nav.cases')}</span>
             </NavLink>
             <NavLink to="/map" className={navClass}>
               <Network /> <span className="label">{t('nav.map')}</span>

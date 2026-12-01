@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Briefcase,
   Calendar,
   Check,
   ChevronRight,
@@ -20,12 +21,14 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { domainColor, useDomain } from '../components/domain';
 import { api, type EdgeView, type Field, type NodeDetail } from '../api';
 import { useDropActions } from '../components/drop';
 import { GraphMap } from '../components/GraphMap';
 import { LinkPicker } from '../components/LinkPicker';
+import { NewCaseButton } from '../components/cases';
+import { VersionPanels } from '../components/VersionDiff';
 import { canPreview, DownloadLink, MailClassPanel, SecurityBanner } from '../components/MailSecurity';
 import { iconFor, NodeIcon, StatusPill, useToast } from '../components/ui';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
@@ -46,6 +49,8 @@ export function NodePage() {
 
   if (q.error) return <div className="page"><div className="error-box">{(q.error as Error).message}</div></div>;
   if (!q.data) return <div className="page muted">{t('common.loading')}</div>;
+  // A case has its own page.
+  if (q.data.node.type === 'case') return <Navigate to={`/case/${q.data.node.id}`} replace />;
   return <NodeView d={q.data} tab={tab} setTab={setTab} />;
 }
 
@@ -100,9 +105,14 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
         <button type="button" className="btn ghost" onClick={() => navigate(`/?ask=${encodeURIComponent(t('dnd.askQuestion', { title: d.node.title ?? '' }))}`)}>
           <Sparkles /> {t('node.askJarvis')}
         </button>
+        {!d.edges.some((e) => e.kind === 'in_case' && e.direction === 'out' && e.review !== 'rejected') && !isEntity && (
+          <NewCaseButton nodeIds={[d.node.id]} className="btn ghost" />
+        )}
         <span className="node-drop-hint">{t('node.dropHint')}</span>
       </div>
       {linking && <LinkPicker source={target} onClose={() => setLinking(false)} />}
+      <CaseBanner d={d} />
+      <VersionPanels d={d} />
       <SecurityBanner d={d} />
       {d.node.type === 'event' && <EventPanel d={d} />}
       {d.node.type === 'email' && d.node.mail_class !== undefined && <MailClassPanel d={d} />}
@@ -752,5 +762,34 @@ function AddTag({ nodeId }: { nodeId: string }) {
         aria-label={t('node.addTag')}
       />
     </form>
+  );
+}
+
+/** "Teil von Vorgang …": one line per case this node belongs to; each also takes drops for its case. */
+function CaseBanner({ d }: { d: NodeDetail }) {
+  const cases = d.edges.filter((e) => e.kind === 'in_case' && e.direction === 'out' && e.review !== 'rejected');
+  if (cases.length === 0) return null;
+  return (
+    <div className="case-banners">
+      {cases.map((e) => (
+        <CaseBannerItem key={e.id} e={e} />
+      ))}
+    </div>
+  );
+}
+
+function CaseBannerItem({ e }: { e: EdgeView }) {
+  const t = useT();
+  const actions = useDropActions();
+  const drop = useDropTarget(actions.ontoCase({ id: e.other_id, type: 'case', title: e.other_title }));
+  return (
+    <Link to={`/case/${e.other_id}`} className={`case-banner drop-target ${e.review === 'unreviewed' ? 'unreviewed' : ''} ${drop.over ? 'drop-over' : ''}`} {...drop.props}>
+      <Briefcase />
+      <span>
+        {t('cases.partOf')} <b>{e.other_title ?? t('common.untitled')}</b>
+      </span>
+      {e.review === 'unreviewed' && <span className="chip-tone thread">{t('cases.suggested')}</span>}
+      <ChevronRight className="cb-arrow" />
+    </Link>
   );
 }

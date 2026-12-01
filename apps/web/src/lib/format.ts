@@ -87,7 +87,7 @@ export function edgeLabel(kind: string, direction: 'out' | 'in'): string {
   return lookup(`edges.${kind}.${direction}`) ?? kind;
 }
 
-const MONEY_KEYS = new Set(['premium', 'monthly_cost', 'recurring_amount']);
+const MONEY_KEYS = new Set(['premium', 'monthly_cost', 'recurring_amount', 'price_old', 'price_new']);
 
 export function fieldValue(f: Pick<Field, 'key' | 'value_text' | 'value_num' | 'value_date'>): string {
   if (f.key === 'doc_type' && f.value_text) return lookup(`docTypes.${f.value_text}`) ?? f.value_text;

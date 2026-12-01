@@ -17,9 +17,11 @@ export interface DragNode {
   title: string | null;
   /** Set for tasks dragged out of the Jarvis feed. */
   bucket?: string;
+  /** Set for a member dragged out of a case's timeline. */
+  caseId?: string;
 }
 
-export type DragMode = 'files' | 'node' | 'task' | null;
+export type DragMode = 'files' | 'node' | 'task' | 'member' | null;
 
 interface DragState {
   mode: DragMode;
@@ -84,7 +86,7 @@ export function nodeDragProps(node: DragNode) {
       e.dataTransfer.setData('text/plain', node.title ?? node.id);
       e.dataTransfer.effectAllowed = 'copyLink';
       dragging = node;
-      setDragMode(node.bucket ? 'task' : 'node');
+      setDragMode(node.bucket ? 'task' : node.caseId ? 'member' : 'node');
     },
     onDragEnd: () => {
       dragging = null;

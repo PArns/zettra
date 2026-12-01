@@ -3,6 +3,8 @@ import {
   AlarmClock,
   ArrowRight,
   Bell,
+  TrendingUp,
+  Briefcase,
   CalendarClock,
   Check,
   CheckCircle2,
@@ -27,6 +29,7 @@ import { api, type AskResult, type Attention, type Dashboard as DashboardData, t
 import { useDomain } from '../components/domain';
 import { useDropActions } from '../components/drop';
 import { MiniCalendar } from '../components/MiniCalendar';
+import { CaseStatusChip } from '../components/cases';
 import { dueForBucket, nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
 import { currentLocale, useT, type MessageKey } from '../i18n';
 import { NodeIcon, useToast } from '../components/ui';
@@ -44,7 +47,7 @@ const BUCKETS: Array<{ key: TaskItem['bucket']; label: MessageKey }> = [
   { key: 'undated', label: 'jarvis.feed.buckets.undated' },
 ];
 
-const KIND_ICON = { pay: Wallet, respond: MessageSquareReply, cancel_review: FileSignature, sign: FileSignature, appointment: CalendarClock } as const;
+const KIND_ICON = { pay: Wallet, respond: MessageSquareReply, cancel_review: FileSignature, sign: FileSignature, appointment: CalendarClock, price_change: TrendingUp } as const;
 
 function useSpeech() {
   const [speaking, setSpeaking] = useState(false);
@@ -111,6 +114,7 @@ export function Dashboard() {
             <FeedCard a={att.data} />
             <div className="span-5 col">
               <MiniCalendar />
+              <ActiveCasesCard />
               <EventsCard a={att.data} />
               <LedgerCard a={att.data} />
               <ContractsCard a={att.data} />
@@ -785,6 +789,52 @@ function EventRow({ e, onOpen, children }: { e: Attention['events'][number]; onO
       {...drop.props}
     >
       {children}
+    </div>
+  );
+}
+
+/** The three busiest open cases (with open tasks), only when there are any. */
+function ActiveCasesCard() {
+  const t = useT();
+  const { domain } = useDomain();
+  const q = useQuery({ queryKey: ['cases', 'open', domain], queryFn: () => api.cases('open', domain), refetchInterval: 30_000 });
+  const top = (q.data ?? []).filter((c) => c.openTasks > 0).sort((a, b) => (a.nextDue ?? '9999').localeCompare(b.nextDue ?? '9999')).slice(0, 3);
+  if (top.length === 0) return null;
+  return (
+    <div className="glass card">
+      <div className="card-head">
+        <span className="ico">
+          <Briefcase />
+        </span>
+        {t('cases.active')}
+        <Link to="/cases" className="more">
+          {t('cases.all')} <ArrowRight size={12} />
+        </Link>
+      </div>
+      <div className="glass-list">
+        {top.map((c) => (
+          <ActiveCaseRow key={c.id} c={c} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ActiveCaseRow({ c }: { c: import('../api').CaseSummary }) {
+  const t = useT();
+  const navigate = useNavigate();
+  const actions = useDropActions();
+  const drop = useDropTarget(actions.ontoCase({ id: c.id, type: 'case', title: c.title }));
+  return (
+    <div className={`glass-row drop-target ${drop.over ? 'drop-over' : ''}`} role="link" tabIndex={0} onClick={() => navigate(`/case/${c.id}`)} onKeyDown={(e) => e.key === 'Enter' && navigate(`/case/${c.id}`)} {...drop.props}>
+      <span className="t">
+        {c.title ?? t('common.untitled')}
+        <div className="m">
+          {t('cases.openTasks', { count: c.openTasks })}
+          {c.nextDue ? ` · ${t('cases.nextDue', { date: formatDate(c.nextDue) })}` : ''}
+        </div>
+      </span>
+      <CaseStatusChip status={c.status} />
     </div>
   );
 }

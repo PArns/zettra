@@ -1,0 +1,281 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Briefcase, Building2, CalendarClock, Check, ChevronRight, Network, Paperclip, Plus, Trash2, User, Wand2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { api, type CaseDetail, type CaseStatus } from '../api';
+import { CASE_STATUS_LABEL, CaseStatusChip } from '../components/cases';
+import { useDropActions } from '../components/drop';
+import { LinkPicker } from '../components/LinkPicker';
+import { MailClassChip } from '../components/MailSecurity';
+import { Thumb } from '../components/Thumb';
+import { useToast } from '../components/ui';
+import { useT } from '../i18n';
+import { daysUntil, formatDate, typeLabel } from '../lib/format';
+import { nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
+
+/**
+ * One case as a dossier: the editable title and status on top, the members as a dated timeline
+ * on a marigold thread, and tasks and parties beside it. Files and nodes dropped anywhere on the
+ * page join the case; a member dragged onto the remove zone leaves it.
+ */
+export function CasePage() {
+  const { id = '' } = useParams();
+  const t = useT();
+  const q = useQuery({ queryKey: ['case', id], queryFn: () => api.caseDetail(id), refetchInterval: 10_000 });
+  if (q.error) return <div className="page"><div className="error-box">{(q.error as Error).message}</div></div>;
+  if (!q.data) return <div className="page muted">{t('common.loading')}</div>;
+  return <CaseView c={q.data} />;
+}
+
+function CaseView({ c }: { c: CaseDetail }) {
+  const t = useT();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const actions = useDropActions();
+  const drag = useDragState();
+  const target = { id: c.id, type: 'case', title: c.title };
+  const drop = useDropTarget(actions.ontoCase(target));
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [adding, setAdding] = useState(false);
+  const refresh = () => void qc.invalidateQueries();
+  const fail = (e: unknown) => toast(t('common.error', { message: (e as Error).message }));
+
+  const setStatus = useMutation({
+    mutationFn: (status: CaseStatus | null) => api.updateCase(c.id, { status }),
+    onSuccess: (_r, status) => {
+      toast(status ? t('cases.toast.status', { status: t(CASE_STATUS_LABEL[status]) }) : t('cases.toast.statusAuto'));
+      refresh();
+    },
+    onError: fail,
+  });
+  const remove = (nodeId: string, title: string | null) =>
+    api.removeCaseMember(c.id, nodeId).then(() => {
+      toast(t('cases.toast.removed', { title: title ?? t('common.untitled') }));
+      refresh();
+    }, fail);
+  const confirm = (edgeId: string) => api.reviewEdge(edgeId, 'confirmed').then(refresh, fail);
+
+  const removeZone = useDropTarget({
+    node: (n) => (n.caseId === c.id ? { label: t('cases.drop.remove'), run: () => remove(n.id, n.title) } : null),
+  });
+
+  const byYear = groupTimeline(c.timeline);
+  const span = c.firstAt && c.lastAt ? `${formatDate(c.firstAt)} – ${formatDate(c.lastAt)}` : null;
+
+  return (
+    <div className={`page wide case-page drop-target ${drop.over ? 'drop-over page-drop' : ''}`} {...drop.props}>
+      <div className="breadcrumb">
+        <Link to="/cases">{t('cases.title')}</Link>
+        <ChevronRight size={14} />
+        <span>{t('cases.one')}</span>
+      </div>
+
+      <header className="case-hero">
+        <div className="kicker">{t('cases.one')}</div>
+        <div className="page-head-row">
+          <span className="page-icon">
+            <Briefcase />
+          </span>
+          <CaseTitle id={c.id} title={c.title ?? ''} />
+        </div>
+        <div className="case-hero-row">
+          <div className="segmented status-control" role="group" aria-label={t('cases.statusLabel')}>
+            {(['open', 'waiting', 'closed'] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                className={c.status === s ? 'on' : ''}
+                aria-pressed={c.status === s && c.statusSource === 'user'}
+                onClick={() => setStatus.mutate(s)}
+              >
+                {t(CASE_STATUS_LABEL[s])}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={c.statusSource === 'auto' ? 'on auto' : 'auto'}
+              aria-pressed={c.statusSource === 'auto'}
+              title={t('cases.status.autoHint')}
+              onClick={() => setStatus.mutate(null)}
+            >
+              <Wand2 size={12} /> {t('cases.status.auto')}
+            </button>
+          </div>
+          <div className="case-hero-actions">
+            <button type="button" className="btn ghost" onClick={() => setAdding(true)}>
+              <Plus /> {t('cases.addMember')}
+            </button>
+            <button type="button" className="btn ghost" onClick={() => fileInput.current?.click()}>
+              <Paperclip /> {t('node.attach')}
+            </button>
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                const files = [...(e.target.files ?? [])];
+                if (files.length) void actions.ontoCase(target).files?.run(files);
+                e.target.value = '';
+              }}
+            />
+            <button type="button" className="btn ghost" onClick={() => navigate(`/map?n=${c.id}`)}>
+              <Network /> {t('node.openMap')}
+            </button>
+          </div>
+        </div>
+        <div className="case-stats">
+          <span>
+            <b>{c.members}</b> {t('cases.membersWord', { count: c.members })}
+          </span>
+          <span>
+            <b>{c.openTasks}</b> {t('cases.openTasksWord', { count: c.openTasks })}
+          </span>
+          {c.nextDue && (
+            <span>
+              {t('cases.nextDueShort')} <b>{formatDate(c.nextDue)}</b>
+            </span>
+          )}
+          {span && <span className="faint">{span}</span>}
+          {c.unreviewed > 0 && <span className="case-unrev">{t('cases.unreviewed', { count: c.unreviewed })}</span>}
+        </div>
+      </header>
+
+      <div className="case-layout">
+        <section className="timeline" aria-label={t('cases.timeline')}>
+          {byYear.map(([year, items]) => (
+            <div key={year} className="tl-year">
+              <div className="tl-year-label">{year}</div>
+              {items.map((m) => {
+                const unrev = m.membership.review === 'unreviewed';
+                return (
+                  <article
+                    key={m.id}
+                    className={`tl-item type-${m.type} ${unrev ? 'unreviewed' : ''}`}
+                    {...nodeDragProps({ id: m.id, type: m.type, title: m.title, caseId: c.id })}
+                  >
+                    <span className="tl-knot" aria-hidden="true" />
+                    <time className="tl-date">{m.date ? formatDate(m.date) : '—'}</time>
+                    <div className="tl-card">
+                      <Thumb id={m.id} type={m.type} available={!!m.thumb} className="tl-thumb" />
+                      <div className="tl-body">
+                        <div className="tl-kind">
+                          {typeLabel(m.type)}
+                          <MailClassChip cls={(m.mailClass as 'spam' | 'bulk' | 'normal' | null) ?? null} />
+                          {unrev && <span className="chip-tone thread">{t('cases.suggested')}</span>}
+                        </div>
+                        <Link to={`/n/${m.id}`} className="tl-title">
+                          {m.title ?? t('common.untitled')}
+                        </Link>
+                        {m.summary && <p className="tl-summary">{m.summary}</p>}
+                      </div>
+                      <div className="tl-actions">
+                        {unrev && (
+                          <button type="button" className="icon-btn ok" title={t('cases.confirmMember')} aria-label={t('cases.confirmMember')} onClick={() => void confirm(m.membership.edgeId)}>
+                            <Check />
+                          </button>
+                        )}
+                        <button type="button" className="icon-btn no" title={t('cases.removeMember')} aria-label={t('cases.removeMember')} onClick={() => void remove(m.id, m.title)}>
+                          <X />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ))}
+          {c.timeline.length === 0 && <div className="empty">{t('cases.emptyTimeline')}</div>}
+        </section>
+
+        <aside className="case-side">
+          {drag.mode === 'member' && (
+            <div className={`remove-zone drop-target ${removeZone.over ? 'drop-over' : ''}`} {...removeZone.props}>
+              <Trash2 /> {t('cases.drop.removeZone')}
+            </div>
+          )}
+          <section className="panel side-panel">
+            <h3>{t('cases.tasks')}</h3>
+            {c.tasks.length === 0 && <div className="faint side-empty">{t('cases.noTasks')}</div>}
+            {c.tasks.map((task) => {
+              const d = task.due ? daysUntil(task.due) : null;
+              return (
+                <Link key={task.id} to={`/n/${task.nodeId ?? task.id}`} className={`side-task ${task.done ? 'done' : ''}`}>
+                  <CalendarClock />
+                  <span className="side-task-title">{task.title}</span>
+                  {task.due && (
+                    <span className={`due ${task.done ? '' : d !== null && d < 0 ? 'today' : d !== null && d <= 7 ? 'soon' : ''}`}>{formatDate(task.due)}</span>
+                  )}
+                </Link>
+              );
+            })}
+          </section>
+          <section className="panel side-panel">
+            <h3>{t('cases.parties')}</h3>
+            {c.parties.length === 0 && <div className="faint side-empty">{t('cases.noParties')}</div>}
+            <div className="party-chips">
+              {c.parties.map((p) => (
+                <Link key={p.id} to={`/n/${p.id}`} className={`party type-${p.type}`} {...nodeDragProps({ id: p.id, type: p.type, title: p.title })}>
+                  {p.type === 'org' ? <Building2 /> : <User />}
+                  {p.title}
+                  <b>{p.n}</b>
+                </Link>
+              ))}
+            </div>
+          </section>
+          <p className="side-hint">{t('cases.pageDropHint')}</p>
+          <CaseStatusChip status={c.status} source={c.statusSource} />
+        </aside>
+      </div>
+      {adding && (
+        <LinkPicker
+          source={target}
+          placeholder={t('cases.addPlaceholder')}
+          onClose={() => setAdding(false)}
+          onPick={(n) => void actions.ontoCase(target).node?.({ id: n.id, type: n.type, title: n.title })?.run()}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The title, edited in place; Enter or leaving the field saves it as the user's title. */
+function CaseTitle({ id, title }: { id: string; title: string }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [value, setValue] = useState(title);
+  useEffect(() => setValue(title), [title]);
+  const save = useMutation({
+    mutationFn: () => api.updateCase(id, { title: value.trim() }),
+    onSuccess: () => {
+      toast(t('cases.toast.renamed'));
+      void qc.invalidateQueries();
+    },
+    onError: (e) => toast(t('common.error', { message: (e as Error).message })),
+  });
+  return (
+    <input
+      className="title-input"
+      value={value}
+      placeholder={t('common.untitled')}
+      aria-label={t('cases.titleLabel')}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={() => value.trim() && value !== title && save.mutate()}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        if (e.key === 'Escape') setValue(title);
+      }}
+    />
+  );
+}
+
+function groupTimeline(items: CaseDetail['timeline']): Array<[string, CaseDetail['timeline']]> {
+  const out = new Map<string, CaseDetail['timeline']>();
+  for (const m of items) {
+    const y = m.date ? m.date.slice(0, 4) : '—';
+    out.set(y, [...(out.get(y) ?? []), m]);
+  }
+  return [...out.entries()];
+}

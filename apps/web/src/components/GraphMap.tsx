@@ -257,7 +257,7 @@ export function GraphMap({ rootId, mapKey, className = '' }: { rootId: string; m
   const clickTimer = useRef<number | undefined>(undefined);
   const lastClick = useRef<{ id: string; at: number } | null>(null);
 
-  const open = (id: string) => navigate(`/n/${id}`);
+  const open = (id: string) => navigate(nodeById.get(id)?.type === 'case' ? `/case/${id}` : `/n/${id}`);
   const expand = (id: string) => {
     if (id === rootId) setDepth((d) => Math.min(3, d + 1));
     else setExpanded((xs) => (xs.includes(id) ? xs : [...xs, id]));

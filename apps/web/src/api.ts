@@ -19,6 +19,14 @@ export interface NodeSummary {
   mail_class?: 'spam' | 'bulk' | 'normal' | null;
 }
 
+/** Evidence of a `follows_up` edge from a newer document version to the previous one. */
+export interface VersionDiff {
+  changes: Array<{ key: string; from: string | number | null; to: string | number | null; direction?: 'up' | 'down'; ratio?: number }>;
+  added: string[];
+  removed: string[];
+  overlap: number;
+}
+
 export type MailClass = 'spam' | 'bulk' | 'normal';
 export interface SecurityInfo {
   verdict?: string;
@@ -50,7 +58,7 @@ export interface EdgeView {
   other_id: string;
   other_type: string;
   other_title: string | null;
-  evidence?: Array<{ reason?: string; quote?: string; agent?: string }>;
+  evidence?: Array<{ reason?: string; quote?: string; agent?: string } & Partial<VersionDiff>>;
 }
 
 export interface Extraction {
@@ -405,6 +413,36 @@ export interface CalendarRange {
   documents: CalDocument[];
 }
 
+export type CaseStatus = 'open' | 'waiting' | 'closed';
+export interface CaseSummary {
+  id: string;
+  title: string | null;
+  status: CaseStatus;
+  statusSource: 'user' | 'auto';
+  members: number;
+  openTasks: number;
+  nextDue: string | null;
+  firstAt: string | null;
+  lastAt: string | null;
+  auto: boolean;
+  unreviewed: number;
+}
+export interface CaseDetail extends CaseSummary {
+  timeline: Array<{
+    id: string;
+    type: string;
+    title: string | null;
+    summary: string | null;
+    date: string | null;
+    membership: { edgeId: string; review: string; origin: string };
+    mailClass: string | null;
+    /** Set by servers that report thumbnails per member; without it no thumbnail is requested. */
+    thumb?: boolean;
+  }>;
+  tasks: Array<{ id: string; title: string; due: string | null; done: boolean; nodeId: string }>;
+  parties: Array<{ id: string; type: string; title: string | null; n: number }>;
+}
+
 /** Edge kinds `POST /api/inbox` accepts for `linkKind`. */
 export type DropLinkKind = 'related' | 'notes_of' | 'attachment_of' | 'about_topic' | 'tagged_with' | 'part_of' | 'in_case' | 'follows_up' | 'invoice_for';
 
@@ -433,6 +471,17 @@ export const api = {
       request<{ ok: true }>(`/api/admin/tenants/${id}`, adminInit(token, { method: 'PATCH', body: JSON.stringify(patch) })),
     createTenant: (token: string, name: string) => request<{ id: string }>('/api/admin/tenants', adminInit(token, { method: 'POST', body: JSON.stringify({ name }) })),
   },
+  cases: (status?: CaseStatus, domain?: string) => {
+    const q = new URLSearchParams();
+    if (status) q.set('status', status);
+    if (domain && domain !== 'all') q.set('domain', domain);
+    return request<CaseSummary[]>(`/api/cases?${q}`);
+  },
+  caseDetail: (id: string) => request<CaseDetail>(`/api/cases/${id}`),
+  updateCase: (id: string, patch: { title?: string; status?: CaseStatus | null }) => request<{ ok: true }>(`/api/cases/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
+  createCase: (title: string, nodeIds: string[] = []) => request<{ id: string }>('/api/cases', { method: 'POST', ...jsonBody({ title, nodeIds }) }),
+  addCaseMember: (id: string, nodeId: string) => request<{ ok: true }>(`/api/cases/${id}/members/${nodeId}`, { method: 'PUT' }),
+  removeCaseMember: (id: string, nodeId: string) => request<{ ok: true }>(`/api/cases/${id}/members/${nodeId}`, { method: 'DELETE' }),
   calendar: (from: string, to: string, domain?: string) => request<CalendarRange>(`/api/calendar?from=${from}&to=${to}${dq(domain) ? `&${dq(domain)}` : ''}`),
   dashboard: () => request<Dashboard>('/api/dashboard'),
   attention: (domain?: string) => request<Attention>(`/api/attention?${dq(domain)}`),

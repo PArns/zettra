@@ -37,8 +37,27 @@ export function useDropActions() {
       api.updateTask(task.id, { due }).then(() => ok(t('dnd.toast.moved', { title: name(task), when })), fail);
     const complete = (task: DragNode) => api.updateTask(task.id, { done: true }).then(() => ok(t('jarvis.feed.doneToast')), fail);
 
+    /** Drop onto a case: files become members (`in_case`), nodes are added as confirmed members. */
+    const ontoCase = (target: TargetNode): DropSpec => {
+      const title = name(target);
+      return {
+        files: {
+          label: t('cases.drop.upload', { title }),
+          run: (files) => upload(files, { linkTo: target.id, linkKind: 'in_case' }, t('cases.drop.upload', { title })),
+        },
+        node: (n) =>
+          n.id === target.id || n.caseId === target.id || n.type === 'case'
+            ? null
+            : {
+                label: t('cases.drop.add', { title }),
+                run: () => api.addCaseMember(target.id, n.id).then(() => ok(t('cases.toast.added', { a: name(n), b: title })), fail),
+              },
+      };
+    };
+
     /** Drop onto a node (page, card, map node): files are uploaded and linked, nodes are linked. */
     const ontoNode = (target: TargetNode): DropSpec => {
+      if (target.type === 'case') return ontoCase(target);
       const title = name(target);
       const kind: DropLinkKind = target.type === 'event' ? 'notes_of' : target.type === 'topic' ? 'about_topic' : target.type === 'tag' ? 'tagged_with' : 'related';
       const filesLabel =
@@ -81,6 +100,6 @@ export function useDropActions() {
       }),
     });
 
-    return { upload, link, setDomain, reschedule, complete, ontoNode, ontoDomain, ontoTagName };
+    return { upload, link, setDomain, reschedule, complete, ontoNode, ontoCase, ontoDomain, ontoTagName };
   }, [qc, toast, t]);
 }
