@@ -24,6 +24,7 @@ import { NodePage } from './pages/NodePage';
 import { MeetingPage, NewMeetingPage } from './pages/MeetingPage';
 import { Review } from './pages/Review';
 import { SearchPage } from './pages/SearchPage';
+import { TypesPage } from './pages/TypesPage';
 import './styles.css';
 
 function NotFound() {
@@ -74,6 +75,8 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/map" element={<MapPage />} />
               <Route path="/cases" element={<CasesPage />} />
               <Route path="/case/:id" element={<CasePage />} />
+              <Route path="/types" element={<TypesPage />} />
+              <Route path="/types/:id" element={<TypesPage />} />
               <Route path="/connections" element={<Connections />} />
               <Route path="/admin" element={<AdminPage />} />
               <Route path="/meeting/new" element={<NewMeetingPage />} />

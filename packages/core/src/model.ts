@@ -22,6 +22,7 @@ export const NODE_TYPES = [
   'note',
   'collection',
   'domain',
+  'supertag',
 ] as const;
 export type NodeType = (typeof NODE_TYPES)[number];
 
@@ -49,6 +50,7 @@ export const EDGE_KINDS = [
   'in_domain',
   'notes_of',
   'invitation_for',
+  'has_supertag',
 ] as const;
 export type EdgeKind = (typeof EDGE_KINDS)[number];
 

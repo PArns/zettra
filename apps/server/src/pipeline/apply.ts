@@ -2,6 +2,7 @@ import { planMerge, type Enrichment, type ReviewState } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor } from '../context.js';
 import { json, newId, type Tx } from '../db/db.js';
+import { suggestSupertags } from '../services/supertags.js';
 
 type Origin = 'model' | 'heuristic';
 
@@ -222,6 +223,9 @@ export async function applyEnrichment(
       .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doNothing())
       .execute();
   }
+
+  // ---- supertag from the effective doc_type (user corrections included) -------------------
+  await suggestSupertags(tx, actor, nodeId, origin, extractionId);
 }
 
 async function tagNode(tx: Tx, actor: Actor, name: string): Promise<string> {

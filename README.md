@@ -114,6 +114,20 @@ facts (price, notice period, term, cancel date) and added/removed sentences beco
 and a special right to cancel — the fixed costs use the new price, and Zia asks "keep or
 cancel?" by the cancel deadline.
 
+### Types (supertags)
+
+Like Tana's supertags: `#Rechnung`, `#Vertrag`, `#Versicherung`, `#Person`, `#Auto`, `#Projekt` …
+turn any entry into a thing with typed fields (text, number, amount, date, person, organisation,
+link to an entry, choice, checkbox, URL). A type can extend another (`#Versicherung` extends
+`#Vertrag` and inherits its fields; `#Vertrag` lists insurances too). Built-in types use the keys
+Zettra already extracts, so an invoice shows issuer, amount, due date and IBAN at once; documents
+get their type suggested from the recognised document type (dashed until you confirm it).
+Add, confirm or remove types on any entry, edit fields in place (your values are never
+overwritten by a re-run), and open **Typen** for every type as a sortable, filterable table with
+inline editing. You define and change the types; Zettra never invents one.
+REST: `/api/supertags` (CRUD, `/:id/instances`), `/api/nodes/:id/supertags[/:supertagId]`,
+`/api/nodes/:id/fields/:key`; search takes `?supertag=`; MCP tools below.
+
 ### Spam and unimportant mail
 
 Every e-mail is classified `spam`, `bulk` (newsletters, notifications, promotions) or `normal` from
@@ -181,9 +195,9 @@ claude mcp add --transport http zettra http://localhost:4000/mcp --header "Autho
 
 | Kind | Tools |
 |---|---|
-| Read | `ask` (cited answers; amounts/dates from typed fields), `search`, `get_node`, `neighbors`, `timeline`, `attention`, `list_tasks`, `upcoming_events`, `ledger`, `contracts`, `domains`, `review_queue`, `meeting_transcript`, `person_statements`; resource `zettra://node/{id}` |
+| Read | `ask` (cited answers; amounts/dates from typed fields), `search`, `get_node`, `list_supertags`, `supertag_instances`, `neighbors`, `timeline`, `attention`, `list_tasks`, `upcoming_events`, `ledger`, `contracts`, `domains`, `review_queue`, `meeting_transcript`, `person_statements`; resource `zettra://node/{id}` |
 | Write — new content (stored directly) | `add_note`, `upload_document` (base64, runs the full pipeline), `add_event_note` (notes linked to a calendar event), `create_task` (optional due date + node), `update_task` / `complete_task` (done, dismiss, snooze, rename) |
-| Write — statements about existing content (review queue) | `propose_link`, `propose_tag`, `propose_field` (typed fact), `set_domain`, `review_link` (only on explicit user request) |
+| Write — statements about existing content (review queue) | `propose_link`, `propose_tag`, `propose_field` (typed fact), `apply_supertag`, `set_field` (supertag field, typed by its definition), `set_domain`, `review_link` (only on explicit user request) |
 
 Every agent write is `origin = 'agent'` and `unreviewed`; values or connections the user rejected
 before are never re-created.

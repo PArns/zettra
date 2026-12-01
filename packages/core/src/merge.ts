@@ -62,14 +62,15 @@ export function planMerge<P extends ProposedFact>(
   }
   for (const e of existing) {
     if (!managed.has(e.slot)) continue;
-    if (e.review !== 'unreviewed' || e.origin === 'user' || e.origin === 'connector') continue;
+    // Agent proposals wait for the user's review; a pipeline re-run does not withdraw them.
+    if (e.review !== 'unreviewed' || e.origin === 'user' || e.origin === 'connector' || e.origin === 'agent') continue;
     if (!proposedIds.has(e.identity)) plan.remove.push(e.id);
   }
   return plan;
 }
 
 /** Slots that hold exactly one value per node; multi-valued slots (tags, topics) accumulate. */
-const MULTI_VALUED = new Set(['tagged_with', 'about_topic', 'mentions', 'related', 'in_case', 'iban']);
+const MULTI_VALUED = new Set(['tagged_with', 'about_topic', 'mentions', 'related', 'in_case', 'iban', 'has_supertag']);
 export function isSingleValuedSlot(slot: string): boolean {
   return !MULTI_VALUED.has(slot);
 }

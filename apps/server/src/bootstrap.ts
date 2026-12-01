@@ -2,6 +2,7 @@ import { DEFAULT_TOPICS } from '@zettra/core';
 import { json, newId, withTenant, type Db } from './db/db.js';
 import type { Actor } from './context.js';
 import { seedDomains } from './services/domains.js';
+import { seedSupertags } from './services/supertags.js';
 
 /**
  * Ensures a tenant with an owner, a personal space and the default topic taxonomy exists.
@@ -50,6 +51,7 @@ export async function createTenant(db: Db, name: string, displayName = ''): Prom
 export async function seedTopics(db: Db, actor: Actor): Promise<void> {
   await withTenant(db, actor.tenantId, async (tx) => {
     await seedDomains(tx, actor);
+    await seedSupertags(tx, actor);
     const ids = new Map<string, string>();
     for (const t of DEFAULT_TOPICS) {
       const row = await tx

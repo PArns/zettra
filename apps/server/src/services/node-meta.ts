@@ -3,7 +3,7 @@ import type { Tx } from '../db/db.js';
 
 /** Compact facts for rich result cards (search, ⌘K, lists): one query for a page of ids. */
 /** Edge kinds that classify a node rather than connect it — not counted as connections anywhere. */
-export const NOT_CONNECTIONS = ['in_domain', 'tagged_with', 'about_topic'];
+export const NOT_CONNECTIONS = ['in_domain', 'tagged_with', 'about_topic', 'has_supertag'];
 
 export interface NodeMeta {
   from: { id: string; type: string; title: string | null } | null;

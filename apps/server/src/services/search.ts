@@ -4,6 +4,7 @@ import type { Actor, AppContext } from '../context.js';
 import { vectorLiteral, withTenant } from '../db/db.js';
 import { nodeMeta, type NodeMeta } from './node-meta.js';
 import { inDomainSql } from './domains.js';
+import { findDef, loadDefs, memberSql } from './supertags.js';
 
 export interface SearchParams {
   q: string;
@@ -14,6 +15,8 @@ export interface SearchParams {
   includeSpam?: boolean;
   /** Only e-mails of this class. */
   mailClass?: 'spam' | 'bulk' | 'normal';
+  /** Only instances of this supertag (id or key), including supertags extending it. */
+  supertag?: string;
 }
 
 export interface SearchHit {
@@ -126,7 +129,12 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
       .where('id', 'in', candidateIds);
     // Tags, topics and domains are navigation, not results; the ⌘K typeahead finds them by title.
     if (params.types?.length) nodesQuery = nodesQuery.where('type', 'in', params.types);
-    else nodesQuery = nodesQuery.where('type', 'not in', ['tag', 'topic', 'domain']);
+    else nodesQuery = nodesQuery.where('type', 'not in', ['tag', 'topic', 'domain', 'supertag']);
+    if (params.supertag) {
+      const defs = await loadDefs(tx, actor);
+      const def = findDef(defs, params.supertag);
+      nodesQuery = nodesQuery.where(def ? memberSql('node', defs, def.id) : sql<boolean>`false`);
+    }
     if (params.domainId) nodesQuery = nodesQuery.where(inDomainSql('node', params.domainId));
     // Spam is only found when asked for (or when filtering by mail class explicitly).
     if (params.mailClass) nodesQuery = nodesQuery.where('mail_class', '=', params.mailClass);

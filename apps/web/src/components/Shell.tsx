@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
   Briefcase,
+  Hash,
   CalendarDays,
   Folder,
   Globe,
@@ -179,6 +180,9 @@ export function Shell({ children }: { children: ReactNode }) {
             </NavLink>
             <NavLink to="/cases" className={navClass}>
               <Briefcase /> <span className="label">{t('nav.cases')}</span>
+            </NavLink>
+            <NavLink to="/types" className={navClass}>
+              <Hash /> <span className="label">{t('nav.types')}</span>
             </NavLink>
             <NavLink to="/map" className={navClass}>
               <Network /> <span className="label">{t('nav.map')}</span>

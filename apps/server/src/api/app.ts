@@ -38,7 +38,7 @@ import {
   setupRequired,
   type SessionUser,
 } from '../services/auth.js';
-import { builtinTitle, EDGE_KINDS, fmtDay, guessMemoryKind, MAIL_CLASSES, resolveLocale, type Locale } from '@zettra/core';
+import { builtinTitle, EDGE_KINDS, FIELD_TYPES, KEY_RE, fmtDay, guessMemoryKind, MAIL_CLASSES, resolveLocale, type Locale } from '@zettra/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { getConnInfo } from '@hono/node-server/conninfo';
@@ -65,6 +65,20 @@ import {
   updateNode,
 } from '../services/nodes.js';
 import { search, suggest } from '../services/search.js';
+import {
+  applySupertag,
+  clearField,
+  createSupertag,
+  deleteSupertag,
+  getSupertag,
+  listSupertags,
+  nodeSupertags,
+  removeSupertag,
+  setField,
+  supertagInstances,
+  SupertagError,
+  updateSupertag,
+} from '../services/supertags.js';
 import { handleMcp } from '../mcp.js';
 import { createAdminApi } from './admin.js';
 import { accountInput, createAccount, deleteAccount, domainMode, listAccounts, updateAccount } from '../connectors/accounts.js';
@@ -165,7 +179,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   };
 
   app.onError((err, c) => {
-    if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
+    if (err instanceof HttpError || err instanceof SupertagError) return c.json({ error: err.message }, err.status);
     console.error('[api]', err);
     return c.json({ error: 'internal error' }, 500);
   });
@@ -857,6 +871,88 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({ ok: true });
   });
 
+  // ---- Supertags (entity types, design doc §16i) -------------------------------------------
+  const fieldDef = z.object({
+    key: z.string().regex(KEY_RE),
+    label: z.string().min(1).max(80),
+    type: z.enum(FIELD_TYPES),
+    options: z.array(z.string().min(1).max(80)).max(50).optional(),
+    required: z.boolean().optional(),
+  });
+  const definition = z.object({
+    name: z.string().min(1).max(80),
+    key: z.string().regex(KEY_RE).optional(),
+    icon: z.string().max(16).nullable().optional(),
+    color: z.string().max(20).nullable().optional(),
+    parentId: uuid.nullable().optional(),
+    fields: z.array(fieldDef).max(60).optional(),
+    hidden: z.boolean().optional(),
+  });
+  app.get('/api/supertags', async (c) => c.json(await listSupertags(ctx, actor, loc(c), { includeHidden: c.req.query('hidden') === '1' })));
+  app.post('/api/supertags', async (c) => {
+    const { hidden: _h, ...input } = parse(definition, await c.req.json());
+    return c.json({ id: await createSupertag(ctx, actor, input) }, 201);
+  });
+  app.get('/api/supertags/:id', async (c) => {
+    const d = await getSupertag(ctx, actor, c.req.param('id'), loc(c));
+    if (!d) throw new HttpError(404, 'supertag not found');
+    return c.json(d);
+  });
+  app.patch('/api/supertags/:id', async (c) => {
+    const { key: _k, ...patch } = parse(definition.partial(), await c.req.json());
+    await updateSupertag(ctx, actor, parse(uuid, c.req.param('id')), patch);
+    return c.json({ ok: true });
+  });
+  app.delete('/api/supertags/:id', async (c) => {
+    await deleteSupertag(ctx, actor, parse(uuid, c.req.param('id')));
+    return c.json({ ok: true });
+  });
+  app.get('/api/supertags/:id/instances', async (c) => {
+    const q = parse(
+      z.object({
+        sort: z.string().max(40).optional(),
+        dir: z.enum(['asc', 'desc']).optional(),
+        q: z.string().max(200).optional(),
+        filter: z.string().max(4000).optional(),
+        limit: z.coerce.number().int().min(1).max(200).optional(),
+        offset: z.coerce.number().int().min(0).optional(),
+      }),
+      c.req.query(),
+    );
+    const filters = q.filter
+      ? parse(z.array(z.object({ key: z.string().regex(KEY_RE), op: z.enum(['eq', 'contains', 'gt', 'lt', 'empty', 'set']), value: z.unknown().optional() })).max(10), (() => {
+          try {
+            return JSON.parse(q.filter!);
+          } catch {
+            throw new HttpError(400, 'filter: invalid JSON');
+          }
+        })())
+      : [];
+    const r = await supertagInstances(ctx, actor, c.req.param('id'), { ...q, filters }, loc(c));
+    if (!r) throw new HttpError(404, 'supertag not found');
+    return c.json(r);
+  });
+  app.get('/api/nodes/:id/supertags', async (c) => {
+    const r = await nodeSupertags(ctx, actor, parse(uuid, c.req.param('id')), loc(c));
+    if (!r) throw new HttpError(404, 'node not found');
+    return c.json(r);
+  });
+  app.put('/api/nodes/:id/supertags/:supertagId', async (c) =>
+    c.json({ status: await applySupertag(ctx, actor, parse(uuid, c.req.param('id')), parse(uuid, c.req.param('supertagId')), { origin: 'user' }) }),
+  );
+  app.delete('/api/nodes/:id/supertags/:supertagId', async (c) => {
+    await removeSupertag(ctx, actor, parse(uuid, c.req.param('id')), parse(uuid, c.req.param('supertagId')));
+    return c.json({ ok: true });
+  });
+  app.put('/api/nodes/:id/fields/:key', async (c) => {
+    const input = parse(z.object({ value: z.unknown() }), await c.req.json());
+    return c.json({ status: await setField(ctx, actor, parse(uuid, c.req.param('id')), parse(z.string().regex(KEY_RE), c.req.param('key')), input.value, { origin: 'user' }) });
+  });
+  app.delete('/api/nodes/:id/fields/:key', async (c) => {
+    await clearField(ctx, actor, parse(uuid, c.req.param('id')), parse(z.string().regex(KEY_RE), c.req.param('key')));
+    return c.json({ ok: true });
+  });
+
   // ---- Review (automatic first, correct later) -------------------------------------------
   app.get('/api/review', async (c) => {
     const limit = parse(z.coerce.number().int().min(1).max(200).default(50), c.req.query('limit'));
@@ -898,6 +994,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
         domain: z.string().max(60).optional(),
         mailClass: z.enum(MAIL_CLASSES).optional(),
         includeSpam: z.enum(['1', 'true']).optional(),
+        supertag: z.string().max(60).optional(),
       }),
       c.req.query(),
     );
@@ -907,6 +1004,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
         q: q.q,
         ...(q.mailClass ? { mailClass: q.mailClass } : {}),
         ...(q.includeSpam ? { includeSpam: true } : {}),
+        ...(q.supertag ? { supertag: q.supertag } : {}),
         ...(domainId ? { domainId } : {}),
         ...(q.type ? { types: q.type.split(',') } : {}),
         ...(q.limit ? { limit: q.limit } : {}),
