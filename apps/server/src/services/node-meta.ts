@@ -14,6 +14,8 @@ export interface NodeMeta {
   connections: number;
   /** A preview image can be requested from /api/nodes/:id/thumb. */
   thumb: boolean;
+  /** The case (Vorgang) the node belongs to, if any. */
+  case: { id: string; title: string | null } | null;
 }
 
 const THUMB_KINDS = new Set(['pdf', 'image', 'scan']);
@@ -24,12 +26,13 @@ export async function nodeMeta(tx: Tx, ids: string[]): Promise<Map<string, NodeM
     id: string; content_kind: string | null; mime: string | null; blob_sha256: string | null; source: string | null; mail_class: string | null; security: string | null;
     from_id: string | null; from_type: string | null; from_title: string | null;
     amount: string | null; due: Date | null; domain_key: string | null; domain_title: string | null; connections: number;
+    case_id: string | null; case_title: string | null;
   }>`
     select n.id, n.content_kind, n.mime, n.blob_sha256, n.source, n.mail_class, n.security,
            s.id as from_id, s.type as from_type, s.title as from_title,
            (select f.value_num from node_field f where f.node_id = n.id and f.key = 'amount_gross' and f.review <> 'rejected' order by f.confidence desc limit 1) as amount,
            (select f.value_date from node_field f where f.node_id = n.id and f.key in ('due_date', 'response_deadline', 'cancel_by') and f.review <> 'rejected' order by f.value_date limit 1) as due,
-           d.props->>'key' as domain_key, d.title as domain_title,
+           d.props->>'key' as domain_key, d.title as domain_title, k.id as case_id, k.title as case_title,
            (select count(*)::int from edge e where (e.src = n.id or e.dst = n.id) and e.review <> 'rejected'
               and e.kind not in ('in_domain', 'tagged_with', 'about_topic')) as connections
     from node n
@@ -43,6 +46,10 @@ export async function nodeMeta(tx: Tx, ids: string[]): Promise<Map<string, NodeM
       where e.src = n.id and e.kind = 'in_domain' and e.review <> 'rejected'
       order by e.confidence desc limit 1
     ) d on true
+    left join lateral (
+      select cn.id, cn.title from edge e join node cn on cn.id = e.dst and cn.type = 'case' and cn.deleted_at is null
+      where e.src = n.id and e.kind = 'in_case' and e.review <> 'rejected' order by e.created_at limit 1
+    ) k on true
     where n.id = any(${ids}::uuid[])`.execute(tx);
   return new Map(
     rows.rows.map((r) => [
@@ -57,6 +64,7 @@ export async function nodeMeta(tx: Tx, ids: string[]): Promise<Map<string, NodeM
         contentKind: r.content_kind,
         source: r.source,
         connections: r.connections,
+        case: r.case_id ? { id: r.case_id, title: r.case_title } : null,
         thumb:
           !!r.blob_sha256 &&
           (r.security === 'clean' || r.security === 'unscanned') &&

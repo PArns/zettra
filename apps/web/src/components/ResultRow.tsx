@@ -7,6 +7,7 @@ import { domainColor } from './domain';
 import { MailClassChip, SecurityChip } from './MailSecurity';
 import { Thumb } from './Thumb';
 import { Highlighted } from './ui';
+import { CaseChip } from './cases';
 
 /**
  * A search result as an index card line: a type plate, the title, a subline (type · date · extra
@@ -63,8 +64,9 @@ export function ResultRow({
           {meta?.connections ? <span>{t('palette.links', { count: meta.connections })}</span> : null}
           {facts}
         </div>
-        {(meta?.domain || meta?.mailClass === 'spam' || meta?.mailClass === 'bulk' || meta?.security === 'quarantined' || meta?.security === 'suspicious') && (
+        {(meta?.domain || meta?.case || meta?.mailClass === 'spam' || meta?.mailClass === 'bulk' || meta?.security === 'quarantined' || meta?.security === 'suspicious') && (
           <div className="result-chips">
+            {meta?.case && <CaseChip id={meta.case.id} title={meta.case.title} />}
             {meta?.domain && (
               <span className="domain-chip" style={{ background: domainColor(meta.domain.key) }}>
                 {meta.domain.title}

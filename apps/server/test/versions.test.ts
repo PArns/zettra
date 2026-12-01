@@ -50,7 +50,8 @@ describe('version diff', () => {
     expect(edge).toBeTruthy();
     const ev = (edge.evidence as Array<{ changes: Array<{ key: string; from: number; to: number; direction: string; ratio: number }>; added: string[] }>)[0]!;
     expect(ev.changes).toContainEqual({ key: 'monthly_cost', from: 39.95, to: 44.95, direction: 'up', ratio: 0.125 });
-    expect(ev.added.join(' ')).toMatch(/Sonderkündigungsrecht/);
+    // Different letters (contract vs. price notice): facts, no sentence noise.
+    expect(ev.added).toEqual([]);
 
     const task = (await openTasks(ctx, actor)).find((t) => t.kind === 'price_change')!;
     expect(task.title).toBe('Telekom Deutschland GmbH: Preis steigt 39,95 € → 44,95 € – behalten oder kündigen?');

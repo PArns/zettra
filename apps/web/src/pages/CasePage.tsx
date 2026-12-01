@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Briefcase, Building2, CalendarClock, Check, ChevronRight, Network, Paperclip, Plus, Trash2, User, Wand2, X } from 'lucide-react';
+import { Briefcase, Building2, CalendarClock, Check, ChevronRight, Network, Paperclip, Plus, Trash2, TrendingUp, User, Wallet, Wand2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, type CaseDetail, type CaseStatus } from '../api';
@@ -202,7 +202,7 @@ function CaseView({ c }: { c: CaseDetail }) {
               const d = task.due ? daysUntil(task.due) : null;
               return (
                 <Link key={task.id} to={`/n/${task.nodeId ?? task.id}`} className={`side-task ${task.done ? 'done' : ''}`}>
-                  <CalendarClock />
+                  {task.taskKind === 'price_change' ? <TrendingUp /> : task.taskKind === 'pay' ? <Wallet /> : <CalendarClock />}
                   <span className="side-task-title">{task.title}</span>
                   {task.due && (
                     <span className={`due ${task.done ? '' : d !== null && d < 0 ? 'today' : d !== null && d <= 7 ? 'soon' : ''}`}>{formatDate(task.due)}</span>

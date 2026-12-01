@@ -171,6 +171,35 @@ More behaviour:
 - Tasks drag to other days, files drop on days, and nodes or files drop on events as notes.
 - The Jarvis page has a two-week strip with one dot per kind; clicking a day lists its items.
 
+## Cases (Vorgänge)
+
+A case is a folder:
+- **List (`/cases`):** paper cards with a tab in the status colour (indigo open, ochre waiting, grey
+  done). Each card shows the member count, open tasks, the next deadline, suggestions to review and
+  the last activity. The status filter and the domain filter apply. "Neuer Vorgang" creates one.
+- **Case page (`/case/:id`), a dossier:**
+  - title edited in place;
+  - a status control (Offen / Wartet / Erledigt / Automatisch);
+  - the members as a dated timeline on a marigold thread, grouped by year. Machine suggestions are
+    dashed in thread colour, with confirm and remove.
+  - tasks and parties beside the timeline;
+  - "Auf der Karte" opens the map centred on the case.
+- **Node pages:** "Teil von Vorgang …" banners.
+- **Jarvis page:** an "Aktive Vorgänge" card with the top three open cases that have open tasks.
+- **Drag & drop:**
+  - nodes or files on a case card, banner or page join the case (files via `linkKind=in_case`);
+  - a timeline item dragged onto the remove zone leaves the case and stays out.
+
+## Versions
+
+A newer version of a document shows "Änderungen gegenüber Vorversion":
+- each changed fact as old → new, with ±% for prices (red for rises, jade for falls);
+- removed and added sentences as del/ins lines;
+- a link to the previous version;
+- confirm/reject of the machine's link.
+
+The older document links to its newer version. Price-change tasks have their own trending-up icon.
+
 ## Search
 
 `/` (outside text fields) or ⌘K opens the quick search.

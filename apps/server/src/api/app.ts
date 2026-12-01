@@ -680,12 +680,12 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
   app.post('/api/cases/rebuild', async (c) => c.json({ cases: await rebuildCases(ctx, actor) }));
   app.get('/api/cases/:id', async (c) => {
-    const r = await getCase(ctx, actor, parse(uuid, c.req.param('id')));
+    const r = await getCase(ctx, actor, parse(uuid, c.req.param('id')), loc(c));
     if (!r) throw new HttpError(404, 'case not found');
     return c.json(r);
   });
   app.patch('/api/cases/:id', async (c) => {
-    const input = parse(z.object({ title: z.string().min(1).max(200).optional(), status: caseStatus.nullable().optional() }), await c.req.json());
+    const input = parse(z.object({ title: z.string().min(1).max(200).nullable().optional(), status: caseStatus.nullable().optional() }), await c.req.json());
     const ok = await updateCase(ctx, actor, parse(uuid, c.req.param('id')), {
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.status !== undefined ? { status: input.status } : {}),

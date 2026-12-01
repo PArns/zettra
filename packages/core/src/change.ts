@@ -77,6 +77,8 @@ export function diffFacts(older: Record<string, FactValue>, newer: Record<string
     if (a === null || a === undefined || b === null || b === undefined || a === b) continue;
     if (typeof a === 'number' && typeof b === 'number') {
       if (Math.abs(a - b) < 0.005) continue;
+      // The recurring amount repeats the monthly cost in most letters — show the change once.
+      if (key === 'recurring_amount' && out.some((c) => c.key === 'monthly_cost')) continue;
       out.push({ key, from: a, to: b, direction: b > a ? 'up' : 'down', ratio: Math.round(((b - a) / a) * 1000) / 1000 });
     } else if (String(a) !== String(b)) {
       out.push({ key, from: a, to: b });

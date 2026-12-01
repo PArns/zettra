@@ -34,15 +34,18 @@ const textOf = async (tx: Tx, nodeId: string) =>
 export async function linkVersions(tx: Tx, actor: Actor, nodeId: string): Promise<number> {
   const me = await tx.selectFrom('node').select(['occurred_at', 'created_at', 'type']).where('id', '=', nodeId).executeTakeFirst();
   if (!me || me.type !== 'document') return 0;
-  // Older documents linked by a shared reference number (either direction).
+  // Older documents linked by a shared reference number (either direction). The contract or policy
+  // itself is the better "previous version" than an invoice that merely quotes its number.
   const older = (
     await sql<{ id: string }>`
       select o.id from edge e
       join node o on o.id = case when e.src = ${nodeId} then e.dst else e.src end
+      left join node_field dt on dt.node_id = o.id and dt.key = 'doc_type' and dt.review <> 'rejected'
       where (e.src = ${nodeId} or e.dst = ${nodeId}) and e.kind = 'related' and e.review <> 'rejected'
         and o.type = 'document' and o.deleted_at is null
         and coalesce(o.occurred_at, o.created_at) < coalesce(${me.occurred_at ?? me.created_at}::timestamptz, now())
-      order by coalesce(o.occurred_at, o.created_at) desc
+      order by (dt.value_text in ('contract', 'policy')) desc nulls last, (dt.value_text = 'invoice') asc nulls first,
+               coalesce(o.occurred_at, o.created_at) desc
       limit 3`.execute(tx)
   ).rows;
   if (!older.length) return 0;
@@ -57,7 +60,9 @@ export async function linkVersions(tx: Tx, actor: Actor, nodeId: string): Promis
     if (!changes.length && !(text.overlap >= 0.5 && text.added.length > 0)) continue;
     const existing = await tx.selectFrom('edge').select(['id', 'review']).where('src', '=', nodeId).where('dst', '=', o.id).where('kind', '=', 'follows_up').executeTakeFirst();
     if (existing?.review === 'rejected' || existing?.review === 'confirmed' || existing?.review === 'corrected') continue;
-    const evidence = [{ reason: 'newer version', changes, added: text.added, removed: text.removed, overlap: Math.round(text.overlap * 100) / 100 }];
+    // A sentence diff only means something between two versions of the same text.
+    const textual = text.overlap >= 0.5;
+    const evidence = [{ reason: 'newer version', changes, added: textual ? text.added : [], removed: textual ? text.removed : [], overlap: Math.round(text.overlap * 100) / 100 }];
     if (existing) await tx.updateTable('edge').set({ evidence: json(evidence), updated_at: new Date() }).where('id', '=', existing.id).execute();
     else
       await tx
@@ -65,7 +70,16 @@ export async function linkVersions(tx: Tx, actor: Actor, nodeId: string): Promis
         .values({ id: newId(), tenant_id: actor.tenantId, src: nodeId, dst: o.id, kind: 'follows_up', origin: 'heuristic', confidence: changes.length ? 0.8 : 0.6, review: 'unreviewed', evidence: json(evidence), extraction_id: null })
         .execute();
     linked++;
-    break; // the most recent older version is the one that matters
+    // Only one previous version: drop stale machine links to others (user decisions stay).
+    await tx
+      .deleteFrom('edge')
+      .where('src', '=', nodeId)
+      .where('kind', '=', 'follows_up')
+      .where('dst', '<>', o.id)
+      .where('origin', '=', 'heuristic')
+      .where('review', '=', 'unreviewed')
+      .execute();
+    break; // the best older version is the one that matters
   }
   return linked;
 }

@@ -108,7 +108,7 @@ export interface DropSpec {
 }
 
 function hasFiles(e: DragEvent): boolean {
-  return [...e.dataTransfer.types].includes('Files');
+  return [...(e.dataTransfer?.types ?? [])].includes('Files');
 }
 
 /**
@@ -125,7 +125,7 @@ export function useDropTarget(spec: DropSpec | null) {
     const s = specRef.current;
     if (!s) return null;
     if (hasFiles(e)) return s.files?.label ?? null;
-    if ([...e.dataTransfer.types].includes(NODE_MIME) && dragging && s.node) return s.node(dragging)?.label ?? null;
+    if ([...(e.dataTransfer?.types ?? [])].includes(NODE_MIME) && dragging && s.node) return s.node(dragging)?.label ?? null;
     return null;
   };
 

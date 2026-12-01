@@ -81,11 +81,22 @@ describe('cases assemble themselves', () => {
     let c = (await getCase(ctx, actor, id))!;
     expect([c.title, c.status, c.statusSource, c.members]).toEqual(['Handyvertrag', 'waiting', 'user', 3]);
 
+    // Lists and search rows know the case.
+    const rows = (await (await api().request('/api/nodes?type=document')).json()) as Array<{ id: string; case: { id: string } | null }>;
+    expect(rows.find((r) => r.id === third)!.case?.id).toBe(id);
+
     expect((await api().request(`/api/cases/${id}/members/${third}`, { method: 'DELETE' })).status).toBe(200);
     await runPipeline(ctx, actor.tenantId, third, true);
     expect(await caseOf(third)).toBeUndefined();
     c = (await getCase(ctx, actor, id))!;
     expect(c.members).toBe(2);
+  });
+
+  it('a title handed back to automatic is recomputed', async () => {
+    const id = (await caseOf(invoice))!;
+    await api().request(`/api/cases/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: null }) });
+    expect((await getCase(ctx, actor, id))!.title).toBe('Telekom Deutschland GmbH · MM-2024-991');
+    expect((await getCase(ctx, actor, id))!.tasks.every((t) => typeof t.taskKind === 'string')).toBe(true);
   });
 
   it('a link the user draws between two loose documents creates a case', async () => {

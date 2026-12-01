@@ -11,6 +11,7 @@ import { MailClassChip, SecurityChip } from '../components/MailSecurity';
 import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../components/ui';
 import { formatDate, relativeTime, typeLabel } from '../lib/format';
+import { CaseChip } from '../components/cases';
 
 const FILTERS: Array<[string, MessageKey]> = [
   ['document,note,email', 'inbox.filters.all'],
@@ -119,6 +120,7 @@ export function Inbox() {
                       <span>{n.title ?? n.original_name ?? t('common.untitled')}</span>
                       <MailClassChip cls={n.mail_class} />
                       <SecurityChip security={n.security} />
+                      {n.case && <CaseChip id={n.case.id} title={n.case.title} />}
                     </span>
                   </td>
                   <td className="muted">{typeLabel(n.type)}</td>

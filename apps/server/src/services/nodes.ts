@@ -11,6 +11,11 @@ export async function listNodes(
     let q = tx
       .selectFrom('node')
       .select(['id', 'type', 'title', 'summary', 'status', 'error', 'occurred_at', 'created_at', 'content_kind', 'source', 'original_name', 'security', 'mail_class'])
+      // The case (Vorgang) a row belongs to, for a chip in lists.
+      .select(
+        sql<{ id: string; title: string | null } | null>`(select json_build_object('id', c.id, 'title', c.title) from edge e join node c on c.id = e.dst and c.type = 'case' and c.deleted_at is null
+           where e.src = node.id and e.kind = 'in_case' and e.review <> 'rejected' order by e.created_at limit 1)`.as('case'),
+      )
       .where('deleted_at', 'is', null)
       .orderBy('created_at', 'desc')
       .orderBy('id', 'desc')

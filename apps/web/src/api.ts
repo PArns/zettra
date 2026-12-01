@@ -17,6 +17,8 @@ export interface NodeSummary {
   security?: 'unscanned' | 'clean' | 'suspicious' | 'quarantined' | 'released' | null;
   /** null when the node is not an e-mail. */
   mail_class?: 'spam' | 'bulk' | 'normal' | null;
+  /** The case (Vorgang) the node belongs to (list endpoint). */
+  case?: { id: string; title: string | null } | null;
 }
 
 /** Evidence of a `follows_up` edge from a newer document version to the previous one. */
@@ -131,6 +133,7 @@ export interface SearchMeta {
   source: string | null;
   connections: number;
   thumb: boolean;
+  case?: { id: string; title: string | null } | null;
 }
 
 export interface Suggestion {
@@ -439,7 +442,7 @@ export interface CaseDetail extends CaseSummary {
     /** Set by servers that report thumbnails per member; without it no thumbnail is requested. */
     thumb?: boolean;
   }>;
-  tasks: Array<{ id: string; title: string; due: string | null; done: boolean; nodeId: string }>;
+  tasks: Array<{ id: string; title: string; taskKind?: string; due: string | null; done: boolean; nodeId: string }>;
   parties: Array<{ id: string; type: string; title: string | null; n: number }>;
 }
 
@@ -478,7 +481,7 @@ export const api = {
     return request<CaseSummary[]>(`/api/cases?${q}`);
   },
   caseDetail: (id: string) => request<CaseDetail>(`/api/cases/${id}`),
-  updateCase: (id: string, patch: { title?: string; status?: CaseStatus | null }) => request<{ ok: true }>(`/api/cases/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
+  updateCase: (id: string, patch: { title?: string | null; status?: CaseStatus | null }) => request<{ ok: true }>(`/api/cases/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
   createCase: (title: string, nodeIds: string[] = []) => request<{ id: string }>('/api/cases', { method: 'POST', ...jsonBody({ title, nodeIds }) }),
   addCaseMember: (id: string, nodeId: string) => request<{ ok: true }>(`/api/cases/${id}/members/${nodeId}`, { method: 'PUT' }),
   removeCaseMember: (id: string, nodeId: string) => request<{ ok: true }>(`/api/cases/${id}/members/${nodeId}`, { method: 'DELETE' }),

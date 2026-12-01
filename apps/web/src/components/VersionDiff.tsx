@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Check, GitCompareArrows, History, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api, type EdgeView, type NodeDetail, type VersionDiff as Diff } from '../api';
-import { useT } from '../i18n';
+import { intlLocale, useT } from '../i18n';
 import { confidenceLabel, fieldLabel, formatDate, formatMoney } from '../lib/format';
 import { useToast } from './ui';
 
@@ -22,7 +22,7 @@ function pct(key: string, from: string | number | null, to: string | number | nu
   const b = Number(to);
   if (!a || Number.isNaN(a) || Number.isNaN(b)) return null;
   const r = (b - a) / a;
-  return `${r > 0 ? '+' : ''}${new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 }).format(r)}`;
+  return `${r > 0 ? '+' : ''}${new Intl.NumberFormat(intlLocale(), { style: 'percent', maximumFractionDigits: 1 }).format(r)}`;
 }
 
 /**

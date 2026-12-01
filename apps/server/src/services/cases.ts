@@ -1,7 +1,9 @@
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
+import type { Locale } from '@zettra/core';
 import { inDomainSql } from './domains.js';
+import { taskTitle } from './jarvis.js';
 
 /**
  * Cases ("Vorgänge", design doc §5.7 / §18 #8) assemble themselves from strong links between
@@ -305,13 +307,15 @@ export async function listCases(ctx: AppContext, actor: Actor, opts: { status?: 
   return opts.status ? out.filter((c) => c.status === opts.status) : out;
 }
 
-export async function getCase(ctx: AppContext, actor: Actor, id: string) {
+export async function getCase(ctx: AppContext, actor: Actor, id: string, locale: Locale = 'de') {
   const summary = (await listCases(ctx, actor)).find((c) => c.id === id);
   if (!summary) return undefined;
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const timeline = (
-      await sql<{ id: string; type: string; title: string | null; summary: string | null; occurred_at: Date | null; edge_id: string; review: string; origin: string; mail_class: string | null }>`
-        select m.id, m.type, m.title, m.summary, m.occurred_at, e.id as edge_id, e.review, e.origin, m.mail_class
+      await sql<{ id: string; type: string; title: string | null; summary: string | null; occurred_at: Date | null; edge_id: string; review: string; origin: string; mail_class: string | null; thumb: boolean }>`
+        select m.id, m.type, m.title, m.summary, m.occurred_at, e.id as edge_id, e.review, e.origin, m.mail_class,
+               (m.blob_sha256 is not null and m.security in ('clean', 'unscanned')
+                and (m.content_kind in ('pdf', 'image', 'scan') or m.mime like 'image/%' or m.mime = 'application/pdf')) as thumb
         from edge e join node m on m.id = e.src and m.deleted_at is null
         where e.dst = ${id} and e.kind = 'in_case' and e.review <> 'rejected'
         order by m.occurred_at asc nulls last, m.created_at asc`.execute(tx)
@@ -319,8 +323,8 @@ export async function getCase(ctx: AppContext, actor: Actor, id: string) {
     const ids = timeline.map((t) => t.id);
     const tasks = ids.length
       ? (
-          await sql<{ id: string; title: string; due: Date | null; done: boolean; node_id: string }>`
-            select t.id, t.title, t.occurred_at as due, coalesce((t.props->>'done')::boolean, false) as done, te.dst as node_id
+          await sql<{ id: string; title: string; due: Date | null; done: boolean; node_id: string; kind: string | null; props: Record<string, unknown> }>`
+            select t.id, t.title, t.occurred_at as due, coalesce((t.props->>'done')::boolean, false) as done, te.dst as node_id, t.props->>'kind' as kind, t.props
             from edge te join node t on t.id = te.src and t.type = 'task' and t.deleted_at is null
             where te.kind = 'due_for' and te.dst = any(${ids}::uuid[]) and coalesce((t.props->>'dismissed')::boolean, false) = false
             order by t.occurred_at asc nulls last`.execute(tx)
@@ -345,20 +349,22 @@ export async function getCase(ctx: AppContext, actor: Actor, id: string) {
         date: t.occurred_at?.toISOString() ?? null,
         membership: { edgeId: t.edge_id, review: t.review, origin: t.origin },
         mailClass: t.mail_class,
+        thumb: t.thumb,
       })),
-      tasks: tasks.map((t) => ({ id: t.id, title: t.title, due: t.due?.toISOString().slice(0, 10) ?? null, done: t.done, nodeId: t.node_id })),
+      tasks: tasks.map((t) => ({ id: t.id, title: taskTitle(t.title, t.props, locale), taskKind: t.kind ?? 'todo', due: t.due?.toISOString().slice(0, 10) ?? null, done: t.done, nodeId: t.node_id })),
       parties,
     };
   });
 }
 
 /** User edits: title and status become the user's (never overwritten by the machine). */
-export async function updateCase(ctx: AppContext, actor: Actor, id: string, patch: { title?: string; status?: CaseStatus | null }): Promise<boolean> {
+export async function updateCase(ctx: AppContext, actor: Actor, id: string, patch: { title?: string | null; status?: CaseStatus | null }): Promise<boolean> {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const c = await tx.selectFrom('node').select('props').where('id', '=', id).where('type', '=', 'case').where('deleted_at', 'is', null).executeTakeFirst();
     if (!c) return false;
     const props = { ...((c.props ?? {}) as CaseProps), userTouched: true };
-    if (patch.title !== undefined) props.titleSource = 'user';
+    // `title: null` hands the title back to the machine.
+    if (patch.title !== undefined) props.titleSource = patch.title === null ? 'machine' : 'user';
     if (patch.status !== undefined) {
       if (patch.status === null) {
         delete props.status;
@@ -370,9 +376,10 @@ export async function updateCase(ctx: AppContext, actor: Actor, id: string, patc
     }
     await tx
       .updateTable('node')
-      .set({ props: json(props), ...(patch.title !== undefined ? { title: patch.title } : {}), updated_at: new Date() })
+      .set({ props: json(props), ...(typeof patch.title === 'string' ? { title: patch.title } : {}), updated_at: new Date() })
       .where('id', '=', id)
       .execute();
+    if (patch.title === null) await refreshCase(tx, id);
     return true;
   });
 }

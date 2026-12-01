@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Briefcase, CalendarClock, Layers, ListTodo, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, type CaseStatus, type CaseSummary } from '../api';
 import { useT, type MessageKey } from '../i18n';
 import { useDropTarget } from '../lib/dnd';
@@ -16,6 +16,22 @@ export const CASE_STATUS_LABEL: Record<CaseStatus, MessageKey> = {
 };
 
 /** Offen / Wartet / Erledigt, with a small "auto" mark while the machine decides. */
+/** A small link chip "Vorgang: …" for list and search rows. */
+export function CaseChip({ id, title }: { id: string; title: string | null }) {
+  const t = useT();
+  return (
+    <Link
+      to={`/case/${id}`}
+      className="case-chip"
+      title={`${t('cases.partOf')}: ${title ?? t('common.untitled')}`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <Briefcase aria-hidden="true" />
+      <span>{title ?? t('common.untitled')}</span>
+    </Link>
+  );
+}
+
 export function CaseStatusChip({ status, source }: { status: CaseStatus; source?: 'user' | 'auto' }) {
   const t = useT();
   const tone = status === 'open' ? 'primary' : status === 'waiting' ? 'warning' : 'muted';
