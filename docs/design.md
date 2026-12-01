@@ -792,6 +792,26 @@ Learned while building the foundation — keep these, they are easy to regress:
   contract radar (notice period, minimum term, automatic renewal → next cancel-by date),
   GiroCode (EPC-QR) for pay tasks, cancellation letter drafts, spoken morning brief.
 
+## 16c. Connectors, meetings, super admin (implemented)
+
+- **Accounts** (`account` table): IMAP, ICS/webcal, CalDAV, Google (Gmail + Calendar API). Any
+  number per tenant. Secrets AES-256-GCM encrypted. Each account may carry a domain with a strength
+  (`always` → vote weight 1000, `mostly` 5, `sometimes` 1.5, `none` 0); user corrections still win.
+- **IMAP**: per folder UIDVALIDITY + last UID; first run `sinceDays`; dedupe by Message-ID across
+  folders and accounts. **Gmail**: `messages.list` window first, then `history.list`; promotions /
+  social categories and List-Unsubscribe mails are `bulk` (metadata only, no tasks).
+- **Calendars**: ical.js parsing (VTIMEZONE, RRULE expansion, RECURRENCE-ID overrides, cancelled),
+  Google `events.list?singleEvents=true` mapped to the same keys (`UID` / `UID#start`). Full snapshot
+  per sync inside [-90 d, +366 d]: changes update, vanished occurrences are soft-deleted. Mail
+  invitations create `invite` events that a calendar sync adopts; the same occurrence in two
+  calendars stays one node.
+- **Meeting notes**: notes/scans/transcripts → `notes_of` edge to the event (time proximity, title
+  overlap, attendee mentions, explicit title; never time alone; ambiguous → no link), also when the
+  event is synced after the note. Explicit "note for this event" creates a confirmed user edge.
+- **Super admin**: platform settings (Anthropic key, models per purpose — default Claude Haiku 5.5 —
+  global budget, cloud switch, Google OAuth app), per-tenant AI policy + monthly budget,
+  `model_run.cost_usd`; budgets are checked before each cloud call.
+
 ## 17. Open questions
 
 - German handwriting: which model actually works? → needs an eval set from real pages (phase 7, but

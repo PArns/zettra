@@ -32,6 +32,26 @@ Works without any GPU or model: every feature above has a deterministic fallback
 (local or Claude) make enrichment and answers smarter. Next: PDF OCR tier, mail/calendar sync,
 cases, version diff, canvas — see design doc §15 and §18.
 
+### Mail, calendars and Google
+
+Under **Verbindungen** you connect any number of IMAP mailboxes, ICS/webcal subscriptions, CalDAV
+calendars and Google accounts (Gmail + Google Calendar via API, OAuth with PKCE). Each account can be
+bound to a life domain with a strength: *Immer* (always — decides alone), *Meistens* (strong hint),
+*Eher* (weak hint), *Keine Angabe*. Passwords and refresh tokens are stored encrypted
+(`ZETTRA_SECRET_KEY` or a generated `DATA_DIR/secret.key`); Zettra only reads. Meeting notes, photos
+and recordings are linked to the calendar event they belong to.
+
+For Google, create an OAuth client (web application) in the Google Cloud Console with the redirect
+URI shown in the super admin (`$PUBLIC_URL/api/oauth/google/callback`), enable the Gmail API and the
+Google Calendar API, and enter client ID + secret in the super admin.
+
+### Super admin
+
+Set `ZETTRA_ADMIN_TOKEN` and open `/admin`: all tenants with usage and cost, the Anthropic key
+(stored encrypted), the Claude model per purpose (default Claude Haiku 5.5), global and per-tenant
+monthly budgets (when reached, Jarvis continues with local models/rules), per-tenant AI policy and the
+Google OAuth app.
+
 ### Connect an agent via MCP
 
 Set `MCP_TOKEN` and point any MCP client with streamable-HTTP support at `http://<host>:4000/mcp`
@@ -73,8 +93,15 @@ vLLM, Whisper via speaches):
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
 ```
 
-> The compose files were written for this phase but not yet run against a Docker daemon;
-> the stack below (local Postgres + Node) is what the tests and screenshots were produced with.
+The image and `docker-compose.yml` (pgvector/pgvector:pg18) are tested end-to-end: migrations,
+upload, watched folder, search, tasks, super admin and MCP. Behind a TLS-inspecting proxy pass its CA
+as an optional build secret:
+
+```bash
+docker build --secret id=extra_ca,src=/path/to/proxy-ca.pem -t zettra .
+```
+
+The GPU overlay (`docker-compose.gpu.yml`) has not been run here (no GPU in the build environment).
 
 ## Local development
 
