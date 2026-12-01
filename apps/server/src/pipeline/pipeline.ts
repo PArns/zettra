@@ -21,6 +21,8 @@ import { applyEnrichment } from './apply.js';
 import { applyGraph } from './graph.js';
 import { assignCases } from '../services/cases.js';
 import { linkNotesForEvent } from './meetings.js';
+import { speakerStep, type MeetingRecordingProps } from './speakers.js';
+import { meetingNoteText } from '../services/meetings.js';
 import { upsertEvents } from '../connectors/calendar.js';
 import { classifyDomain } from '../services/domains.js';
 import { sql } from 'kysely';
@@ -158,6 +160,21 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
       if (extract.archive?.length) await applyArchive(ctx, actor, nodeId, extract.archive);
     }
   }
+
+  // ---- meetings: who said what in a recording; the typed paragraphs of a meeting note ---------
+  const meeting = node.props as MeetingRecordingProps & { meetingNote?: boolean };
+  if (meeting.meeting && node.blob_sha256 && extractionId) {
+    const out = (extract?.output ??
+      (await withTenant(ctx.db, tenantId, (tx) => tx.selectFrom('extraction').select('output').where('id', '=', extractionId!).executeTakeFirst()))?.output) as
+      | { segments?: Array<{ start: number; end: number; text: string }> }
+      | undefined;
+    if (out?.segments?.length) {
+      const r = await speakerStep(ctx, actor, { id: nodeId, blob_sha256: node.blob_sha256, original_name: node.original_name, props: meeting }, { extractionId, segments: out.segments }, report, force);
+      pages = r.pages;
+      outcome.steps.push({ step: 'speakers', status: 'succeeded', note: r.note });
+    }
+  }
+  if (meeting.meetingNote && !node.blob_sha256) pages = [{ text: await withTenant(ctx.db, tenantId, (tx) => meetingNoteText(tx, nodeId)) }];
 
   // ---- e-mail: spam / bulk / normal, then sender, recipients and attachments ---------------
   let mailClass: MailClass | undefined;

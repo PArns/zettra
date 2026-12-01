@@ -2,6 +2,19 @@ import { calendarView } from '../services/calendar-view.js';
 import { listMemories, recall, remember, setReview, updateMemory } from '../services/memory.js';
 import { assignCases, CASE_EDGES, createCase, getCase, listCases, rebuildCases, setCaseMember, updateCase } from '../services/cases.js';
 import { messages } from '../i18n.js';
+import {
+  addMarks,
+  addRecording,
+  answerQuestion,
+  correctUtterance,
+  createMeeting,
+  deleteVoiceprint,
+  getMeeting,
+  listQuestions,
+  meetingSettings,
+  personStatements,
+  setSpeakerRecognition,
+} from '../services/meetings.js';
 import { setMailClass } from '../services/mail.js';
 import { thumbnail } from '../services/thumbs.js';
 import {
@@ -22,7 +35,7 @@ import {
   setupRequired,
   type SessionUser,
 } from '../services/auth.js';
-import { builtinTitle, EDGE_KINDS, guessMemoryKind, MAIL_CLASSES, resolveLocale, type Locale } from '@zettra/core';
+import { builtinTitle, EDGE_KINDS, fmtDay, guessMemoryKind, MAIL_CLASSES, resolveLocale, type Locale } from '@zettra/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { getConnInfo } from '@hono/node-server/conninfo';
@@ -90,6 +103,16 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const r = schema.safeParse(value);
   if (!r.success) throw new HttpError(400, r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
   return r.data;
+}
+
+/** One `bytes=` range (multi-range requests get the whole file, which RFC 9110 allows). */
+export function byteRange(header: string | undefined, size: number): { start: number; end: number } | 'unsatisfiable' | undefined {
+  const m = header ? /^bytes=(\d*)-(\d*)$/.exec(header.trim()) : null;
+  if (!m || (!m[1] && !m[2])) return undefined;
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  if (start > end || start >= size) return 'unsatisfiable';
+  return { start, end };
 }
 
 /** Content types a browser could execute; served as downloads in a sandbox only. */
@@ -644,14 +667,20 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const mime = risky ? 'application/octet-stream' : (node.mime ?? 'application/octet-stream');
     const active = risky || ACTIVE_CONTENT.test(mime);
     const name = encodeURIComponent(node.original_name ?? 'file');
-    return c.body(new Uint8Array(bytes), 200, {
+    const headers = {
       'content-type': risky ? 'application/octet-stream' : active ? 'text/plain; charset=utf-8' : mime,
       'content-disposition': `${active ? 'attachment' : 'inline'}; filename*=UTF-8''${name}`,
       'x-content-type-options': 'nosniff',
       // Sandbox everything except formats the browser renders natively (its PDF viewer needs plugins).
       ...(/^(application\/pdf|image\/(png|jpe?g|gif|webp|avif)|audio\/|video\/)/i.test(mime) ? {} : { 'content-security-policy': 'sandbox' }),
       'cache-control': 'private, max-age=31536000, immutable',
-    });
+      'accept-ranges': 'bytes',
+    };
+    // Single byte ranges, so audio/video can seek (speaker snippets play as #t=start,end).
+    const range = byteRange(c.req.header('range'), bytes.length);
+    if (range === 'unsatisfiable') return c.body(null, 416, { 'content-range': `bytes */${bytes.length}` });
+    if (range) return c.body(new Uint8Array(bytes.subarray(range.start, range.end + 1)), 206, { ...headers, 'content-range': `bytes ${range.start}-${range.end}/${bytes.length}` });
+    return c.body(new Uint8Array(bytes), 200, headers);
   });
 
   app.get('/api/nodes/:id/thumb', async (c) => {
@@ -862,6 +891,86 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   app.get('/api/topics', async (c) => {
     const l = loc(c);
     return c.json((await listTopics(ctx, actor)).map((t) => ({ ...t, title: builtinTitle(t.key, t.title, l) ?? t.title })));
+  });
+
+  // ---- Meetings ----------------------------------------------------------------------------
+  app.post('/api/meetings', async (c) => {
+    const input = parse(z.object({ title: z.string().min(1).max(300).optional(), eventId: uuid.optional() }), await c.req.json().catch(() => ({})));
+    const title = input.title ?? messages(loc(c)).meetingOn(fmtDay(new Date().toISOString(), loc(c)));
+    const r = await createMeeting(ctx, actor, { title, ...(input.eventId ? { eventId: input.eventId } : {}) });
+    if (!r) throw new HttpError(404, 'event not found');
+    return c.json(r, 201);
+  });
+  app.post('/api/meetings/:noteId/recording', async (c) => {
+    const noteId = parse(uuid, c.req.param('noteId'));
+    const body = await c.req.parseBody();
+    const file = body.file;
+    if (!file || typeof file === 'string') throw new HttpError(400, 'no audio in field "file"');
+    if (file.size > ctx.config.MAX_UPLOAD_MB * 1024 * 1024) throw new HttpError(413, `recording exceeds ${ctx.config.MAX_UPLOAD_MB} MB`);
+    const startedAt = parse(z.iso.datetime({ offset: true }), typeof body.started_at === 'string' ? body.started_at : undefined);
+    const r = await addRecording(ctx, actor, noteId, { bytes: new Uint8Array(await file.arrayBuffer()), filename: file.name || 'recording.webm', ...(file.type ? { mime: file.type } : {}), startedAt });
+    if (!r) throw new HttpError(404, 'meeting note not found');
+    return c.json(r, 201);
+  });
+  const point = z.tuple([z.number(), z.number(), z.number().min(0).max(1), z.number().min(0)]); // x, y, pressure, ms since stroke start
+  const markSchema = z.discriminatedUnion('kind', [
+    z.object({
+      id: uuid.optional(),
+      kind: z.literal('stroke'),
+      t: z.number().min(0).max(86_400),
+      page: z.number().int().min(1).max(1000).optional(),
+      payload: z.object({ points: z.array(point).min(1).max(5000), color: z.string().regex(/^#[0-9a-fA-F]{3,8}$/), width: z.number().min(0.1).max(100), tool: z.enum(['pen', 'highlighter']).optional() }),
+    }),
+    z.object({
+      id: uuid.optional(),
+      kind: z.literal('text'),
+      t: z.number().min(0).max(86_400),
+      page: z.number().int().min(1).max(1000).optional(),
+      payload: z.object({ text: z.string().min(1).max(20_000) }),
+    }),
+  ]);
+  app.post('/api/meetings/:noteId/marks', async (c) => {
+    const noteId = parse(uuid, c.req.param('noteId'));
+    const input = parse(z.object({ marks: z.array(markSchema).max(500) }), await c.req.json());
+    const r = await addMarks(ctx, actor, noteId, input.marks);
+    if (!r) throw new HttpError(404, 'meeting note not found');
+    return c.json(r, 201);
+  });
+  app.get('/api/meetings/:noteId', async (c) => {
+    const m = await getMeeting(ctx, actor, parse(uuid, c.req.param('noteId')));
+    if (!m) throw new HttpError(404, 'meeting note not found');
+    return c.json(m);
+  });
+  app.get('/api/speaker-questions', async (c) => c.json(await listQuestions(ctx, actor)));
+  app.post('/api/speaker-questions/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const answer = parse(
+      z.union([z.object({ personId: uuid }), z.object({ newPerson: z.object({ name: z.string().trim().min(1).max(200) }) }), z.object({ skip: z.literal(true) })]),
+      await c.req.json(),
+    );
+    const r = await answerQuestion(ctx, actor, id, answer);
+    if (r === 'not_found') throw new HttpError(404, 'no open question');
+    if (r === 'bad_person') throw new HttpError(400, 'unknown person');
+    return c.json(r);
+  });
+  app.patch('/api/utterances/:id', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ personId: uuid.nullable() }), await c.req.json());
+    const r = await correctUtterance(ctx, actor, id, input.personId);
+    if (r === 'not_found') throw new HttpError(404, 'utterance not found');
+    if (r === 'bad_person') throw new HttpError(400, 'unknown person');
+    return c.json({ ok: true });
+  });
+  app.get('/api/people/:id/statements', async (c) => {
+    const limit = parse(z.coerce.number().int().min(1).max(1000).default(200), c.req.query('limit'));
+    return c.json(await personStatements(ctx, actor, parse(uuid, c.req.param('id')), limit));
+  });
+  app.delete('/api/people/:id/voiceprint', async (c) => c.json({ deleted: await deleteVoiceprint(ctx, actor, parse(uuid, c.req.param('id'))) }));
+  app.get('/api/settings/meetings', async (c) => c.json(await meetingSettings(ctx, actor)));
+  app.put('/api/settings/meetings', async (c) => {
+    const input = parse(z.object({ speakerRecognition: z.boolean() }), await c.req.json());
+    await setSpeakerRecognition(ctx, actor, input.speakerRecognition);
+    return c.json(await meetingSettings(ctx, actor));
   });
 
   // ---- Debug -----------------------------------------------------------------------------

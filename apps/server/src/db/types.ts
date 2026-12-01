@@ -237,6 +237,62 @@ export interface AccountTable {
   created_at: DefaultTimestamp;
 }
 
+export interface UtteranceTable {
+  id: string;
+  tenant_id: string;
+  recording_id: string;
+  ord: number;
+  start_s: number;
+  end_s: number;
+  text: string;
+  speaker_label: string | null;
+  person_id: string | null;
+  origin: Generated<string>;
+  review: Generated<string>;
+  confidence: Generated<number>;
+  extraction_id: string | null;
+  created_at: DefaultTimestamp;
+  updated_at: DefaultTimestamp;
+}
+
+export interface VoiceprintTable {
+  person_id: string;
+  tenant_id: string;
+  embedding: number[];
+  samples: Generated<number>;
+  seconds: Generated<number>;
+  created_at: DefaultTimestamp;
+  updated_at: DefaultTimestamp;
+}
+
+export interface NoteMarkTable {
+  id: string;
+  tenant_id: string;
+  note_id: string;
+  kind: 'stroke' | 'text';
+  t: number;
+  page: Generated<number>;
+  payload: Json;
+  created_at: DefaultTimestamp;
+}
+
+export interface SpeakerQuestionTable {
+  id: string;
+  tenant_id: string;
+  recording_id: string;
+  speaker_label: string;
+  snippet_start: number;
+  snippet_end: number;
+  candidates: JsonDefault;
+  embedding: number[] | null;
+  seconds: Generated<number>;
+  status: Generated<'open' | 'answered' | 'skipped'>;
+  answer_person_id: string | null;
+  answered_by: 'user' | 'auto' | null;
+  created_at: DefaultTimestamp;
+  answered_at: Timestamp | null;
+}
+
 export interface DB {
   tenant: TenantTable;
   app_user: AppUserTable;
@@ -255,4 +311,8 @@ export interface DB {
   session: SessionTable;
   auth_token: AuthTokenTable;
   zia_memory: ZiaMemoryTable;
+  utterance: UtteranceTable;
+  voiceprint: VoiceprintTable;
+  note_mark: NoteMarkTable;
+  speaker_question: SpeakerQuestionTable;
 }

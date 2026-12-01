@@ -11,7 +11,7 @@ import { ClaudeClient } from './claude.js';
  * SPEC-GAP: cloud providers (Claude) as opt-in backends with `cloud_allowed` policy.
  */
 
-export type ModelRole = 'llm' | 'embed' | 'ocr' | 'asr';
+export type ModelRole = 'llm' | 'embed' | 'ocr' | 'asr' | 'diarize';
 export type PrivacyPolicy = 'local_only' | 'cloud_allowed';
 export type ProviderLocality = 'local' | 'cloud';
 
@@ -69,6 +69,7 @@ export class ModelRouter {
       embed: ep(config.EMBED_URL, config.EMBED_MODEL),
       ocr: ep(config.OCR_URL, config.OCR_MODEL),
       asr: ep(config.ASR_URL, config.ASR_MODEL),
+      diarize: ep(config.DIARIZE_URL, config.DIARIZE_MODEL),
     };
   }
 
@@ -334,6 +335,49 @@ export class ModelRouter {
       return { value: { text: String(data?.text ?? ''), language: data?.language, segments } };
     });
   }
+
+  /**
+   * Speaker diarization + one embedding per speaker. Voices are biometric data, so this is always
+   * routed under `local_only`, whatever the caller's policy (invariant 8).
+   */
+  async diarize(audio: Uint8Array, filename: string, opts: { purpose: string; report?: ModelCallReporter }): Promise<Diarization> {
+    return this.call('diarize', opts.purpose, 'local_only', opts.report, async (e) => {
+      const form = new FormData();
+      form.append('file', new Blob([Buffer.from(audio)]), filename);
+      form.append('model', e.model);
+      const res = await this.fetchImpl(`${e.url}/diarize`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${this.config.MODEL_API_KEY}` },
+        body: form,
+        signal: AbortSignal.timeout(3_600_000),
+      });
+      if (!res.ok) throw new Error(`diarize HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+      return { value: parseDiarization(await res.json()) };
+    });
+  }
+}
+
+export interface Diarization {
+  segments: Array<{ start: number; end: number; speaker: string }>;
+  /** One L2-normalised speaker embedding per diarization label. */
+  embeddings: Record<string, number[]>;
+}
+
+/** Validates a diarizer response and re-normalises the embeddings (cosine needs unit vectors). */
+export function parseDiarization(data: any): Diarization {
+  if (!Array.isArray(data?.segments) || typeof data?.embeddings !== 'object' || data.embeddings === null) throw new Error('diarizer returned no segments/embeddings');
+  const segments = data.segments
+    .map((s: any) => ({ start: Number(s.start), end: Number(s.end), speaker: String(s.speaker ?? '') }))
+    .filter((s: { start: number; end: number; speaker: string }) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start && s.speaker);
+  const embeddings: Record<string, number[]> = {};
+  for (const [label, v] of Object.entries(data.embeddings as Record<string, unknown>)) {
+    if (!Array.isArray(v) || v.length === 0 || v.length > 4096) continue;
+    const vec = v.map(Number);
+    if (!vec.every(Number.isFinite)) continue;
+    const norm = Math.sqrt(vec.reduce((s, x) => s + x * x, 0)) || 1;
+    embeddings[label] = vec.map((x) => x / norm);
+  }
+  return { segments, embeddings };
 }
 
 /** Accepts plain JSON or JSON wrapped in a Markdown fence / thinking preamble. */
