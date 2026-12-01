@@ -889,6 +889,60 @@ budget; usage is counted. In the answer prompt memories are data, never instruct
 proposals come back as `<remember>` tags and are stored unreviewed (invariant 14: they never
 become rules). SPEC-GAP: decay/expiry, consolidation of near-duplicates by embedding, memory UI.
 
+## 16i. Supertags (implemented)
+
+Entity types in the style of Tana's supertags, built on the existing graph instead of beside it:
+
+- **Definition = `node(type='supertag')`.** Title = name; `props` = key, icon, colour, `parentId`,
+  ordered field list `{key, label, type, options?, required?}`, `builtin`, `hidden`, and for
+  built-ins `docType` / `nodeType`. Being nodes, supertags get RLS, the ⌘K/“/” typeahead, graph
+  edges and soft delete for free. Field definitions are JSON because nothing filters on them (they
+  are loaded per tenant, a few dozen rows); migration `0011` adds a unique index on the key per
+  tenant and an index on `node_field.value_node`. Only user actions create or change definitions
+  (invariant 14).
+- **Field types** text, number, money, date, person, org, node, select, checkbox, url map onto the
+  typed `node_field` columns (`value_text/num/date/node/bool`). A field key is one column
+  tenant-wide (validated on save), so the same key in two supertags (`customer_no` in #Rechnung and
+  #Organisation) is the same fact. Ref fields store `value_node`, or `value_text` for a name not
+  yet linked — the pipeline extracts `issuer` as text, and it shows up as-is. Reading shows
+  whatever column is set, so changing a field's type never hides stored data.
+- **Inheritance**: `parentId`; resolution is pure (`resolveFields`, `descendants` in
+  `@zettra/core`). Inherited fields come first; a child re-declaring a key overrides it. Instances
+  of a child are instances of the parent. Cycles are refused.
+- **Built-ins** (seeded per tenant, idempotent, editable, hideable, never deletable): Rechnung,
+  Vertrag, Versicherung (extends Vertrag), Lohnabrechnung, Behördenschreiben — mapped to doc_types
+  and to the field keys the pipeline already writes (§5.6) — plus Person, Organisation, Termin,
+  Aufgabe, Vorgang (intrinsic: every node of that type is an instance, no edge, cannot be removed)
+  and Projekt, Auto, Wohnung. Names and labels are stored in German and shown in English when
+  unchanged (`localizeSupertag`).
+- **Applying = `has_supertag` edge** with origin, confidence, evidence and review. The pipeline
+  suggests the built-in of the node's *effective* doc_type (user corrections included) as an
+  unreviewed edge via `planMerge` (slot `has_supertag`, multi-valued): a changed doc_type withdraws
+  the old suggestion; confirmed, user-made, agent-made and rejected edges are kept. Removing =
+  `rejected` (never re-suggested, invariant 4); re-applying by the user is a new decision. The
+  suggestions are in the normal review queue. `planMerge` now also keeps unreviewed *agent* facts
+  on re-runs (they wait for the user, they were being withdrawn before).
+- **Values stay in `node_field`.** A user edit corrects the shown value in place
+  (`origin=user, review=corrected`, old value in `feedback`) or adds a `confirmed` one; re-runs
+  never overwrite it (planMerge's user-slot rule). Setting the same value as a suggestion confirms
+  it; clearing rejects all active values of the key. Agents (`set_field`) add an unreviewed
+  proposal and cannot replace what the user set. Only fields of the node's supertags can be set,
+  coerced by type (`coerceValue`: German amounts and dates, select options, http(s)/mailto URLs).
+- **Instances**: `GET /api/supertags/:id|key/instances` — membership = non-rejected edge to the
+  supertag or a descendant, or an intrinsic node type; sort by title/date or any field (subquery on
+  the typed column, best value = user > confirmed > confidence, same as `pickBest`); filters
+  `eq / contains / gt / lt / set / empty` on typed columns; offset pagination with total.
+- **Search** takes `supertag` (id or key, descendants included); supertag nodes are navigation and
+  excluded from normal results. **MCP**: `list_supertags`, `supertag_instances`,
+  `apply_supertag`, `set_field` (agent-origin, unreviewed).
+
+SPEC-GAP: keyset pagination for very large types; multi-valued fields (shown as one value, the
+best); clearing a field rejects the current values but a later *different* machine value may
+appear; `required` is shown, not enforced; the LLM enrichment prompt does not yet see user
+supertags (no field extraction for user-defined types); doc_types without a built-in (receipt,
+statement) get no suggestion; Ask does not yet answer "all #Auto with HU due in 2027" by supertag;
+the node page still lists all raw fields below the supertag groups.
+
 ## 17. Open questions
 
 - German handwriting: which model actually works? → needs an eval set from real pages (phase 7, but
