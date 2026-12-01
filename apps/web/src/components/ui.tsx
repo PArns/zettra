@@ -14,7 +14,8 @@ import {
   User,
   type LucideIcon,
 } from 'lucide-react';
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Ellipsis } from 'lucide-react';
 import { useI18n, useT, LOCALES, type Locale } from '../i18n';
 
 export function iconFor(type: string, contentKind?: string | null): LucideIcon {
@@ -85,8 +86,8 @@ export function BrandMark({ className = 'brand-mark' }: { className?: string }) 
 }
 
 /**
- * The living background behind the glass: slow turquoise and blue light under a fine dot grid.
- * Purely decorative; motion stops under prefers-reduced-motion.
+ * The living background behind the frosted glass: three turquoise and blue colour fields under a
+ * strong gaussian blur. Purely decorative; motion stops under prefers-reduced-motion.
  */
 export function Ambient() {
   return (
@@ -94,8 +95,6 @@ export function Ambient() {
       <span />
       <span />
       <span />
-      <span />
-      <i />
     </div>
   );
 }
@@ -158,6 +157,100 @@ export function LanguageSwitch() {
   );
 }
 
+/** A number that ticks up to its value (or snaps there under reduced motion). */
+export function CountUp({ value, format = String, ms = 700 }: { value: number; format?: (n: number) => string; ms?: number }) {
+  const [shown, setShown] = useState(value);
+  const from = useRef(0);
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setShown(value);
+      return;
+    }
+    const start = performance.now();
+    const a = from.current;
+    let raf = 0;
+    const step = (now: number) => {
+      const p = Math.min(1, (now - start) / ms);
+      const eased = 1 - (1 - p) ** 3;
+      setShown(a + (value - a) * eased);
+      if (p < 1) raf = requestAnimationFrame(step);
+      else from.current = value;
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value, ms]);
+  return <>{format(Math.round(shown * 100) / 100)}</>;
+}
+
+/**
+ * Optimistic removal with an exit animation: `remove(id)` marks a row as leaving (it plays the
+ * `.leaving` animation), then hides it; `restore(id)` brings it back after an error.
+ */
+export function useLeaving(ms = 220) {
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const remove = useCallback(
+    (id: string) => {
+      const quick = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      setLeaving((s) => new Set(s).add(id));
+      setTimeout(() => setGone((s) => new Set(s).add(id)), quick ? 0 : ms);
+    },
+    [ms],
+  );
+  const restore = useCallback((id: string) => {
+    const drop = (s: ReadonlySet<string>) => {
+      const next = new Set(s);
+      next.delete(id);
+      return next;
+    };
+    setLeaving(drop);
+    setGone(drop);
+  }, []);
+  return { leaving, gone, remove, restore };
+}
+
+/** Rarely used actions behind a "…" button, so the visible row keeps only what matters. */
+export function MoreMenu({ items }: { items: Array<{ icon: LucideIcon; label: string; onSelect: () => void }> }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  return (
+    <div className="menu-wrap" ref={ref}>
+      <button type="button" className="icon-btn" aria-label={t('common.moreActions')} title={t('common.moreActions')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <Ellipsis />
+      </button>
+      {open && (
+        <div className="menu menu-icons" role="menu">
+          {items.map(({ icon: Icon, label, onSelect }) => (
+            <button
+              key={label}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onSelect();
+              }}
+            >
+              <Icon /> {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** A page-shaped placeholder while the first data loads: title, a line and a few rows. */
 export function PageSkeleton() {
   const t = useT();
@@ -175,23 +268,48 @@ export function PageSkeleton() {
 }
 
 // ---- Toasts -------------------------------------------------------------------------------
-type Toast = { id: number; text: string };
-const ToastContext = createContext<(text: string) => void>(() => {});
+/** An optional button in a toast, e.g. "Öffnen" after saving a note. */
+export type ToastAction = { label: string; run: () => void };
+type Toast = { id: number; text: string; action?: ToastAction; leaving?: boolean };
+const ToastContext = createContext<(text: string, action?: ToastAction) => void>(() => {});
+/** Toasts stay a little longer when they offer an action. */
+const TOAST_MS = 3500;
+const TOAST_ACTION_MS = 6000;
+const TOAST_EXIT_MS = 220;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const push = useCallback((text: string) => {
-    const id = Date.now() + Math.random();
-    setToasts((t) => [...t, { id, text }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3500);
+  const dismiss = useCallback((id: number) => {
+    setToasts((t) => t.map((x) => (x.id === id ? { ...x, leaving: true } : x)));
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), TOAST_EXIT_MS);
   }, []);
+  const push = useCallback(
+    (text: string, action?: ToastAction) => {
+      const id = Date.now() + Math.random();
+      setToasts((t) => [...t, { id, text, ...(action ? { action } : {}) }]);
+      setTimeout(() => dismiss(id), action ? TOAST_ACTION_MS : TOAST_MS);
+    },
+    [dismiss],
+  );
   return (
     <ToastContext.Provider value={push}>
       {children}
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className="toast">
-            {t.text}
+          <div key={t.id} className={`toast ${t.leaving ? 'leaving' : ''}`}>
+            <span className="toast-text">{t.text}</span>
+            {t.action && (
+              <button
+                type="button"
+                className="toast-action"
+                onClick={() => {
+                  t.action!.run();
+                  dismiss(t.id);
+                }}
+              >
+                {t.action.label}
+              </button>
+            )}
           </div>
         ))}
       </div>

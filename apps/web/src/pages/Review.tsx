@@ -3,7 +3,7 @@ import { ArrowRight, Check, ListChecks, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
-import { NodeIcon, PageHeader } from '../components/ui';
+import { NodeIcon, PageHeader, useLeaving } from '../components/ui';
 import { useT } from '../i18n';
 import { nodeDragProps } from '../lib/dnd';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue } from '../lib/format';
@@ -19,7 +19,7 @@ export function Review() {
   const q = useQuery({ queryKey: ['review'], queryFn: api.review, refetchInterval: 15_000 });
   const [sel, setSel] = useState(0);
   // Decided items leave the list at once; an error brings them back.
-  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const { leaving, gone, remove, restore } = useLeaving();
 
   const items = useMemo<Item[]>(() => {
     const d = q.data;
@@ -54,13 +54,8 @@ export function Review() {
   const decide = useMutation({
     mutationFn: ({ item, ok }: { item: Item; ok: boolean }) =>
       item.kind === 'edge' ? api.reviewEdge(item.id, ok ? 'confirmed' : 'rejected') : api.reviewField(item.id, ok ? 'confirmed' : 'rejected'),
-    onMutate: ({ item }) => setGone((g) => new Set(g).add(item.id)),
-    onError: (_e, { item }) =>
-      setGone((g) => {
-        const next = new Set(g);
-        next.delete(item.id);
-        return next;
-      }),
+    onMutate: ({ item }) => remove(item.id),
+    onError: (_e, { item }) => restore(item.id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['review'] });
       void qc.invalidateQueries({ queryKey: ['dashboard'] });
@@ -98,7 +93,7 @@ export function Review() {
       </PageHeader>
       <div className="rows panel review-list">
         {items.map((item, i) => (
-          <div key={`${item.kind}-${item.id}`} className={`row ${i === sel ? 'selected' : ''}`} onMouseEnter={() => setSel(i)}>
+          <div key={`${item.kind}-${item.id}`} className={`row ${i === sel ? 'selected' : ''} ${leaving.has(item.id) ? 'leaving' : ''}`} onMouseEnter={() => setSel(i)}>
             <NodeIcon type={item.nodeType} />
             <Link to={`/n/${item.nodeId}`} className="row-title review-node" {...nodeDragProps({ id: item.nodeId, type: item.nodeType, title: item.nodeTitle })}>
               {item.nodeTitle}

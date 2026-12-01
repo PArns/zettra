@@ -103,7 +103,7 @@ export function NewCaseButton({ nodeIds = [], className = 'btn primary' }: { nod
   );
 }
 
-function NewCaseDialog({ nodeIds, onClose }: { nodeIds: string[]; onClose: () => void }) {
+export function NewCaseDialog({ nodeIds, onClose }: { nodeIds: string[]; onClose: () => void }) {
   const t = useT();
   const navigate = useNavigate();
   const qc = useQueryClient();

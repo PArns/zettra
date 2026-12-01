@@ -1,0 +1,259 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Briefcase, Mic, Plus, StickyNote, Upload, type LucideIcon } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { api } from '../api';
+import { useT } from '../i18n';
+import { NewCaseDialog } from './cases';
+import { StatusPill, useToast } from './ui';
+
+type Mode = 'closed' | 'menu' | 'note' | 'upload';
+
+/** True while the user is typing somewhere or a dialog is open: single-key shortcuts stay quiet. */
+function busyElsewhere(e: KeyboardEvent): boolean {
+  const el = e.target as HTMLElement | null;
+  const typing = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+  return !!typing || !!document.querySelector('[role="dialog"]');
+}
+
+/**
+ * The floating "+" in the bottom-right corner of every page: a quick note, an upload into the
+ * inbox, a new case and (soon) a meeting recording. "n" opens the note, Escape closes.
+ */
+export function Fab() {
+  const t = useT();
+  const [mode, setMode] = useState<Mode>('closed');
+  const [newCase, setNewCase] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && mode !== 'closed') setMode('closed');
+      else if (e.key === 'n' && !e.metaKey && !e.ctrlKey && !e.altKey && mode === 'closed' && !busyElsewhere(e)) {
+        e.preventDefault();
+        setMode('note');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mode]);
+
+  useEffect(() => {
+    if (mode === 'closed') return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setMode('closed');
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [mode]);
+
+  const open = mode !== 'closed';
+  return (
+    <div className={`fab-wrap ${open ? 'open' : ''}`} ref={ref}>
+      {open && (
+        <div className="fab-sheet" role="dialog" aria-label={t('fab.label')}>
+          {mode === 'menu' && (
+            <div className="fab-menu" role="menu">
+              <FabItem i={0} icon={StickyNote} label={t('fab.note')} desc={t('fab.noteDesc')} kbd="N" onClick={() => setMode('note')} />
+              <FabItem i={1} icon={Upload} label={t('fab.upload')} desc={t('fab.uploadDesc')} onClick={() => setMode('upload')} />
+              <FabItem
+                i={2}
+                icon={Briefcase}
+                label={t('fab.case')}
+                desc={t('fab.caseDesc')}
+                onClick={() => {
+                  setMode('closed');
+                  setNewCase(true);
+                }}
+              />
+              {/* The recording entry: once meetings exist, a red dot and a live timer go in `.fab-item-aside`. */}
+              <FabItem
+                i={3}
+                icon={Mic}
+                label={t('fab.meeting')}
+                desc={t('fab.meetingDesc')}
+                aside={<span className="fab-soon">{t('fab.soon')}</span>}
+                onClick={() => {
+                  setMode('closed');
+                  navigate('/meeting/new');
+                }}
+              />
+              {/* SPEC-GAP: "Merk dir …" (Zia memory) goes here once `api.memory` (POST /api/memory {text}) exists. */}
+            </div>
+          )}
+          {mode === 'note' && <QuickNote onBack={() => setMode('menu')} onDone={() => setMode('closed')} />}
+          {mode === 'upload' && <QuickUpload onBack={() => setMode('menu')} />}
+        </div>
+      )}
+      <button
+        type="button"
+        className="fab"
+        aria-label={t('fab.label')}
+        title={t('fab.label')}
+        aria-expanded={open}
+        onClick={() => setMode((m) => (m === 'closed' ? 'menu' : 'closed'))}
+      >
+        <Plus />
+      </button>
+      {newCase && <NewCaseDialog nodeIds={[]} onClose={() => setNewCase(false)} />}
+    </div>
+  );
+}
+
+function FabItem({ i, icon: Icon, label, desc, kbd, aside, onClick }: { i: number; icon: LucideIcon; label: string; desc: string; kbd?: string; aside?: React.ReactNode; onClick: () => void }) {
+  return (
+    <button type="button" role="menuitem" className="fab-item" style={{ '--i': i } as React.CSSProperties} onClick={onClick}>
+      <span className="fab-item-ico">
+        <Icon />
+      </span>
+      <span className="fab-item-text">
+        <b>{label}</b>
+        <small>{desc}</small>
+      </span>
+      <span className="fab-item-aside">{aside ?? (kbd && <span className="kbd">{kbd}</span>)}</span>
+    </button>
+  );
+}
+
+function SheetHead({ title, onBack }: { title: string; onBack: () => void }) {
+  const t = useT();
+  return (
+    <div className="fab-head">
+      <button type="button" className="icon-btn" aria-label={t('fab.back')} title={t('fab.back')} onClick={onBack}>
+        <ArrowLeft />
+      </button>
+      <b>{title}</b>
+    </div>
+  );
+}
+
+function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void }) {
+  const t = useT();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [text, setText] = useState('');
+  const save = useMutation({
+    mutationFn: () => api.note(text),
+    onSuccess: (r) => {
+      toast(t('fab.noteSaved'), { label: t('fab.openItem'), run: () => navigate(`/n/${r.nodeId}`) });
+      void qc.invalidateQueries();
+      onDone();
+    },
+    onError: (e) => toast(t('common.error', { message: (e as Error).message })),
+  });
+  const submit = () => text.trim() && !save.isPending && save.mutate();
+  return (
+    <form
+      className="fab-panel"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <SheetHead title={t('fab.note')} onBack={onBack} />
+      <textarea
+        className="field fab-note"
+        autoFocus
+        rows={5}
+        value={text}
+        placeholder={t('fab.notePlaceholder')}
+        aria-label={t('fab.note')}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault();
+            submit();
+          }
+        }}
+      />
+      <div className="fab-foot">
+        <span className="faint">{t('fab.saveHint')}</span>
+        <button type="submit" className="btn primary" disabled={!text.trim() || save.isPending}>
+          {t('fab.save')}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function QuickUpload({ onBack }: { onBack: () => void }) {
+  const t = useT();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const input = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  const upload = useMutation({
+    mutationFn: (files: File[]) => api.upload(files),
+    onSuccess: () => void qc.invalidateQueries(),
+    onError: (e) => toast(t('common.error', { message: (e as Error).message })),
+  });
+  const results = upload.data?.results ?? [];
+  // Live status of what was just uploaded, polled only while something is still being processed.
+  const status = useQuery({
+    queryKey: ['fab-upload', results.map((r) => r.nodeId)],
+    queryFn: () => Promise.all(results.map((r) => api.node(r.nodeId))),
+    enabled: results.length > 0,
+    refetchInterval: (q) => (q.state.data?.some((d) => d.node.status === 'ingesting') ? 1200 : false),
+  });
+  const send = (files: File[]) => files.length && upload.mutate(files);
+  return (
+    <div className="fab-panel">
+      <SheetHead title={t('fab.upload')} onBack={onBack} />
+      <div
+        className={`fab-drop ${over ? 'over' : ''}`}
+        role="button"
+        tabIndex={0}
+        onClick={() => input.current?.click()}
+        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && input.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          // The sheet takes the drop itself, so the global inbox drop does not upload it twice.
+          e.preventDefault();
+          e.stopPropagation();
+          setOver(false);
+          send([...e.dataTransfer.files]);
+        }}
+      >
+        <Upload />
+        <span>{upload.isPending ? t('fab.uploading') : t('fab.uploadDesc')}</span>
+        <input
+          ref={input}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            send([...(e.target.files ?? [])]);
+            e.target.value = '';
+          }}
+        />
+      </div>
+      {upload.isPending && <div className="fab-progress" aria-hidden="true" />}
+      {results.length > 0 && (
+        <div className="fab-results">
+          <small className="faint">{t('fab.uploaded', { count: results.length })}</small>
+          {results.map((r) => {
+            const d = status.data?.find((x) => x.node.id === r.nodeId);
+            return (
+              <button key={r.nodeId} type="button" className="row" onClick={() => navigate(`/n/${r.nodeId}`)}>
+                <span className="row-title">{r.filename}</span>
+                {r.duplicate ? <span className="faint">{t('fab.duplicate')}</span> : d && <StatusPill status={d.node.status} />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <div className="fab-foot">
+        <span />
+        <button type="button" className="btn" onClick={() => input.current?.click()}>
+          {t('fab.pick')}
+        </button>
+      </div>
+    </div>
+  );
+}

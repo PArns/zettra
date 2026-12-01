@@ -224,7 +224,6 @@ function CaseView({ c }: { c: CaseDetail }) {
               ))}
             </div>
           </section>
-          <p className="side-hint">{t('cases.pageDropHint')}</p>
           <CaseStatusChip status={c.status} source={c.statusSource} />
         </aside>
       </div>

@@ -19,12 +19,16 @@ const STAT_KEYS = {
   removed: 'connections.account.stats.removed',
 } as const;
 
-const MODES: Array<{ key: DomainMode; label: MessageKey; hint: MessageKey }> = [
-  { key: 'always', label: 'connections.modes.always', hint: 'connections.modes.alwaysHint' },
-  { key: 'mostly', label: 'connections.modes.mostly', hint: 'connections.modes.mostlyHint' },
-  { key: 'sometimes', label: 'connections.modes.sometimes', hint: 'connections.modes.sometimesHint' },
-  { key: 'none', label: 'connections.modes.none', hint: 'connections.modes.noneHint' },
+/** The strength applies to all chosen domains; with several, "Immer" means "one of these". */
+const MODES: Array<{ key: DomainMode; label: MessageKey; hint: MessageKey; hintMulti: MessageKey }> = [
+  { key: 'always', label: 'connections.modes.always', hint: 'connections.modes.alwaysHint', hintMulti: 'connections.modes.alwaysHintMulti' },
+  { key: 'mostly', label: 'connections.modes.mostly', hint: 'connections.modes.mostlyHint', hintMulti: 'connections.modes.mostlyHintMulti' },
+  { key: 'sometimes', label: 'connections.modes.sometimes', hint: 'connections.modes.sometimesHint', hintMulti: 'connections.modes.sometimesHintMulti' },
+  { key: 'none', label: 'connections.modes.none', hint: 'connections.modes.noneHint', hintMulti: 'connections.modes.noneHint' },
 ];
+
+/** An account's domains, falling back to the single `domain` older servers send. */
+const accountDomains = (a: Account): string[] => a.domains ?? (a.domain ? [a.domain] : []);
 
 const KIND_LABEL = {
   imap: 'connections.kinds.imap',
@@ -33,31 +37,37 @@ const KIND_LABEL = {
   google: 'connections.kinds.google',
 } as const satisfies Record<string, MessageKey>;
 
-function DomainPicker({ domain, mode, onChange }: { domain: string | null; mode: DomainMode; onChange: (domain: string | null, mode: DomainMode) => void }) {
+/** Which domains an account feeds (several allowed: a family mailbox can be Privat, Familie and Verein). */
+function DomainPicker({ value, mode, onChange }: { value: string[]; mode: DomainMode; onChange: (domains: string[], mode: DomainMode) => void }) {
   const { domains } = useDomain();
   const t = useT();
+  const toggle = (key: string) => onChange(value.includes(key) ? value.filter((k) => k !== key) : [...value, key], mode);
+  const current = MODES.find((m) => m.key === mode);
   return (
     <div className="conn-domain">
-      <div className="seg">
-        <button className={!domain ? 'on strong' : ''} onClick={() => onChange(null, mode)}>
+      <div className="seg" role="group" aria-label={t('connections.domainOfAccount')}>
+        <button type="button" className={value.length === 0 ? 'on strong' : ''} aria-pressed={value.length === 0} onClick={() => onChange([], mode)}>
           {t('connections.noDomain')}
         </button>
-        {domains.map((d) => (
-          <button key={d.key} className={domain === d.key ? 'on' : ''} style={domain === d.key ? { background: domainColor(d.key), color: '#fff' } : undefined} onClick={() => onChange(d.key, mode)}>
-            {d.title}
-          </button>
-        ))}
+        {domains.map((d) => {
+          const on = value.includes(d.key);
+          return (
+            <button key={d.key} type="button" className={on ? 'on' : ''} aria-pressed={on} style={on ? { background: domainColor(d.key), color: '#fff' } : undefined} onClick={() => toggle(d.key)}>
+              {on && <Check size={13} />} {d.title}
+            </button>
+          );
+        })}
       </div>
-      {domain && (
+      {value.length > 0 && (
         <>
           <div className="seg">
             {MODES.map((m) => (
-              <button key={m.key} className={mode === m.key ? 'on strong' : ''} onClick={() => onChange(domain, m.key)}>
+              <button key={m.key} type="button" className={mode === m.key ? 'on strong' : ''} onClick={() => onChange(value, m.key)}>
                 {t(m.label)}
               </button>
             ))}
           </div>
-          <div className="faint" style={{ fontSize: 12 }}>{t(MODES.find((m) => m.key === mode)?.hint ?? 'connections.modes.noneHint')}</div>
+          <div className="faint" style={{ fontSize: 12 }}>{t(current ? (value.length > 1 ? current.hintMulti : current.hint) : 'connections.modes.noneHint')}</div>
         </>
       )}
     </div>
@@ -140,7 +150,7 @@ function AccountCard({ a }: { a: Account }) {
         )}
       </div>
       <div className="conn-label">{t('connections.domainOfAccount')}</div>
-      <DomainPicker domain={a.domain} mode={a.domainMode} onChange={(domain, domainMode) => update.mutate({ domain, domainMode })} />
+      <DomainPicker value={accountDomains(a)} mode={a.domainMode} onChange={(domains, domainMode) => update.mutate({ domains, domainMode })} />
     </div>
   );
 }
@@ -157,7 +167,7 @@ function AddAccount({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState('');
   const [url, setUrl] = useState('');
   const [sinceDays, setSinceDays] = useState(90);
-  const [domain, setDomain] = useState<string | null>(null);
+  const [domains, setDomains] = useState<string[]>([]);
   const [mode, setMode] = useState<DomainMode>('mostly');
   const [test, setTest] = useState<ConnectionTest | null>(null);
   const [folders, setFolders] = useState<string[]>(['INBOX']);
@@ -180,7 +190,7 @@ function AddAccount({ onDone }: { onDone: () => void }) {
       api.createAccount({
         kind,
         name: name || (kind === 'imap' ? user : t('connections.form.defaultCalendarName')),
-        ...(domain ? { domain } : {}),
+        ...(domains.length ? { domains } : {}),
         domainMode: mode,
         ...(kind !== 'ics' ? { password } : {}),
         config: config(),
@@ -276,7 +286,7 @@ function AddAccount({ onDone }: { onDone: () => void }) {
         </div>
       )}
       <div className="conn-label">{t('connections.domainOfAccount')}</div>
-      <DomainPicker domain={domain} mode={mode} onChange={(d, m) => { setDomain(d); setMode(m); }} />
+      <DomainPicker value={domains} mode={mode} onChange={(d, m) => { setDomains(d); setMode(m); }} />
       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14, flexWrap: 'wrap' }}>
         <button className="btn" onClick={onDone}>
           {t('common.cancel')}
@@ -295,11 +305,11 @@ function GoogleConnect() {
   const status = useQuery({ queryKey: ['google-status'], queryFn: api.googleStatus });
   const [mail, setMail] = useState(true);
   const [calendar, setCalendar] = useState(true);
-  const [domain, setDomain] = useState<string | null>(null);
+  const [domains, setDomains] = useState<string[]>([]);
   const [mode, setMode] = useState<DomainMode>('mostly');
   const toast = useToast();
   const start = useMutation({
-    mutationFn: () => api.googleStart({ mail, calendar, ...(domain ? { domain } : {}), domainMode: mode }),
+    mutationFn: () => api.googleStart({ mail, calendar, ...(domains.length ? { domains } : {}), domainMode: mode }),
     onSuccess: (r) => window.location.assign(r.url),
     onError: (e) => toast((e as Error).message),
   });
@@ -329,7 +339,7 @@ function GoogleConnect() {
         <label className="toggle"><input type="checkbox" checked={mail} onChange={(e) => setMail(e.target.checked)} /> {t('connections.account.gmail')}</label>
         <label className="toggle"><input type="checkbox" checked={calendar} onChange={(e) => setCalendar(e.target.checked)} /> {t('connections.account.calendar')}</label>
       </div>
-      <DomainPicker domain={domain} mode={mode} onChange={(d, m) => { setDomain(d); setMode(m); }} />
+      <DomainPicker value={domains} mode={mode} onChange={(d, m) => { setDomains(d); setMode(m); }} />
       <button className="btn primary" style={{ marginTop: 12 }} disabled={(!mail && !calendar) || start.isPending} onClick={() => start.mutate()}>
         {t('connections.google.signIn')}
       </button>

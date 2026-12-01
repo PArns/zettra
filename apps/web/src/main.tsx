@@ -2,7 +2,6 @@ import { MutationCache, QueryClient, QueryClientProvider, useQueryClient } from 
 import { StrictMode, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
-import '@fontsource-variable/fraunces/full.css';
 import '@fontsource-variable/geist/wght.css';
 import '@fontsource-variable/geist-mono/wght.css';
 import { AuthGate } from './components/AuthGate';
@@ -20,6 +19,7 @@ import { CasesPage } from './pages/CasesPage';
 import { CasePage } from './pages/CasePage';
 import { Connections } from './pages/Connections';
 import { AdminPage } from './pages/AdminPage';
+import { MeetingPage } from './pages/MeetingPage';
 import { NodePage } from './pages/NodePage';
 import { Review } from './pages/Review';
 import { SearchPage } from './pages/SearchPage';
@@ -75,6 +75,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/case/:id" element={<CasePage />} />
               <Route path="/connections" element={<Connections />} />
               <Route path="/admin" element={<AdminPage />} />
+              <Route path="/meeting/new" element={<MeetingPage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Shell>

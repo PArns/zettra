@@ -30,7 +30,7 @@ import { LinkPicker } from '../components/LinkPicker';
 import { NewCaseButton } from '../components/cases';
 import { VersionPanels } from '../components/VersionDiff';
 import { canPreview, DownloadLink, MailClassPanel, SecurityBanner } from '../components/MailSecurity';
-import { iconFor, NodeIcon, PageSkeleton, StatusPill, useToast } from '../components/ui';
+import { iconFor, MoreMenu, NodeIcon, PageSkeleton, StatusPill, useToast } from '../components/ui';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
 import { useT } from '../i18n';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, relativeTime, typeLabel } from '../lib/format';
@@ -82,9 +82,6 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
         </div>
       </header>
       <div className="node-actions">
-        <button type="button" className="btn ghost" onClick={() => fileInput.current?.click()}>
-          <Paperclip /> {t('node.attach')}
-        </button>
         <input
           ref={fileInput}
           type="file"
@@ -96,19 +93,21 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
             e.target.value = '';
           }}
         />
-        <button type="button" className="btn ghost" onClick={() => setLinking(true)}>
-          <Link2 /> {t('node.linkTo')}
-        </button>
-        <button type="button" className="btn ghost" onClick={() => navigate(`/map?n=${d.node.id}`)}>
-          <Network /> {t('node.openMap')}
-        </button>
         <button type="button" className="btn ghost" onClick={() => navigate(`/?ask=${encodeURIComponent(t('dnd.askQuestion', { title: d.node.title ?? '' }))}`)}>
           <Sparkles /> {t('node.askZia')}
+        </button>
+        <button type="button" className="btn ghost" onClick={() => setLinking(true)}>
+          <Link2 /> {t('node.linkTo')}
         </button>
         {!d.edges.some((e) => e.kind === 'in_case' && e.direction === 'out' && e.review !== 'rejected') && !isEntity && (
           <NewCaseButton nodeIds={[d.node.id]} className="btn ghost" />
         )}
-        <span className="node-drop-hint">{t('node.dropHint')}</span>
+        <MoreMenu
+          items={[
+            { icon: Paperclip, label: t('node.attach'), onSelect: () => fileInput.current?.click() },
+            { icon: Network, label: t('node.openMap'), onSelect: () => navigate(`/map?n=${d.node.id}`) },
+          ]}
+        />
       </div>
       {linking && <LinkPicker source={target} onClose={() => setLinking(false)} />}
       <CaseBanner d={d} />

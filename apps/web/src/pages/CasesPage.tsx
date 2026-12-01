@@ -28,7 +28,6 @@ export function CasesPage() {
         </div>
         <NewCaseButton />
       </div>
-      <p className="meta-line">{t('cases.dropHint')}</p>
       <div className="case-grid">
         {list.map((c) => (
           <CaseCard key={c.id} c={c} />

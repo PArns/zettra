@@ -265,6 +265,8 @@ export interface Account {
   id: string;
   kind: 'imap' | 'ics' | 'caldav' | 'google';
   name: string;
+  /** All domains of the account; older servers only send `domain` (the first one). */
+  domains?: string[];
   domain: string | null;
   domainMode: DomainMode;
   enabled: boolean;
@@ -456,7 +458,7 @@ export const api = {
   accounts: () => request<Account[]>('/api/accounts'),
   createAccount: (input: Record<string, unknown>) => request<Account>('/api/accounts', { method: 'POST', ...jsonBody(input) }),
   googleStatus: () => request<{ configured: boolean }>('/api/oauth/google/status'),
-  googleStart: (input: { mail: boolean; calendar: boolean; domain?: string; domainMode?: DomainMode; name?: string }) =>
+  googleStart: (input: { mail: boolean; calendar: boolean; domains?: string[]; domainMode?: DomainMode; name?: string }) =>
     request<{ url: string }>('/api/oauth/google/start', { method: 'POST', ...jsonBody(input) }),
   testAccount: (input: { kind: string; config: Record<string, unknown>; password?: string }) =>
     request<ConnectionTest>('/api/accounts/test', { method: 'POST', ...jsonBody(input) }),

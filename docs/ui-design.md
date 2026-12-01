@@ -1,22 +1,44 @@
 # Zettra UI design brief
 
 Zettra is a personal assistant, **Zia**, over a graph of documents: letters, mails, notes, the people
-and deadlines in them, and the links between them. The interface is **tide glass**: sheets of
-liquid glass floating over slow turquoise and blue light. Blue carries what you can do, turquoise
-carries what is connected. Content stays calm and legible: glass frames the chrome and the panels,
-dense text sits on near-opaque sheets. All tokens live in `apps/web/src/styles.css` as oklch values
-on `:root`, with dark values under `prefers-color-scheme: dark`.
+and deadlines in them, and the links between them.
+
+The interface is **frost**: sheets of frosted glass over a gaussian-blurred field of turquoise and
+blue light. It is meant to feel clean and cool:
+- **Few accents:** blue marks what you can do, and turquoise marks what is connected. The
+  turquoise → blue gradient appears only on the one thing that matters most on a page.
+- **Readable content:** dense text sits on near-solid sheets.
+
+All tokens live in `apps/web/src/styles.css` as oklch values on `:root`, with dark values under
+`prefers-color-scheme: dark`.
+
+## Principles
+
+- **One focal point per page:**
+  - the greeting and the orb on Zia;
+  - the table in the inbox;
+  - the text on a document;
+  - the timeline on a case;
+  - the grid in the calendar.
+- **Quiet chrome:**
+  - no kicker above page titles, because the sidebar already says where you are;
+  - no helper sentences under controls;
+  - no outlines where a fill will do.
+- **Rare actions live behind "…":** on a node page, attaching a file and opening the map are in the
+  `MoreMenu`. "Zia fragen", "Verknüpfen" and "Neuer Vorgang" stay visible.
+- **"Normal" is silent:** a "ready" status is a small green dot with muted text, not a pill.
+- **Spacing scale:** 4 · 8 · 12 · 16 · 24 · 32 · 48 · 64 px (`--s-1` … `--s-8`).
 
 ## Palette
 
 | Role | Light | Dark | Used for |
 | --- | --- | --- | --- |
-| Ground | icy white `oklch(0.979 0.008 235)` | deep navy `oklch(0.155 0.03 255)` | behind everything |
-| Ambient light | turquoise 190 · cyan 215 · blue 252 · periwinkle 285 | the same hues, deep | the moving light behind the glass |
+| Ground | icy white `oklch(0.972 0.01 235)` | deep navy `oklch(0.15 0.022 255)` | behind everything |
+| Light field | turquoise 192 · blue 245 · cyan 222 | the same hues, deep | the blurred light behind the glass |
 | Ink | navy `oklch(0.24 0.035 252)` | frost `oklch(0.96 0.008 230)` | text; `--ink-2` and `--ink-3` for secondary and tertiary |
-| **Blue** | `oklch(0.56 0.19 256)` | `oklch(0.66 0.16 252)` | primary actions, focus, links, the selected state |
-| **Turquoise** | `oklch(0.76 0.13 190)` | `oklch(0.82 0.12 188)` | connections, unreviewed suggestions, drop targets, highlights |
-| **Tide** | gradient turquoise → azure → blue (135°) | brighter stops | page icons, today, badges, the orb, the active nav bead |
+| **Blue** | `oklch(0.56 0.19 256)` | `oklch(0.66 0.16 252)` | primary actions, focus, links, selection, badges, icons |
+| **Turquoise** | `oklch(0.76 0.13 190)` | `oklch(0.82 0.12 188)` | connections, unreviewed suggestions, drop targets |
+| **Tide** | gradient turquoise → blue | brighter stops | the orb, the greeting accent, today in the calendars, the ledger total |
 | Green · amber · red | | | success · warning · danger and overdue |
 
 Text colours meet WCAG AA on their surfaces. `--ink-3` is the lightest text colour and is used for
@@ -35,78 +57,115 @@ items and result rows.
 
 Domain colours are deep enough for white text: Privat is green, Arbeit blue, Verein coral.
 
-## Glass recipe
+## Frosted glass
 
-Every glass surface has the same four layers:
+Every glass surface (sidebar, tab bar, top bar, panels, cards, dialogs, quick search, popovers,
+toasts, the "+" sheet, the ask box and the command bar) has the same layers:
 
-1. **Fill:** a translucent tint:
-   - `--glass` for chrome (64 % white, or 50 % navy in dark mode);
+1. **Fill:** milky in light mode, smoky in dark mode:
+   - `--frost` and `--chrome` for chrome;
+   - `--panel` for content (about 70 % opaque, so text keeps its contrast);
    - `--glass-hi` for raised controls;
-   - `--panel` for content panels (74 % or 68 %, so text keeps its contrast);
-   - `--chrome` for the sidebar.
-2. **Backdrop:** `backdrop-filter: var(--blur)`, i.e. `blur(22px) saturate(180%)`. The saturation
-   makes the colour behind the glass glow through instead of turning grey.
-3. **Highlight:** an inner top line, `inset 0 1px 0 var(--rim-top)`, plus a soft drop shadow:
-   `--shadow-1` for panels, `--shadow-2` for floating chrome, `--shadow-pop` for popovers.
-4. **Specular rim:** a 1 px gradient border drawn by a masked `::after`. It is bright at the top
-   left, fades along the sides and has a faint bounce light at the bottom right (`--rim-a/b/c`).
+   - dialogs and popovers use a near-opaque mix of `--panel-solid`.
+2. **Gaussian backdrop blur:** `--blur`, i.e. `blur(36px) saturate(150%)`; `--blur-soft` is
+   `blur(24px)`.
+3. **Grain:** `--grain`, an inline SVG `feTurbulence` noise at about 7 % alpha. It is rasterised
+   once and tiled, and it gives the frosted texture.
+4. **Edge and shadow:** a single 1 px bright inner edge (`--edge`) and a soft shadow:
+   - `--shadow-1` for panels;
+   - `--shadow-2` for floating chrome;
+   - `--shadow-pop` for popovers.
+
+   There are no coloured rims.
 
 Where glass hurts reading, it steps back:
-- the calendar grid, document text, the preview iframe, map slips and the search sheet preview sit
-  on `--panel-solid`;
-- dialogs and the quick search use a near-opaque mix of `--panel-solid`.
+- the inbox table is 88 % solid and has no grain;
+- document text, the calendar grid, the preview iframe and map slips sit on `--panel-solid`.
 
 Fallbacks:
-- Without `backdrop-filter` support, or under `prefers-reduced-transparency: reduce`, every glass
-  token switches to its solid twin and the blur is off.
-- Under reduced transparency the ambient light is hidden as well.
-- Under `prefers-reduced-motion` the light stands still, and the arrival animations, the orb and the
-  skeleton shimmer stop.
+- Without `backdrop-filter` support, or under `prefers-reduced-transparency: reduce`, every frost
+  token switches to its solid twin, and the blur and the grain are off.
+- Under reduced transparency the light field is hidden as well.
 
-## Ambient light
+## Light field
 
 `<Ambient />` (`components/ui.tsx`) is a fixed layer behind the app and the sign-in screens:
-- four large radial blobs (turquoise, blue, cyan, periwinkle) drifting over 48–70 s, transform only;
-- a fine dot grid that fades out from the top, like a halftone under glass.
-
-It uses no filters, so it costs almost nothing to animate.
+- **Shapes:** three large colour fields (turquoise top-centre, blue right, cyan bottom-left), each
+  under `filter: blur(120px)`, or 80 px on phones.
+- **Drift:** they drift over 60–84 s, animating transform only, so the blurred result is
+  rasterised once.
+- **No pattern:** there is no dot grid.
 
 ## Type
 
-- **Fraunces** (variable, `SOFT` 100, weights 650–700) for page titles, card heads, the greeting
-  and stats: a heavy, soft serif that adds warmth against the cool glass.
-- **Geist** (variable) for the interface and for document text: crisp and neutral, with tabular
-  figures for amounts and dates.
+- **Geist** (variable) for everything, titles included: crisp, neutral and cool, with tabular
+  figures for amounts and dates. Titles are tightly tracked, from −0.03 to −0.045 em.
 - **Geist Mono** for IDs, hashes and virus names.
 
-All three are self-hosted with `@fontsource-variable/*`.
+Both are self-hosted with `@fontsource-variable/*`.
 
 Scale:
-- Body text is 14.5 px; document text is 15 px at 1.72 line height.
-- Page titles are 38 px at weight 680 (29 px on phones). The Zia greeting is 60 px (40 px).
-- Kickers and section labels are 11–11.5 px uppercase with wide tracking, in turquoise ink.
+- Body text is 14.5 px; document text is 15.5 px at 1.75 line height, in a 72-character column.
+- Page titles are 32 px at weight 640 (26 px on phones). The Zia greeting is 52 px.
+- h2 is 19 px; card heads are 15 px. Section labels are 11 px uppercase in `--ink-3`.
 
-## Shape, controls and motion
+## Shape and controls
 
-- **Radii:** 6, 9, 12, 16, 22 and 28 px, and full pills. Buttons, chips, tabs, segmented controls
-  and the search field are pills. Panels are 22 px; floating chrome is 28 px.
-- **Sizes:** buttons are 38 px (sm 32 px), fields 38 px, icon buttons 36 px square. On coarse
-  pointers everything grows to 40–44 px, and fields use 16 px text so iOS does not zoom.
+- **Radii:** 6, 9, 12, 16, 22 and 28 px, and full pills.
+- **Sizes:**
+  - buttons are 38 px (sm 32 px) and fields 38 px;
+  - icon buttons are 36 px square, and the "+" is 56 px;
+  - on coarse pointers everything grows to 40–44 px, and fields use 16 px text.
 - **Buttons:**
-  - secondary is raised glass;
-  - primary is a vertical blue gradient with an inner highlight;
-  - `brand` uses the full tide gradient;
-  - danger-solid is a red gradient.
-- **Fields:** glass fill, hairline border and inner shadow. Focus is a blue border plus a 4 px soft
-  ring.
-- **Selects:** `appearance: none` with a chevron per theme (`--chev`, an SVG data URI), 36 px right
-  padding, and hover and focus like fields. `option` gets the solid panel colours.
-- **Checkboxes:** a glass square that fills with the blue gradient and a white check.
-- **Tabs and segmented controls:** a sunken pill track with a raised glass thumb.
-- **Motion:**
-  - rows, cards and timeline items arrive with a 4 px rise;
-  - menus, dialogs and the quick search pop in;
-  - loading pages show shimmering skeletons (`PageSkeleton`) instead of a "Loading" line.
+  - secondary is frosted with a hairline;
+  - primary is a vertical blue gradient;
+  - ghost has no chrome until hover.
+- **Fields:** a milky fill and a hairline. Focus is a blue border plus a soft ring that grows in.
+- **Selects:** `appearance: none` with a chevron per theme (`--chev`) and 36 px right padding.
+  `option` gets the solid panel colours.
+- **Checkboxes:** a frosted square that fills blue with a white check.
+- **Tabs and segmented controls:** a sunken pill track with a raised frosted thumb.
+- **Icons:** lucide at 1.8–1.9 stroke. Page and card icons sit in neutral frosted tiles with a blue
+  glyph.
+
+## Quick create: the "+"
+
+A frosted round "+" (56 px) sits bottom right on every page (`components/Fab.tsx`). On phones it
+sits above the tab bar. Toasts and the page's bottom padding make room for it.
+
+It opens a frosted sheet:
+- **Schnelle Notiz:** a textarea. ⌘/Ctrl+Enter saves via `POST /api/inbox/note`, and a toast
+  offers "Öffnen".
+- **Datei hochladen:** a file picker, or drop files on the sheet (`/api/inbox`). Progress shows
+  while uploading, then the live status of each file.
+- **Neuer Vorgang:** the existing create-case dialog.
+- **Meeting aufnehmen:** links to `/meeting/new`, a "coming soon" page for now. The row has a slot
+  (`.fab-item-aside`, `.rec-dot`) for a red recording dot and a live timer.
+- **Merk dir … (Zia):** reserved, marked `SPEC-GAP` until `POST /api/memory` exists.
+
+Keyboard: `n` opens a new note when no field or dialog has focus. Escape closes.
+
+The dashboard's old inbox-drop and quick-note card is gone, because the "+" replaces it. The inbox
+page keeps its big drop zone.
+
+## Motion
+
+All motion uses transform and opacity, runs 150–350 ms with ease-out, and stops under
+`prefers-reduced-motion`.
+
+- **Pages:** the content column fades and rises 6 px on every route change (Web Animations API).
+- **The "+":**
+  - the sheet scales and un-blurs in from the button;
+  - the items stagger in by 35 ms each;
+  - the "+" rotates into an "×".
+- **Lists:** rows arrive with a 4 px rise. Done, snoozed or dismissed tasks and decided review items
+  slide aside and collapse (`useLeaving`), and come back on error.
+- **Toasts:** they rise in and fade out.
+- **Hover and press:** cards lift 2 px on hover; everything pressable scales to 0.98.
+- **Focus:** rings grow in.
+- **Zia:** the orb breathes over 8 s and pulses while Zia is busy. The ledger total ticks up to its
+  value (`CountUp`).
+- **Map:** nodes fade in as they join the map.
 
 ## Live data
 
@@ -121,17 +180,18 @@ Nothing needs a reload:
   - the review queue;
   - the dashboard and the feed;
   - connections while a sync is running;
-  - cases and the calendar.
+  - cases and the calendar;
+  - uploads from the "+".
 
 ## Logo
 
 A drop of glass: a squircle filled turquoise → blue with a specular highlight across the top. A
 white thread runs between two notes in the shape of a Z (`BrandMark` in `components/ui.tsx`; the
-favicon in `index.html` is the same drawing). The wordmark is "Zettra" in Fraunces at weight 700.
+favicon in `index.html` is the same drawing). The wordmark is "Zettra" in Geist at weight 680.
 
 ## Shell
 
-- **Sidebar** (`components/Shell.tsx`): a floating glass panel inset 12 px from the window edges.
+- **Sidebar** (`components/Shell.tsx`): a floating frosted panel inset 12 px from the window edges.
   From top to bottom:
   - the lockup;
   - a pill command bar ("Suchen oder fragen", hint `/`);
@@ -140,29 +200,25 @@ favicon in `index.html` is the same drawing). The wordmark is "Zettra" in Fraunc
     Debug sections;
   - the account row and the language switch.
 
-  The current page is a raised glass pill with a glowing tide bead on its left edge.
-- **Pages** sit directly on the ambient light, with no top bar on desktop. Each page opens with a
-  kicker, a tide-filled icon tile and a serif title.
+  The current page is a raised frosted pill with a small blue bar on its left edge.
+- **Pages** sit directly on the light field, with no top bar on desktop. Each page opens with an
+  icon tile and the title.
 - **Phone (≤ 860 px):**
-  - a slim glass top bar (lockup, search);
-  - a floating glass tab bar inset 12 px from the bottom (Zia, Briefkasten, Kalender, Prüfen,
-    Mehr); the active tab is a blue-tinted pill;
+  - a slim frosted top bar (lockup, search);
+  - a floating frosted tab bar (Zia, Briefkasten, Kalender, Prüfen, Mehr); the active tab is a
+    blue-tinted pill;
   - the sidebar becomes a floating drawer.
 
   No page scrolls sideways at 390 px.
 
 ## Zia: the start page
 
-- **Background:** the shared ambient light. It is strongest here because nothing covers it.
-- **Cards:** glass bento cards with the specular rim. Card heads carry a small tide icon tile.
-- **Orb:** a drop of liquid glass, turquoise into blue, with a specular highlight, an inner shadow
-  and a bead of light orbiting it (faster while Zia is busy).
-- **Greeting:** Fraunces at 60 px.
-- **Ask box:** a glass pill with a blue "Fragen" button. Suggestions are glass pills below it.
-- **Feed row actions** (reschedule, pay, draft, snooze, dismiss, done): 36 px round buttons (42 px
-  on touch) on a faint fill, coloured on hover.
-- **Layout:** the bento holds the feed, a two-week mini calendar, active cases, appointments, fixed
-  costs, cancellation windows, new links, the inbox drop and system status.
+- **Focal point:** the orb (a frosted sphere of turquoise → blue light) and the greeting.
+- **Ask box:** a frosted pill with a blue "Fragen" button, and three quiet suggestions below it.
+- **Cards:** frosted bento cards for the feed, the two-week calendar, active cases, appointments,
+  fixed costs, cancellation windows, new links and system status.
+- **Feed rows:** each row shows only its "done" check. Reschedule, pay, draft, snooze and dismiss
+  appear on hover or focus, and always on touch.
 
 ## Drag & drop
 
@@ -237,7 +293,7 @@ and an SVG of our own gives full control of the look and of the file drops.
 - received documents, folded into a count with dots.
 
 More behaviour:
-- Today wears the tide-filled dot.
+- Today wears the tide-filled dot, the one gradient on the page.
 - ← and → page through the calendar; t jumps to today.
 - Tasks drag to other days, files drop on days, and nodes or files drop on events as notes.
 - The Zia page has a two-week strip with one dot per kind; clicking a day lists its items.

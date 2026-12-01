@@ -11,14 +11,12 @@ import {
   Copy,
   Cpu,
   FileSignature,
-  Inbox,
   Link as LinkIcon,
   MessageSquareReply,
   QrCode,
   Search,
   Sparkles,
   Square,
-  Upload,
   Volume2,
   Wallet,
   X,
@@ -32,8 +30,7 @@ import { MiniCalendar } from '../components/MiniCalendar';
 import { CaseStatusChip } from '../components/cases';
 import { dueForBucket, nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
 import { currentLocale, useT, type MessageKey } from '../i18n';
-import { NodeIcon, useToast } from '../components/ui';
-import { useUpload } from '../components/useUpload';
+import { CountUp, NodeIcon, useLeaving, useToast } from '../components/ui';
 import { daysUntil, formatDate, formatMoney, formatTime, formatWeekdayDate, greeting } from '../lib/format';
 
 const eur = (n: number) => formatMoney(n);
@@ -113,7 +110,6 @@ export function Dashboard() {
               <ContractsCard a={att.data} />
             </div>
             <LinksCard a={att.data} />
-            <DropCard />
             <SystemCard d={dash.data} />
           </div>
         )}
@@ -268,16 +264,12 @@ function FeedCard({ a }: { a: Attention }) {
   const [giro, setGiro] = useState<TaskItem | null>(null);
   const [letter, setLetter] = useState<{ title: string; text: string } | null>(null);
   // Done, snoozed or dismissed tasks leave the feed at once; an error brings them back.
-  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const { leaving, gone, remove, restore } = useLeaving();
   const update = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number } }) => api.updateTask(id, patch),
-    onMutate: ({ id }) => setGone((g) => new Set(g).add(id)),
+    onMutate: ({ id }) => remove(id),
     onError: (e, { id }) => {
-      setGone((g) => {
-        const next = new Set(g);
-        next.delete(id);
-        return next;
-      });
+      restore(id);
       toast(t('common.error', { message: (e as Error).message }));
     },
     onSuccess: (_r, v) => {
@@ -315,7 +307,7 @@ function FeedCard({ a }: { a: Attention }) {
               const Icon = KIND_ICON[task.kind as keyof typeof KIND_ICON] ?? Bell;
               const due = dueLabel(task, t);
               return (
-                <TaskRowShell key={task.id} task={task}>
+                <TaskRowShell key={task.id} task={task} leaving={leaving.has(task.id)}>
                   <div className="ico-tile">
                     <Icon size={16} />
                   </div>
@@ -462,7 +454,7 @@ function LedgerCard({ a }: { a: Attention }) {
       ) : (
         <>
           <div className="stat">
-            <span className="value gradient-text">{eur(l.monthlyTotal)}</span>
+            <span className="value gradient-text"><CountUp value={l.monthlyTotal} format={eur} /></span>
             <span className="label">{t('zia.ledger.perMonth', { yearly: eur(l.yearlyTotal) })}</span>
           </div>
           <div className="glass-list">
@@ -529,7 +521,7 @@ function LinksCard({ a }: { a: Attention }) {
   });
   const kindLabel = (kind: string) => (LINK_KINDS[kind] ? t(LINK_KINDS[kind]!) : kind);
   return (
-    <div className="glass card span-7">
+    <div className="glass card span-12">
       <div className="card-head">
         <span className="ico">
           <LinkIcon />
@@ -563,70 +555,6 @@ function LinksCard({ a }: { a: Attention }) {
           </div>
         ))}
       </div>
-    </div>
-  );
-}
-
-function DropCard() {
-  const t = useT();
-  const upload = useUpload();
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [over, setOver] = useState(false);
-  const [note, setNote] = useState('');
-  const qc = useQueryClient();
-  const toast = useToast();
-  const saveNote = useMutation({
-    mutationFn: () => api.note(note),
-    onSuccess: () => {
-      setNote('');
-      toast(t('zia.drop.noteSaved'));
-      void qc.invalidateQueries();
-    },
-  });
-  return (
-    <div className="glass card span-5">
-      <div className="card-head">
-        <span className="ico">
-          <Inbox />
-        </span>
-        {t('zia.drop.title')}
-      </div>
-      <div
-        className={`drop-glass ${over ? 'over' : ''}`}
-        onClick={() => fileInput.current?.click()}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setOver(true);
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={() => setOver(false)}
-      >
-        <Upload />
-        <div>
-          <b>{t('zia.drop.cta')}</b> – {t('zia.drop.ctaHint')}
-        </div>
-        <input
-          ref={fileInput}
-          type="file"
-          multiple
-          hidden
-          onChange={(e) => {
-            const files = [...(e.target.files ?? [])];
-            if (files.length) upload.mutate(files);
-            e.target.value = '';
-          }}
-        />
-      </div>
-      <textarea
-        className="note-input"
-        placeholder={t('zia.drop.notePlaceholder')}
-        aria-label={t('zia.drop.notePlaceholder')}
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && note.trim()) saveNote.mutate();
-        }}
-      />
     </div>
   );
 }
@@ -714,14 +642,14 @@ function FeedGroup({ bucket, children }: { bucket: TaskItem['bucket']; children:
 }
 
 /** A task row: draggable (between buckets, onto domains, …) and a drop target for files and nodes. */
-function TaskRowShell({ task, children }: { task: TaskItem; children: React.ReactNode }) {
+function TaskRowShell({ task, leaving, children }: { task: TaskItem; leaving?: boolean; children: React.ReactNode }) {
   const actions = useDropActions();
   const target = { id: task.id, type: 'task', title: task.title };
   const spec = actions.ontoNode(target);
   // A task dragged onto another task means nothing; the bucket around it takes that drop.
   const drop = useDropTarget({ ...spec, node: (n) => (n.bucket ? null : spec.node!(n)) });
   return (
-    <div className={`task-row drop-target ${drop.over ? 'drop-over' : ''}`} {...nodeDragProps({ ...target, bucket: task.bucket })} {...drop.props}>
+    <div className={`task-row drop-target ${drop.over ? 'drop-over' : ''} ${leaving ? 'leaving' : ''}`} {...nodeDragProps({ ...target, bucket: task.bucket })} {...drop.props}>
       {children}
     </div>
   );

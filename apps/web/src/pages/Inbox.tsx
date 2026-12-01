@@ -69,7 +69,6 @@ export function Inbox() {
       >
         <Upload />
         <b>{upload.isPending ? t('inbox.uploading') : t('inbox.dropzone')}</b>
-        <small>{t('inbox.dropzoneHint')}</small>
         <input
           ref={fileInput}
           type="file"

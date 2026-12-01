@@ -18,7 +18,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { api, type Domain, type Topic } from '../api';
 import { useT } from '../i18n';
@@ -26,6 +26,7 @@ import { setDragMode, useDragState, useDropTarget } from '../lib/dnd';
 import { CommandPalette } from './CommandPalette';
 import { domainColor, useDomain } from './domain';
 import { useDropActions } from './drop';
+import { Fab } from './Fab';
 import { Onboarding } from './Onboarding';
 import { Ambient, Brand, LanguageSwitch } from './ui';
 import { AccountRow } from './AuthGate';
@@ -76,6 +77,12 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   useEffect(() => setDrawer(false), [location.pathname]);
+  // A short fade-and-rise of the content column on every page change (transform and opacity only).
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    mainRef.current?.animate?.([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+  }, [location.pathname]);
 
   // Files dropped anywhere that no target claims → Briefkasten.
   useEffect(() => {
@@ -239,7 +246,10 @@ export function Shell({ children }: { children: ReactNode }) {
         </button>
       </header>
 
-      <main className="main">{children}</main>
+      <main className="main" ref={mainRef}>
+        {children}
+      </main>
+      <Fab />
 
       <nav className="tabbar" aria-label={t('nav.workspace')}>
         <TabLink to="/" icon={Sparkles} label={t('nav.zia')} end />
