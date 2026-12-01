@@ -746,7 +746,7 @@ loaded as a native module via napi-rs without changing the architecture.
 | **1 — Briefkasten & documents** | Web upload + watched folder + mail-forward address, PDF text, OCR tiers (OCRmyPDF + VLM), layout JSON, scan splitting, chunking, embeddings, hybrid search, debug UI (ingest, inspector with bbox overlay, search playground) | Throw 1 k real documents in, find them; bbox overlays work |
 | **2 — Enrichment & corrections** | doc_type + field schemas, topics/tags, summaries, deadlines → reminders, review queue, `feedback`, correction propagation, eval dashboards, rules | Precision per task measured on own data |
 | **3 — MCP & Ask** | MCP server (search/get/neighbors/ingest/review/timeline/ask), natural-language Q&A with citations | Claude can search, read, tag and answer via MCP |
-| **4 — Graph, cases & mind map** | Entities + resolution, linker, LLM judge, calibration, cases, graph explorer, mind-map + timeline API | Cases form automatically on real data |
+| **4 — Graph, cases & mind map** (cases ✅, map ✅) | Entities + resolution, linker, LLM judge, calibration, cases, graph explorer, mind-map + timeline API | Cases form automatically on real data |
 | **5 — Mail & calendar** | IMAP/JMAP/Gmail/Graph + CalDAV/Google/Graph sync, rules, todos from mails | Incremental sync, attachments become documents, mails ↔ events linked |
 | **6 — Audio** | ASR service, summaries, action items → tasks, speaker ↔ person | Meeting recording linked to its event + todos |
 | **7 — Handwriting** | Handwriting eval set (German), VLM tier tuning, auto-layout rendering | Chosen model with measured accuracy |
@@ -847,6 +847,22 @@ scopes all data as before. First-run setup requires a one-time code from the ser
 whoever reaches a fresh instance first cannot claim it. Owners add people to their tenant; a
 password change ends every other session. SPEC-GAP: invitations by e-mail, password reset,
 per-space permissions, passkeys.
+
+## 16e. Cases (implemented)
+
+Cases follow §5.7 with a deliberately conservative linker: a connected component over the
+case-forming edges `reply_to`, `attachment_of`, `related` (shared reference numbers or a user
+link), `invoice_for`, `follows_up`, `notes_of`, `invitation_for`, `transcript_of`, `part_of` —
+between content nodes only (documents, mails, notes, events, transcripts; never spam). Org, person
+and topic edges are not case-forming: they connect everything. A component becomes a case with
+three members, or two joined by a strong edge (reference number, invoice, user link). Titles come
+from the dominant sender plus a shared reference number (else topic, else the thread subject).
+Memberships are `in_case` edges, machine ones unreviewed; components that grow merge machine cases,
+components that shrink below the threshold dissolve them. User-created, renamed or status-set
+cases are never retitled, merged or dissolved; a removed membership is a rejected edge and stays
+out. Status: the user's choice, else `open` with open tasks or activity in the last 30 days,
+`closed` after 90 quiet days, `waiting` in between. SPEC-GAP: case-level domain, LLM-proposed
+titles, splitting a case.
 
 ## 17. Open questions
 

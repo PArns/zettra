@@ -45,6 +45,14 @@ For Google, create an OAuth client (web application) in the Google Cloud Console
 URI shown in the super admin (`$PUBLIC_URL/api/oauth/google/callback`), enable the Gmail API and the
 Google Calendar API, and enter client ID + secret in the super admin.
 
+### Cases (Vorgänge)
+
+Mail threads, attachments, letters sharing a contract/policy/customer/file number, invoices,
+meeting notes and invitations assemble into cases on their own ("Telekom Deutschland GmbH ·
+MM-2024-991"), each with a timeline, open tasks and the people involved. Remove what doesn't
+belong — it stays out; rename a case or set its status and the machine leaves it alone.
+`GET /api/cases`, MCP tools `cases` and `get_case`.
+
 ### Spam and unimportant mail
 
 Every e-mail is classified `spam`, `bulk` (newsletters, notifications, promotions) or `normal` from
