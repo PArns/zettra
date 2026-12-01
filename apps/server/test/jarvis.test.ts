@@ -182,6 +182,26 @@ describe('domains learn from the graph', () => {
   });
 });
 
+describe('calendar view', () => {
+  it('returns tasks, deadlines and documents in a range without duplicating task deadlines', async () => {
+    const from = isoIn(-200).toISOString().slice(0, 10);
+    const to = isoIn(195).toISOString().slice(0, 10);
+    const res = await createApi(ctx, actor).request(`/api/calendar?from=${from}&to=${to}`);
+    expect(res.status).toBe(200);
+    const v = (await res.json()) as {
+      tasks: Array<{ id: string; date: string; nodeId: string | null }>;
+      deadlines: Array<{ date: string; nodeId: string }>;
+      documents: Array<{ id: string }>;
+      events: unknown[];
+    };
+    expect(v.tasks.length).toBeGreaterThan(0);
+    expect(v.documents.some((d) => d.id === invoiceId)).toBe(true);
+    const taskKeys = new Set(v.tasks.map((t) => `${t.nodeId}|${t.date}`));
+    expect(v.deadlines.every((d) => !taskKeys.has(`${d.nodeId}|${d.date}`))).toBe(true);
+    expect((await createApi(ctx, actor).request(`/api/calendar?from=${to}&to=${from}`)).status).toBe(400);
+  });
+});
+
 describe('drag & drop actions', () => {
   it('drops a file onto a node, a domain and a tag in one upload', async () => {
     const fd = new FormData();

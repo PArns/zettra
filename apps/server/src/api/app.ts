@@ -1,3 +1,4 @@
+import { calendarView } from '../services/calendar-view.js';
 import { EDGE_KINDS } from '@zettra/core';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -226,6 +227,12 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
   });
 
   // ---- Events ------------------------------------------------------------------------------
+  app.get('/api/calendar', async (c) => {
+    const q = parse(z.object({ from: z.iso.date(), to: z.iso.date(), domain: z.string().optional() }), c.req.query());
+    if (q.to < q.from) throw new HttpError(400, 'to must not be before from');
+    if ((Date.parse(q.to) - Date.parse(q.from)) / 86_400_000 > 400) throw new HttpError(400, 'range too large (max 400 days)');
+    return c.json(await calendarView(ctx, actor, q.from, q.to, await domainOf(q.domain)));
+  });
   app.get('/api/events/upcoming', async (c) => {
     const days = parse(z.coerce.number().int().min(1).max(60).default(7), c.req.query('days'));
     const domainId = await domainOf(c.req.query('domain'));
