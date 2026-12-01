@@ -6,9 +6,11 @@ const EXT_KIND: Record<string, ContentKind> = {
   mp3: 'audio', m4a: 'audio', wav: 'audio', ogg: 'audio', opus: 'audio', flac: 'audio', aac: 'audio',
   mp4: 'video', mov: 'video', webm: 'video', mkv: 'video',
   eml: 'email',
+  zip: 'archive',
   ics: 'calendar', ical: 'calendar', ifb: 'calendar',
   txt: 'text', md: 'text', markdown: 'text', csv: 'text', json: 'text', log: 'text',
   html: 'html', htm: 'html',
+  odp: 'office',
   docx: 'office', doc: 'office', odt: 'office', xlsx: 'office', xls: 'office', ods: 'office', pptx: 'office', rtf: 'office',
 };
 
@@ -20,6 +22,11 @@ export function contentKindOf(mime: string | undefined, filename: string | undef
   if (m.startsWith('audio/')) return 'audio';
   if (m.startsWith('video/')) return 'video';
   if (m === 'message/rfc822') return 'email';
+  if (m === 'application/zip' || m === 'application/x-zip-compressed') {
+    // Office files are ZIP containers; their extension decides.
+    const ext = filename?.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
+    return ext && EXT_KIND[ext] === 'office' ? 'office' : 'archive';
+  }
   if (m === 'text/calendar' || m === 'application/ics') return 'calendar';
   if (m === 'text/html') return 'html';
   if (m.startsWith('text/') || m === 'application/json') return 'text';

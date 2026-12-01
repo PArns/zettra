@@ -433,7 +433,7 @@ decompression bombs from central-directory metadata) with clamd over TCP (INSTRE
 or a dangerous-by-construction file is `quarantined`: no extraction, no thumbnails, download only
 with an explicit confirmation and always as `application/octet-stream`. Mail containers stay
 readable; their attachments are gated as their own nodes. A user release is final (invariant 5).
-SPEC-GAP: archive contents are not extracted yet; when they are, the same limits apply per level.
+ZIP archives that pass the gate are opened (`readZip`: central directory + per-entry `inflateRawSync` with `maxOutputLength`, no files on disk); each entry is ingested as its own node (`attachment_of` → archive) and runs the gate itself; nesting shares the mail limit of three levels. OOXML/OpenDocument text comes from the same reader. SPEC-GAP: RAR/7z, legacy binary Office formats.
 
 ### 6.2 Pipeline DAG
 

@@ -151,6 +151,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
       found = { ...(extract.title ? { title: extract.title } : {}), ...(extract.occurredAt ? { occurredAt: extract.occurredAt } : {}) };
       outcome.steps.push({ step: extract.step, status: extract.status, ...(extract.reason ? { note: extract.reason } : {}) });
       if (extract.calendar?.length) await applyCalendarFile(ctx, actor, nodeId, extract.calendar);
+      if (extract.archive?.length) await applyArchive(ctx, actor, nodeId, extract.archive);
     }
   }
 
@@ -390,11 +391,9 @@ async function embedNode(
 }
 
 /** Mail facts are deterministic: sender/recipients/thread become confirmed connector edges. */
-async function applyEmail(ctx: AppContext, actor: Actor, nodeId: string, extract: ExtractResult, mailClass: MailClass): Promise<void> {
-  const email = extract.email!;
-  // Attachments go through the Briefkasten themselves (own node, own pipeline, own security
-  // gate). Limits stop "attachment bombs": too many parts, too many bytes, mails nested in mails.
-  const depth = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+/** How deep a node sits in mails-in-mails / archives-in-archives (0 = top level). */
+async function containerDepth(ctx: AppContext, actor: Actor, nodeId: string): Promise<number> {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
     let current = nodeId;
     for (let d = 0; d < MAIL_LIMITS.maxNesting + 1; d++) {
       const parent = await tx.selectFrom('edge').select('dst').where('src', '=', current).where('kind', '=', 'attachment_of').executeTakeFirst();
@@ -403,6 +402,32 @@ async function applyEmail(ctx: AppContext, actor: Actor, nodeId: string, extract
     }
     return MAIL_LIMITS.maxNesting + 1;
   });
+}
+
+/**
+ * Files from an archive go through the Briefkasten one by one (own node, own security gate,
+ * `attachment_of` → the archive). Archives inside archives are opened up to the nesting limit.
+ */
+async function applyArchive(ctx: AppContext, actor: Actor, nodeId: string, entries: NonNullable<ExtractResult['archive']>): Promise<void> {
+  if (await containerDepth(ctx, actor, nodeId) >= MAIL_LIMITS.maxNesting) {
+    await withTenant(ctx.db, actor.tenantId, (tx) =>
+      tx.updateTable('node').set({ props: sql`props || jsonb_build_object('droppedAttachments', ${entries.length}::int, 'droppedReason', 'nesting')` }).where('id', '=', nodeId).execute(),
+    );
+    return;
+  }
+  for (const e of entries) {
+    const stored = await ctx.blobs.put(e.bytes);
+    await withTenant(ctx.db, actor.tenantId, (tx) =>
+      ingestInTx(ctx, tx, actor, { bytes: e.bytes, filename: e.filename, source: 'archive', props: { archivePath: e.path }, parent: { nodeId, kind: 'attachment_of' } }, stored),
+    );
+  }
+}
+
+async function applyEmail(ctx: AppContext, actor: Actor, nodeId: string, extract: ExtractResult, mailClass: MailClass): Promise<void> {
+  const email = extract.email!;
+  // Attachments go through the Briefkasten themselves (own node, own pipeline, own security
+  // gate). Limits stop "attachment bombs": too many parts, too many bytes, mails nested in mails.
+  const depth = await containerDepth(ctx, actor, nodeId);
   let budget = MAIL_LIMITS.maxAttachmentBytes;
   // Spam attachments are not imported at all (marking the mail "not spam" re-runs this).
   const accepted = depth >= MAIL_LIMITS.maxNesting || mailClass === 'spam' ? [] : email.attachments.slice(0, MAIL_LIMITS.maxAttachments).filter((a) => (budget -= a.bytes.length) >= 0);

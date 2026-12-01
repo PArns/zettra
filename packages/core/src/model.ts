@@ -72,6 +72,7 @@ export type FeedbackVerdict = (typeof FEEDBACK_VERDICTS)[number];
 /** Rough content class of an ingested file, decides the extraction path. */
 export const CONTENT_KINDS = [
   'pdf',
+  'archive',
   'image',
   'audio',
   'video',

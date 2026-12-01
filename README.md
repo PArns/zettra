@@ -84,6 +84,11 @@ parser touches it:
   macro documents, password-protected archives and **decompression bombs** (declared size/ratio,
   overlapping entries, nested archives — read from the ZIP directory, nothing is ever unpacked).
 - Mails are limited to 50 attachments / 200 MB and three levels of mails-in-mails.
+- **ZIP archives** that pass the gate are opened: every file becomes its own node with its own
+  security check (max. 200 files, 100 MB each, 500 MB per archive, three levels of nesting). Each
+  entry is inflated with a hard output cap, so a header that lies about the size cannot exhaust
+  memory; encrypted entries and path tricks (`../`) are skipped. Word, Excel, PowerPoint and
+  OpenDocument files are read as text the same way.
 
 Results: `clean`, `suspicious` (processed, served only as download), `quarantined` (never parsed,
 download blocked) or `released` (explicit user decision via `POST /api/nodes/:id/security`,

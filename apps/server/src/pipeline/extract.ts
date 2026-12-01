@@ -1,3 +1,4 @@
+import { officeText, readZip } from './zip.js';
 import { MAIL_CLASS_HEADERS, contentKindOf, eventText, htmlToText, isBulkMail, normalizeWhitespace, parseIcs, type CalendarEvent, type ContentKind, type PageText } from '@zettra/core';
 import { fileTypeFromBuffer } from 'file-type';
 import { simpleParser, type AddressObject } from 'mailparser';
@@ -48,6 +49,8 @@ export interface ExtractResult {
   reason?: string;
   model?: string;
   pages: PageText[];
+  /** Files inside an archive; each becomes its own node (with its own security gate). */
+  archive?: Array<{ filename: string; path: string; bytes: Uint8Array }>;
   /** Step-specific structured output stored in `extraction.output`. */
   output: Record<string, unknown>;
   title?: string;
@@ -108,9 +111,27 @@ export async function extractContent(
     case 'audio':
     case 'video':
       return extractAudio(bytes, filename ?? 'audio', ctx);
-    case 'office':
-      // SPEC-GAP: convert office formats via a Gotenberg sidecar, then run the PDF path.
-      return { step: 'office', status: 'skipped', reason: 'office conversion service not configured', pages: [], output: {} };
+    case 'office': {
+      // OOXML / OpenDocument are ZIP containers of XML: read their text directly.
+      // SPEC-GAP: legacy binary formats (doc, xls, ppt) and layout need a conversion sidecar.
+      const office = officeText(bytes, filename);
+      if (!office || !office.text.trim()) return { step: 'office', status: 'skipped', reason: 'no readable text (legacy or empty office file)', pages: [], output: {} };
+      return { step: 'office', status: 'succeeded', pages: [{ text: office.text }], output: { format: office.format, chars: office.text.length } };
+    }
+    case 'archive': {
+      const zip = readZip(bytes);
+      const listing = [
+        ...zip.entries.map((e) => `${e.name} (${Math.max(1, Math.round(e.bytes.length / 1024))} KB)`),
+        ...zip.skipped.map((s) => `${s.name} — nicht entpackt (${s.reason})`),
+      ].join('\n');
+      return {
+        step: 'archive',
+        status: 'succeeded',
+        pages: [{ text: listing }],
+        output: { entries: zip.entries.length, skipped: zip.skipped },
+        archive: zip.entries.map((e) => ({ filename: e.name.split('/').pop() || e.name, path: e.name, bytes: e.bytes })),
+      };
+    }
     default:
       return { step: 'none', status: 'skipped', reason: `unsupported content (${ident.mime ?? 'unknown'})`, pages: [], output: {} };
   }
