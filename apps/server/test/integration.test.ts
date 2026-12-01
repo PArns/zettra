@@ -55,7 +55,7 @@ describe('Briefkasten → pipeline', () => {
     expect(fields.doc_type!.review).toBe('unreviewed');
     expect(d.edges.some((e) => e.kind === 'about_topic' && e.other_title === 'Telekommunikation')).toBe(true);
     expect(d.chunks.count).toBeGreaterThan(0);
-    expect(d.extractions.map((x) => x.step).sort()).toEqual(['enrich', 'text']);
+    expect(d.extractions.map((x) => x.step).sort()).toEqual(['enrich', 'security', 'text']);
   });
 
   it('deduplicates identical bytes', async () => {

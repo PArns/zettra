@@ -35,11 +35,12 @@ export function createAdminApi(ctx: AppContext): Hono {
     for (const t of tenants) {
       const stats = await withTenant(ctx.db, t.id, async (tx) => {
         const counts = await sql<{ type: string; n: number }>`select type, count(*)::int as n from node where deleted_at is null group by type`.execute(tx);
-        const misc = await sql<{ users: number; accounts: number; storage: string | null; failed: number }>`
+        const misc = await sql<{ users: number; accounts: number; storage: string | null; failed: number; quarantined: number }>`
           select (select count(*)::int from app_user) as users,
                  (select count(*)::int from account) as accounts,
                  (select sum(size_bytes) from blob) as storage,
-                 (select count(*)::int from node where status = 'failed' and deleted_at is null) as failed`.execute(tx);
+                 (select count(*)::int from node where status = 'failed' and deleted_at is null) as failed,
+                 (select count(*)::int from node where security = 'quarantined' and deleted_at is null) as quarantined`.execute(tx);
         const usage = await sql<{ calls: number; input: string | null; output: string | null; cost: string | null; errors: number }>`
           select count(*)::int as calls, sum(input_tokens) as input, sum(output_tokens) as output, sum(cost_usd) as cost,
                  count(*) filter (where not ok)::int as errors
@@ -56,6 +57,7 @@ export function createAdminApi(ctx: AppContext): Hono {
         accounts: stats.misc.accounts,
         storageBytes: Number(stats.misc.storage ?? 0),
         failed: stats.misc.failed,
+        quarantined: stats.misc.quarantined,
         counts: stats.counts,
         usage: {
           calls: stats.usage.calls,
@@ -71,6 +73,9 @@ export function createAdminApi(ctx: AppContext): Hono {
     }
     const jobs = await sql<{ name: string; state: string; n: number }>`
       select name, state::text, count(*)::int as n from pgboss.job group by name, state`.execute(ctx.db).catch(() => ({ rows: [] as Array<{ name: string; state: string; n: number }> }));
+    const av = ctx.av
+      ? await ctx.av.version().then((version) => ({ configured: true, ok: true, version }), (err: Error) => ({ configured: true, ok: false, error: err.message }))
+      : { configured: false, ok: false };
     const dbSize = await sql<{ size: string }>`select pg_database_size(current_database())::text as size`.execute(ctx.db);
     return c.json({
       tenants: rows,
@@ -85,6 +90,7 @@ export function createAdminApi(ctx: AppContext): Hono {
       system: {
         dbSizeBytes: Number(dbSize.rows[0]?.size ?? 0),
         jobs: jobs.rows,
+        av: { ...av, required: ctx.config.AV_REQUIRED },
         models: { llm: ctx.router.describe('llm'), embed: ctx.router.describe('embed'), ocr: ctx.router.describe('ocr'), asr: ctx.router.describe('asr') },
       },
     });

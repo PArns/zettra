@@ -10,7 +10,7 @@ export async function listNodes(
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     let q = tx
       .selectFrom('node')
-      .select(['id', 'type', 'title', 'summary', 'status', 'error', 'occurred_at', 'created_at', 'content_kind', 'source', 'original_name'])
+      .select(['id', 'type', 'title', 'summary', 'status', 'error', 'occurred_at', 'created_at', 'content_kind', 'source', 'original_name', 'security', 'mail_class'])
       .where('deleted_at', 'is', null)
       .orderBy('created_at', 'desc')
       .orderBy('id', 'desc')

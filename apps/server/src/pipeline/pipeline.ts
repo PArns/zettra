@@ -24,8 +24,11 @@ import { upsertEvents } from '../connectors/calendar.js';
 import { classifyDomain } from '../services/domains.js';
 import { sql } from 'kysely';
 import { EXTRACT_VERSION, extractContent, identify, type ExtractResult } from './extract.js';
+import { ScannerUnavailable, securityStep } from './security.js';
 
 const CHUNK_VERSION = 'chunk-v1';
+/** Per-mail limits against attachment bombs. */
+export const MAIL_LIMITS = { maxAttachments: 50, maxAttachmentBytes: 200 * 1024 * 1024, maxNesting: 3 } as const;
 const ENRICH_VERSION = `enrich-${ENRICH_PROMPT_VERSION}`;
 
 function hash(...parts: string[]): string {
@@ -49,8 +52,10 @@ export async function runPipeline(ctx: AppContext, tenantId: string, nodeId: str
     return outcome;
   } catch (err) {
     const message = (err as Error).message.slice(0, 1000);
+    // Waiting for the scanner is not a failure: the node stays queued and the job retries.
+    const status = err instanceof ScannerUnavailable ? 'scanning' : 'failed';
     await withTenant(ctx.db, tenantId, (tx) =>
-      tx.updateTable('node').set({ status: 'failed', error: message, updated_at: new Date() }).where('id', '=', nodeId).execute(),
+      tx.updateTable('node').set({ status, error: message, updated_at: new Date() }).where('id', '=', nodeId).execute(),
     );
     throw err;
   }
@@ -77,6 +82,24 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
   if (node.blob_sha256) {
     const bytes = new Uint8Array(await ctx.blobs.get(node.blob_sha256));
     const ident = await identify(bytes, node.original_name ?? undefined, node.mime ?? undefined);
+
+    // ---- security gate: nothing parses a file before it has been checked ------------------
+    const sec = await securityStep(ctx, tenantId, { ...node, blob_sha256: node.blob_sha256 }, bytes, ident.mime, force);
+    outcome.steps.push({
+      step: 'security',
+      status: 'succeeded',
+      ...(sec.reused ? { reused: true } : {}),
+      note: [sec.verdict, sec.av.status === 'infected' ? sec.av.signature : sec.av.status, ...sec.assessment.flags].filter(Boolean).join(' · '),
+    });
+    const released = node.security === 'released';
+    // An e-mail's text stays readable (its attachments are gated as their own nodes); every other
+    // quarantined file is never parsed.
+    if (sec.verdict === 'quarantined' && !released && ident.kind !== 'email') {
+      await withTenant(ctx.db, tenantId, (tx) =>
+        tx.updateTable('node').set({ status: 'quarantined', content_kind: ident.kind, updated_at: new Date() }).where('id', '=', nodeId).execute(),
+      );
+      return;
+    }
     const inputHash = hash(node.blob_sha256, ctx.router.describe('ocr').model ?? '', ctx.router.describe('asr').model ?? '');
     const previous = force
       ? undefined
@@ -312,8 +335,30 @@ async function applyEmail(ctx: AppContext, actor: Actor, nodeId: string, extract
       tx.updateTable('node').set({ props: sql`props || '{"bulk": true}'::jsonb` }).where('id', '=', nodeId).execute(),
     );
   }
-  // Attachments go through the Briefkasten themselves (own node, own pipeline).
-  for (const att of email.attachments) {
+  // Attachments go through the Briefkasten themselves (own node, own pipeline, own security
+  // gate). Limits stop "attachment bombs": too many parts, too many bytes, mails nested in mails.
+  const depth = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    let current = nodeId;
+    for (let d = 0; d < MAIL_LIMITS.maxNesting + 1; d++) {
+      const parent = await tx.selectFrom('edge').select('dst').where('src', '=', current).where('kind', '=', 'attachment_of').executeTakeFirst();
+      if (!parent) return d;
+      current = parent.dst;
+    }
+    return MAIL_LIMITS.maxNesting + 1;
+  });
+  let budget = MAIL_LIMITS.maxAttachmentBytes;
+  const accepted = depth >= MAIL_LIMITS.maxNesting ? [] : email.attachments.slice(0, MAIL_LIMITS.maxAttachments).filter((a) => (budget -= a.bytes.length) >= 0);
+  const dropped = email.attachments.length - accepted.length;
+  if (dropped > 0) {
+    await withTenant(ctx.db, actor.tenantId, (tx) =>
+      tx
+        .updateTable('node')
+        .set({ props: sql`props || jsonb_build_object('droppedAttachments', ${dropped}::int, 'droppedReason', ${depth >= MAIL_LIMITS.maxNesting ? 'nesting' : 'limits'}::text)` })
+        .where('id', '=', nodeId)
+        .execute(),
+    );
+  }
+  for (const att of accepted) {
     const stored = await ctx.blobs.put(att.bytes);
     await withTenant(ctx.db, actor.tenantId, (tx) =>
       ingestInTx(ctx, tx, actor, {

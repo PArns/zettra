@@ -5,6 +5,7 @@ import type { Db } from './db/db.js';
 import type { JobQueue } from './queue.js';
 import type { SecretBox } from './secrets.js';
 import type { Platform } from './services/platform.js';
+import type { ClamAv } from './security/clamav.js';
 
 /** Everything a service needs; built once in main.ts and passed down explicitly. */
 export interface AppContext {
@@ -15,6 +16,8 @@ export interface AppContext {
   queue: JobQueue;
   secrets: SecretBox;
   platform: Platform;
+  /** Virus scanner, when CLAMAV_HOST is set. */
+  av?: ClamAv;
 }
 
 /** The tenant/user/space a request or job acts for. */

@@ -16,11 +16,21 @@ services:
       interval: 5s
       retries: 20
 
+  # Virus scanner for every upload and mail attachment (clamd, TCP 3310). Needs ~3 GB RAM and
+  # downloads its signatures on first start (a few minutes until healthy).
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    volumes:
+      - clamav-db:/var/lib/clamav
+
   zettra:
     build: .
     restart: unless-stopped
     depends_on:
       postgres:
+        condition: service_healthy
+      clamav:
         condition: service_healthy
     env_file:
       - path: .env
@@ -28,6 +38,9 @@ services:
     environment:
       DATABASE_URL: postgres://zettra:${POSTGRES_PASSWORD:-zettra}@postgres:5432/zettra
       INBOX_DIR: /inbox
+      CLAMAV_HOST: clamav
+      # Files wait (and retry) while the scanner is unavailable instead of being processed unscanned.
+      AV_REQUIRED: "true"
     ports:
       - "${ZETTRA_PORT:-4000}:4000"
     volumes:
@@ -37,3 +50,4 @@ services:
 volumes:
   pgdata:
   zettra-data:
+  clamav-db:

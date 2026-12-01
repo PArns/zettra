@@ -63,6 +63,8 @@ export interface NodeTable {
   status: Generated<string>;
   error: string | null;
   props: JsonDefault;
+  security: string | null;
+  mail_class: string | null;
   created_at: DefaultTimestamp;
   updated_at: DefaultTimestamp;
   deleted_at: Timestamp | null;

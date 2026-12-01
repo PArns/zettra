@@ -423,6 +423,18 @@ Every ingest creates the node immediately (status `ingesting`) so the item is vi
 milliseconds; the pipeline fills it in. Multi-page scans that contain several documents are
 **split** automatically (page-level classifier + "new document starts here" detection; reviewable).
 
+### 6.1a Security gate (as built)
+
+Before `extract`, every blob runs the `security` step (idempotent like every step, stored as an
+`extraction` row for provenance, mirrored into the typed column `node.security`). It combines
+pure heuristics (`packages/core/src/security.ts`: executables, scripts, double extensions,
+bidi-override names, magic-vs-extension mismatch, macro projects, encrypted archives, ZIP/gzip
+decompression bombs from central-directory metadata) with clamd over TCP (INSTREAM). A scanner hit
+or a dangerous-by-construction file is `quarantined`: no extraction, no thumbnails, download only
+with an explicit confirmation and always as `application/octet-stream`. Mail containers stay
+readable; their attachments are gated as their own nodes. A user release is final (invariant 5).
+SPEC-GAP: archive contents are not extracted yet; when they are, the same limits apply per level.
+
 ### 6.2 Pipeline DAG
 
 ```

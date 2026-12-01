@@ -45,6 +45,23 @@ For Google, create an OAuth client (web application) in the Google Cloud Console
 URI shown in the super admin (`$PUBLIC_URL/api/oauth/google/callback`), enable the Gmail API and the
 Google Calendar API, and enter client ID + secret in the super admin.
 
+### Attachment security
+
+Every file (upload, watched folder, mail attachment, MCP upload) passes a security gate before any
+parser touches it:
+
+- **ClamAV** (`clamav` service in compose, `CLAMAV_HOST`/`CLAMAV_PORT`). With `AV_REQUIRED=true`
+  (the compose default) files wait and retry while the scanner is unavailable.
+- **Built-in rules**, also without ClamAV: programs and scripts, disguised names
+  (`Rechnung.pdf.exe`, right-to-left tricks), content that contradicts its extension, disk images,
+  macro documents, password-protected archives and **decompression bombs** (declared size/ratio,
+  overlapping entries, nested archives — read from the ZIP directory, nothing is ever unpacked).
+- Mails are limited to 50 attachments / 200 MB and three levels of mails-in-mails.
+
+Results: `clean`, `suspicious` (processed, served only as download), `quarantined` (never parsed,
+download blocked) or `released` (explicit user decision via `POST /api/nodes/:id/security`,
+never overwritten by a later run).
+
 ### Super admin
 
 Set `ZETTRA_ADMIN_TOKEN` and open `/admin`: all tenants with usage and cost, the Anthropic key

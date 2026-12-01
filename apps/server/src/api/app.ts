@@ -3,7 +3,8 @@ import { EDGE_KINDS } from '@zettra/core';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
-import { withTenant } from '../db/db.js';
+import { sql } from 'kysely';
+import { newId, withTenant } from '../db/db.js';
 import { dashboard, recentJobs } from '../services/dashboard.js';
 import { ingest, reprocess } from '../services/ingest.js';
 import {
@@ -46,7 +47,7 @@ const uuid = z.string().uuid();
 
 class HttpError extends Error {
   constructor(
-    readonly status: 400 | 404 | 413,
+    readonly status: 400 | 403 | 404 | 413,
     message: string,
   ) {
     super(message);
@@ -407,21 +408,53 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
   app.get('/api/nodes/:id/file', async (c) => {
     const id = parse(uuid, c.req.param('id'));
     const node = await withTenant(ctx.db, actor.tenantId, (tx) =>
-      tx.selectFrom('node').select(['blob_sha256', 'mime', 'original_name']).where('id', '=', id).executeTakeFirst(),
+      tx.selectFrom('node').select(['blob_sha256', 'mime', 'original_name', 'security']).where('id', '=', id).executeTakeFirst(),
     );
     if (!node?.blob_sha256) throw new HttpError(404, 'no file');
+    // Quarantined files are only handed out on explicit request, and then always as a download.
+    if (node.security === 'quarantined' && c.req.query('confirm') !== 'quarantined') throw new HttpError(403, 'file is quarantined');
     const bytes = await ctx.blobs.get(node.blob_sha256);
-    const mime = node.mime ?? 'application/octet-stream';
-    const active = ACTIVE_CONTENT.test(mime);
+    const risky = node.security === 'quarantined' || node.security === 'suspicious' || node.security === 'unscanned' || node.security === 'released';
+    const mime = risky ? 'application/octet-stream' : (node.mime ?? 'application/octet-stream');
+    const active = risky || ACTIVE_CONTENT.test(mime);
     const name = encodeURIComponent(node.original_name ?? 'file');
     return c.body(new Uint8Array(bytes), 200, {
-      'content-type': active ? 'text/plain; charset=utf-8' : mime,
+      'content-type': risky ? 'application/octet-stream' : active ? 'text/plain; charset=utf-8' : mime,
       'content-disposition': `${active ? 'attachment' : 'inline'}; filename*=UTF-8''${name}`,
       'x-content-type-options': 'nosniff',
       // Sandbox everything except formats the browser renders natively (its PDF viewer needs plugins).
       ...(/^(application\/pdf|image\/(png|jpe?g|gif|webp|avif)|audio\/|video\/)/i.test(mime) ? {} : { 'content-security-policy': 'sandbox' }),
       'cache-control': 'private, max-age=31536000, immutable',
     });
+  });
+
+  /** Explicit user decision on a file's security status: release a false positive or quarantine by hand. */
+  app.post('/api/nodes/:id/security', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(z.object({ action: z.enum(['release', 'quarantine']) }), await c.req.json());
+    const ok = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+      const node = await tx.selectFrom('node').select(['security', 'blob_sha256']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
+      if (!node?.blob_sha256) return false;
+      await tx
+        .updateTable('node')
+        .set({
+          security: input.action === 'release' ? 'released' : 'quarantined',
+          status: input.action === 'quarantine' ? 'quarantined' : 'ingesting',
+          props: sql`props || jsonb_build_object('securityDecision', jsonb_build_object('action', ${input.action}::text, 'from', ${node.security}::text, 'at', now()))`,
+          updated_at: new Date(),
+        })
+        .where('id', '=', id)
+        .execute();
+      await tx
+        .insertInto('feedback')
+        .values({ id: newId(), tenant_id: actor.tenantId, user_id: actor.userId || null, target_type: 'node', target_id: id, verdict: input.action === 'release' ? 'released' : 'quarantined', note: `security was ${node.security}` })
+        .execute();
+      // Released: run the pipeline now (the stored scan is reused, the gate respects the release).
+      if (input.action === 'release') await ctx.queue.enqueuePipeline(tx, { tenantId: actor.tenantId, nodeId: id });
+      return true;
+    });
+    if (!ok) throw new HttpError(404, 'no file');
+    return c.json({ ok: true });
   });
 
   app.get('/api/nodes/:id/neighbors', async (c) => {

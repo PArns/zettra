@@ -9,6 +9,7 @@ import { migrate } from './db/migrate.js';
 import { JobQueue } from './queue.js';
 import { SecretBox } from './secrets.js';
 import { costUsd, Platform } from './services/platform.js';
+import { ClamAv } from './security/clamav.js';
 
 /** Builds the shared context: migrates, bootstraps the default tenant, starts the queue. */
 export async function createAppContext(config: Config): Promise<{ ctx: AppContext; actor: Actor; close: () => Promise<void> }> {
@@ -36,6 +37,7 @@ export async function createAppContext(config: Config): Promise<{ ctx: AppContex
     queue,
     secrets,
     platform,
+    ...(config.CLAMAV_HOST ? { av: new ClamAv(config.CLAMAV_HOST, config.CLAMAV_PORT) } : {}),
   };
   return {
     ctx,

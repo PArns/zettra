@@ -18,6 +18,15 @@ const schema = z.object({
   WEB_DIST_DIR: z.string().optional(),
   MAX_UPLOAD_MB: z.coerce.number().default(512),
 
+  // Virus scanning: a clamd container (TCP INSTREAM). Without it only the built-in heuristics run.
+  CLAMAV_HOST: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
+  CLAMAV_PORT: z.coerce.number().int().default(3310),
+  /** true: files wait (job retries) while the scanner is unreachable instead of being processed unscanned. */
+  AV_REQUIRED: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true' || v === '1'),
+
   // Model services — all OpenAI-compatible HTTP endpoints (vLLM, Ollama, TEI, speaches …).
   LLM_URL: optionalUrl,
   LLM_MODEL: z.string().default('qwen3:8b'),
