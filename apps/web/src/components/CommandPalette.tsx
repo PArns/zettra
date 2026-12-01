@@ -194,7 +194,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
                     <div className="preview-foot">
                       <StatusPill status={d.node.status} />
                       <span className="chip-tone muted">
-                        <Link2 size={12} /> {t('palette.links', { count: d.edges.length })}
+                        <Link2 size={12} /> {t('palette.links', { count: d.connections ?? d.edges.length })}
                       </span>
                     </div>
                     <button type="button" className="btn primary preview-open" onClick={() => go(items.find((it) => it.id === d.node.id) ?? focused)}>
