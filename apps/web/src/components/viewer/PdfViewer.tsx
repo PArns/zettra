@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Download, ExternalLink, Lock, Maximize, Minimize, MoveHorizontal, PanelLeft, RotateCw, Scan, Search, X, ZoomIn, ZoomOut, FileWarning } from 'lucide-react';
+import { ChevronDown, ChevronUp, Download, ExternalLink, Lock, Maximize2, Minimize2, MoveHorizontal, PanelLeft, RotateCw, Scan, Search, X, ZoomIn, ZoomOut, FileWarning } from 'lucide-react';
 import { getDocument, GlobalWorkerOptions, PixelsPerInch, TextLayer, VerbosityLevel, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist';
 import type { TextContent, TextItem } from 'pdfjs-dist/types/src/display/api';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -191,7 +191,11 @@ export default function PdfViewer({ url, name, hl }: { url: string; name: string
   useEffect(() => {
     if (!full) return;
     const change = () => !document.fullscreenElement && setFull(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && !document.fullscreenElement && setFull(false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      setFull(false);
+      if (document.fullscreenElement) void document.exitFullscreen();
+    };
     document.addEventListener('fullscreenchange', change);
     window.addEventListener('keydown', esc);
     return () => {
@@ -318,7 +322,7 @@ export default function PdfViewer({ url, name, hl }: { url: string; name: string
         <a className="icon-btn dv-wide" href={url} target="_blank" rel="noopener noreferrer" title={t('viewer.openTab')} aria-label={t('viewer.openTab')}>
           <ExternalLink />
         </a>
-        {tool(full ? t('viewer.exitFullscreen') : t('viewer.fullscreen'), full ? Minimize : Maximize, toggleFull, { disabled: false })}
+        {tool(full ? t('viewer.exitFullscreen') : t('viewer.fullscreen'), full ? Minimize2 : Maximize2, toggleFull, { disabled: false })}
         <span className="dv-narrow">
           <MoreMenu
             items={[
