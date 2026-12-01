@@ -20,7 +20,7 @@ import {
   Trash,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { domainColor, useDomain } from '../components/domain';
 import { api, type EdgeView, type Field, type NodeDetail } from '../api';
@@ -29,6 +29,7 @@ import { GraphMap } from '../components/GraphMap';
 import { LinkPicker } from '../components/LinkPicker';
 import { NewCaseButton } from '../components/cases';
 import { VersionPanels } from '../components/VersionDiff';
+import { SummaryEditor } from '../components/editor/SummaryEditor';
 import { canPreview, DownloadLink, MailClassPanel, SecurityBanner } from '../components/MailSecurity';
 import { iconFor, NodeIcon, PageSkeleton, StatusPill, useToast } from '../components/ui';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
@@ -117,12 +118,7 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
       {d.node.type === 'event' && <EventPanel d={d} />}
       {d.node.type === 'email' && d.node.mail_class !== undefined && <MailClassPanel d={d} />}
       <Properties d={d} />
-      {d.node.summary && !isEntity && (
-        <div className="summary-box">
-          <Sparkles size={16} />
-          <div>{d.node.summary}</div>
-        </div>
-      )}
+      {!isEntity && (d.node.summary || PAGE_TYPES.includes(d.node.type)) && <SummaryEditor id={d.node.id} summary={d.node.summary ?? ''} />}
 
       <div className="tabs" role="tablist">
         {!isEntity && (
@@ -321,7 +317,28 @@ function Properties({ d }: { d: NodeDetail }) {
   );
 }
 
+// The block editor (TipTap) is loaded on first use, not with the app shell.
+const PageEditor = lazy(() => import('../components/editor/PageEditor').then((m) => ({ default: m.PageEditor })));
+
+/** Types with a user page next to their original (design doc §16j); a note's page is its content. */
+const PAGE_TYPES = ['document', 'email', 'transcript'];
+
 function Content({ d }: { d: NodeDetail }) {
+  const page =
+    d.node.type === 'note' ? (
+      <PageEditor key={d.node.id} nodeId={d.node.id} mode="note" />
+    ) : PAGE_TYPES.includes(d.node.type) ? (
+      <PageEditor key={d.node.id} nodeId={d.node.id} mode="document" workingCopy={['text', 'html', 'office', 'email'].includes(d.node.content_kind ?? '')} />
+    ) : null;
+  return (
+    <>
+      {page && <Suspense fallback={<div className="ed-loading faint">…</div>}>{page}</Suspense>}
+      {d.node.type !== 'note' && <OriginalContent d={d} />}
+    </>
+  );
+}
+
+function OriginalContent({ d }: { d: NodeDetail }) {
   const t = useT();
   const [params] = useSearchParams();
   const hl = params.get('hl');
