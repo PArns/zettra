@@ -7,6 +7,7 @@ import { reclassifyAll } from '../services/domains.js';
 import { caldavConfig, icsConfig, imapConfig, loadAccount, saveSyncState } from './accounts.js';
 import { syncCalendar, syncWindow } from './calendar.js';
 import { syncImap } from './imap.js';
+import { syncGoogle } from './google.js';
 
 export const SYNC_QUEUE = 'sync';
 
@@ -21,6 +22,7 @@ export async function syncAccount(ctx: AppContext, actor: Actor, accountId: stri
   if (!account) throw new Error('account not found');
   try {
     if (account.kind === 'imap') return { kind: 'imap', ...(await syncImap(ctx, actor, account)) };
+    if (account.kind === 'google') return { kind: 'google', ...(await syncGoogle(ctx, actor, account)) };
     return { kind: account.kind, ...(await syncCalendar(ctx, actor, account)) };
   } catch (err) {
     await saveSyncState(ctx, actor, accountId, account.cursor, (err as Error).message.slice(0, 500));

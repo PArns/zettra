@@ -171,7 +171,7 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
   }
 
   // Privacy per fact (§18 #12): sources about local-only topics never go to a cloud model.
-  const policy: PrivacyPolicy = sources.some((s) => s.restricted) ? 'local_only' : ctx.router.defaultPolicy;
+  const policy: PrivacyPolicy = sources.some((s) => s.restricted) ? 'local_only' : ctx.platform.policyFor(actor.tenantId);
   const toCitations = (used: number[], quoteFor?: (n: number) => string | undefined) =>
     used.map((n) => {
       const s = sources.find((x) => x.n === n)!;
@@ -184,6 +184,7 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
       const raw = await ctx.router.chatText(buildAskPrompt(question, sources), {
         purpose: 'ask',
         policy,
+        tenantId: actor.tenantId,
         promptVersion: ASK_PROMPT_VERSION,
         report: (r: ModelCallReport) => logRun(ctx, actor, r),
       });
@@ -226,6 +227,7 @@ async function logRun(ctx: AppContext, actor: Actor, r: ModelCallReport) {
         latency_ms: r.latencyMs,
         ok: r.ok,
         error: r.error ?? null,
+        cost_usd: r.costUsd ?? 0,
       })
       .execute(),
   ).catch(() => {});

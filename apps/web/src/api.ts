@@ -169,6 +169,7 @@ export interface Attention {
   links: LinkSuggestion[];
   contracts: ContractItem[];
   newToday: number;
+  events: UpcomingEvent[];
 }
 
 export interface AskResult {
@@ -208,6 +209,72 @@ export interface QualityRow {
   precision: number | null;
 }
 
+
+export type DomainMode = 'always' | 'mostly' | 'sometimes' | 'none';
+
+export interface Account {
+  id: string;
+  kind: 'imap' | 'ics' | 'caldav' | 'google';
+  name: string;
+  domain: string | null;
+  domainMode: DomainMode;
+  enabled: boolean;
+  config: Record<string, unknown>;
+  hasSecret: boolean;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  stats: Record<string, unknown>;
+}
+
+export interface ConnectionTest {
+  ok: boolean;
+  message: string;
+  folders?: Array<{ path: string; specialUse?: string }>;
+  calendars?: string[];
+  events?: number;
+}
+
+export interface UpcomingEvent {
+  id: string;
+  title: string | null;
+  start: string;
+  end: string;
+  all_day: boolean;
+  location: string | null;
+  notes: number;
+  attendees: number;
+}
+
+export interface AdminOverview {
+  tenants: Array<{
+    id: string;
+    name: string;
+    createdAt: string;
+    users: number;
+    accounts: number;
+    storageBytes: number;
+    failed: number;
+    counts: Record<string, number>;
+    usage: { calls: number; inputTokens: number; outputTokens: number; costUsd: number; errors: number };
+    budgetUsd: number | null;
+    policy: 'local_only' | 'cloud_allowed' | null;
+    effectivePolicy: 'local_only' | 'cloud_allowed';
+  }>;
+  totals: { tenants: number; costUsd: number; calls: number; storageBytes: number };
+  ai: {
+    cloudEnabled: boolean;
+    models: { enrich: string; ask: string };
+    globalBudgetUsd: number | null;
+    hasKey: boolean;
+    keySource: 'admin' | 'env' | null;
+    keyHint: string | null;
+    availableModels: string[];
+    defaultPolicy: string;
+  };
+  google: { configured: boolean; clientId: string | null; redirectUri: string };
+  system: { dbSizeBytes: number; jobs: Array<{ name: string; state: string; n: number }>; models: Record<string, ModelInfo> };
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -236,9 +303,35 @@ const jsonBody = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+function adminInit(token: string, init: RequestInit = {}): RequestInit {
+  return { ...init, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...(init.headers ?? {}) } };
+}
+
 const dq = (domain?: string) => (domain && domain !== 'all' ? `domain=${encodeURIComponent(domain)}` : '');
 
 export const api = {
+  accounts: () => request<Account[]>('/api/accounts'),
+  createAccount: (input: Record<string, unknown>) => request<Account>('/api/accounts', { method: 'POST', ...jsonBody(input) }),
+  googleStatus: () => request<{ configured: boolean }>('/api/oauth/google/status'),
+  googleStart: (input: { mail: boolean; calendar: boolean; domain?: string; domainMode?: DomainMode; name?: string }) =>
+    request<{ url: string }>('/api/oauth/google/start', { method: 'POST', ...jsonBody(input) }),
+  testAccount: (input: { kind: string; config: Record<string, unknown>; password?: string }) =>
+    request<ConnectionTest>('/api/accounts/test', { method: 'POST', ...jsonBody(input) }),
+  updateAccount: (id: string, patch: Record<string, unknown>) => request<{ ok: true; reclassified: number }>(`/api/accounts/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
+  deleteAccount: (id: string) => request<{ ok: true }>(`/api/accounts/${id}`, { method: 'DELETE' }),
+  syncAccount: (id: string) => request<Record<string, unknown>>(`/api/accounts/${id}/sync?wait=1`, { method: 'POST' }),
+  upcomingEvents: (days = 7, domain?: string) => request<UpcomingEvent[]>(`/api/events/upcoming?days=${days}${dq(domain) ? `&${dq(domain)}` : ''}`),
+  eventNote: (id: string, text: string) => request<{ nodeId: string }>(`/api/events/${id}/note`, { method: 'POST', ...jsonBody({ text }) }),
+  admin: {
+    overview: (token: string) => request<AdminOverview>('/api/admin/overview', adminInit(token)),
+    updateGoogle: (token: string, patch: { clientId?: string; clientSecret?: string | null }) =>
+      request<{ configured: boolean; clientId: string | null; redirectUri: string }>('/api/admin/google', adminInit(token, { method: 'PUT', body: JSON.stringify(patch) })),
+    updateAi: (token: string, patch: Record<string, unknown>) => request<AdminOverview['ai']>('/api/admin/ai', adminInit(token, { method: 'PUT', body: JSON.stringify(patch) })),
+    testAi: (token: string) => request<{ ok: boolean; model?: string; reply?: string; latencyMs?: number; costUsd?: number; message?: string }>('/api/admin/ai/test', adminInit(token, { method: 'POST' })),
+    updateTenant: (token: string, id: string, patch: Record<string, unknown>) =>
+      request<{ ok: true }>(`/api/admin/tenants/${id}`, adminInit(token, { method: 'PATCH', body: JSON.stringify(patch) })),
+    createTenant: (token: string, name: string) => request<{ id: string }>('/api/admin/tenants', adminInit(token, { method: 'POST', body: JSON.stringify({ name }) })),
+  },
   dashboard: () => request<Dashboard>('/api/dashboard'),
   attention: (domain?: string) => request<Attention>(`/api/attention?${dq(domain)}`),
   brief: (domain?: string) => request<{ text: string; lines: string[] }>(`/api/brief?${dq(domain)}`),

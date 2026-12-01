@@ -25,6 +25,17 @@ export interface ModelCallReport {
   latencyMs: number;
   ok: boolean;
   error?: string;
+  /** USD, for cloud calls (budgets). */
+  costUsd?: number;
+}
+
+/** Supplied by the platform settings (super admin): key, model per purpose, budget. */
+export interface CloudProvider {
+  ready(): boolean;
+  anthropicKey(): string | undefined;
+  modelFor(purpose: string): string;
+  checkBudget(tenantId: string): Promise<void>;
+  costUsd(model: string, inputTokens?: number, outputTokens?: number): number;
 }
 
 export type ModelCallReporter = (report: ModelCallReport) => Promise<void> | void;
@@ -45,7 +56,7 @@ export function assertAllowed(policy: PrivacyPolicy, locality: ProviderLocality)
 
 export class ModelRouter {
   private readonly endpoints: Partial<Record<ModelRole, Endpoint>>;
-  private readonly claude: ClaudeClient | undefined;
+  private cloud: CloudProvider | undefined;
 
   constructor(
     private readonly config: Config,
@@ -59,7 +70,6 @@ export class ModelRouter {
       ocr: ep(config.OCR_URL, config.OCR_MODEL),
       asr: ep(config.ASR_URL, config.ASR_MODEL),
     };
-    this.claude = config.ANTHROPIC_API_KEY ? new ClaudeClient(config.ANTHROPIC_API_KEY, config.CLOUD_LLM_MODEL) : undefined;
   }
 
   /** The tenant-wide default policy; per-document restrictions can only make it stricter. */
@@ -68,20 +78,24 @@ export class ModelRouter {
   }
 
   /** Whether a language model may be used for data under `policy` (local first, cloud opt-in). */
+  setCloud(provider: CloudProvider): void {
+    this.cloud = provider;
+  }
+
   llmAvailable(policy: PrivacyPolicy): boolean {
-    return this.endpoints.llm !== undefined || (policy === 'cloud_allowed' && this.claude !== undefined);
+    return this.endpoints.llm !== undefined || (policy === 'cloud_allowed' && !!this.cloud?.ready());
   }
 
   describeLlm(): { configured: boolean; model?: string; url?: string; cloud?: boolean } {
     if (this.endpoints.llm) return { configured: true, model: this.endpoints.llm.model, url: this.endpoints.llm.url };
-    if (this.claude && this.config.ZETTRA_AI_POLICY === 'cloud_allowed') return { configured: true, model: this.claude.model, cloud: true };
+    if (this.cloud?.ready()) return { configured: true, model: this.cloud.modelFor('enrich'), cloud: true };
     return { configured: false };
   }
 
   /** Free-text completion (used by Ask). Local endpoint first, Claude only if the policy allows. */
   async chatText(
     prompt: string,
-    opts: { purpose: string; policy: PrivacyPolicy; promptVersion?: string; report?: ModelCallReporter },
+    opts: { purpose: string; policy: PrivacyPolicy; promptVersion?: string; report?: ModelCallReporter; tenantId?: string },
   ): Promise<string> {
     if (this.endpoints.llm) {
       return this.call('llm', opts.purpose, opts.policy, opts.report, async (e) => {
@@ -102,13 +116,17 @@ export class ModelRouter {
 
   private async cloudCall(
     prompt: string,
-    opts: { purpose: string; policy: PrivacyPolicy; promptVersion?: string; report?: ModelCallReporter },
+    opts: { purpose: string; policy: PrivacyPolicy; promptVersion?: string; report?: ModelCallReporter; tenantId?: string },
   ): Promise<string> {
-    if (!this.claude) throw new Error('no language model configured (LLM_URL or ANTHROPIC_API_KEY)');
+    const key = this.cloud?.ready() ? this.cloud.anthropicKey() : undefined;
+    if (!this.cloud || !key) throw new Error('no language model configured (LLM_URL or Anthropic key)');
     assertAllowed(opts.policy, 'cloud');
+    // Budgets are enforced before the call; callers fall back to heuristics / extractive answers.
+    if (opts.tenantId) await this.cloud.checkBudget(opts.tenantId);
+    const model = this.cloud.modelFor(opts.purpose);
     const started = Date.now();
     try {
-      const r = await this.claude.complete(prompt, { effort: 'low' });
+      const r = await new ClaudeClient(key, model).complete(prompt, { effort: 'low' });
       await opts.report?.({
         purpose: opts.purpose,
         provider: 'anthropic',
@@ -117,6 +135,7 @@ export class ModelRouter {
         ok: true,
         inputTokens: r.inputTokens,
         outputTokens: r.outputTokens,
+        costUsd: this.cloud.costUsd(model, r.inputTokens, r.outputTokens),
         ...(opts.promptVersion ? { promptVersion: opts.promptVersion } : {}),
       });
       return r.text;
@@ -124,7 +143,7 @@ export class ModelRouter {
       await opts.report?.({
         purpose: opts.purpose,
         provider: 'anthropic',
-        model: this.claude.model,
+        model,
         latencyMs: Date.now() - started,
         ok: false,
         error: (err as Error).message.slice(0, 500),
@@ -201,7 +220,7 @@ export class ModelRouter {
   /** Chat completion constrained to a JSON object; returns the parsed object. */
   async chatJson(
     prompt: string,
-    opts: { purpose: string; policy: PrivacyPolicy; promptVersion?: string; report?: ModelCallReporter },
+    opts: { purpose: string; policy: PrivacyPolicy; promptVersion?: string; report?: ModelCallReporter; tenantId?: string },
   ): Promise<unknown> {
     if (!this.endpoints.llm) return parseJsonLoose(await this.cloudCall(prompt, opts));
     return this.call(

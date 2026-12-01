@@ -102,6 +102,10 @@ export const EDGE_LABELS: Record<string, [string, string]> = {
   in_domain: ['Bereich', 'Einträge im Bereich'],
   due_for: ['Aufgabe zu', 'Aufgaben'],
   invoice_for: ['Rechnung zu', 'Rechnungen'],
+  participant: ['Teilnehmer', 'Termine'],
+  notes_of: ['Notizen zu', 'Notizen zum Termin'],
+  invitation_for: ['Einladung zu', 'Einladungen'],
+  derived_from: ['Stammt aus', 'Enthält'],
 };
 
 export function edgeLabel(kind: string, direction: 'out' | 'in'): string {

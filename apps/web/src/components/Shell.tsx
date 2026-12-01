@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Activity, Folder, Inbox, LayoutDashboard, ListChecks, Search, Settings2, TrendingUp } from 'lucide-react';
+import { Activity, Folder, Inbox, LayoutDashboard, ListChecks, Plug, Search, Settings2, ShieldCheck, TrendingUp } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { api } from '../api';
@@ -127,6 +127,9 @@ export function Shell({ children }: { children: ReactNode }) {
         <NavLink to="/insights" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
           <TrendingUp /> Lernkurve
         </NavLink>
+        <NavLink to="/connections" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+          <Plug /> Verbindungen
+        </NavLink>
         <button className="nav-item" onClick={() => setShowOnboarding(true)}>
           <Settings2 /> Bereiche & Lernquellen
         </button>
@@ -134,6 +137,9 @@ export function Shell({ children }: { children: ReactNode }) {
         <div className="nav-section">Debug</div>
         <NavLink to="/debug" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
           <Activity /> Pipeline & Modelle
+        </NavLink>
+        <NavLink to="/admin" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+          <ShieldCheck /> Super-Admin
         </NavLink>
       </aside>
       <main className="main">{children}</main>

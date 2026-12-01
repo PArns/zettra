@@ -19,9 +19,11 @@ import {
 } from '../services/nodes.js';
 import { search, suggest } from '../services/search.js';
 import { handleMcp } from '../mcp.js';
+import { createAdminApi } from './admin.js';
 import { accountInput, createAccount, deleteAccount, domainMode, listAccounts, updateAccount } from '../connectors/accounts.js';
 import { upcomingEvents } from '../connectors/calendar.js';
 import { enqueueSync, reclassifyAfterAccountChange, syncAccount, testConnection } from '../connectors/sync.js';
+import { completeGoogleAuth, startGoogleAuth } from '../connectors/google.js';
 import { inDomainSql } from '../services/domains.js';
 import { ask } from '../services/ask.js';
 import {
@@ -78,6 +80,9 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
 
   app.get('/api/dashboard', async (c) => c.json(await dashboard(ctx, actor)));
 
+  // ---- Super admin (platform operator) -------------------------------------------------------
+  app.route('/api/admin', createAdminApi(ctx));
+
   // ---- MCP (agents) ------------------------------------------------------------------------
   app.all('/mcp', (c) => handleMcp(ctx, actor, c.req.raw));
 
@@ -133,6 +138,38 @@ export function createApi(ctx: AppContext, actor: Actor): Hono {
     await enqueueSync(ctx, actor, account.id);
     return c.json(account, 201);
   });
+  // Google (Gmail + Calendar API): OAuth start → Google consent → callback creates the account.
+  app.get('/api/oauth/google/status', (c) => c.json({ configured: !!ctx.platform.googleClient() }));
+  app.post('/api/oauth/google/start', async (c) => {
+    const input = parse(
+      z.object({
+        mail: z.boolean().default(true),
+        calendar: z.boolean().default(true),
+        domain: z.string().max(60).optional(),
+        domainMode: domainMode.optional(),
+        name: z.string().max(80).optional(),
+        sinceDays: z.number().int().min(1).max(3650).optional(),
+      }),
+      await c.req.json(),
+    );
+    try {
+      return c.json({ url: startGoogleAuth(ctx, actor, input) });
+    } catch (err) {
+      throw new HttpError(400, (err as Error).message);
+    }
+  });
+  app.get('/api/oauth/google/callback', async (c) => {
+    const error = c.req.query('error');
+    if (error) return c.redirect(`/connections?google=error&message=${encodeURIComponent(error)}`);
+    try {
+      const r = await completeGoogleAuth(ctx, c.req.query('code') ?? '', c.req.query('state') ?? '');
+      await enqueueSync(ctx, r.actor, r.accountId);
+      return c.redirect('/connections?google=connected');
+    } catch (err) {
+      return c.redirect(`/connections?google=error&message=${encodeURIComponent((err as Error).message)}`);
+    }
+  });
+
   app.post('/api/accounts/test', async (c) => {
     const input = parse(z.object({ kind: z.enum(['imap', 'ics', 'caldav']), config: z.record(z.string(), z.unknown()), password: z.string().max(500).optional() }), await c.req.json());
     return c.json(await testConnection({ kind: input.kind, config: input.config, ...(input.password ? { password: input.password } : {}) }));

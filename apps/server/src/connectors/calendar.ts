@@ -90,6 +90,23 @@ export async function upsertEvents(
         res.ids.push(current.id);
         continue;
       }
+      // The same occurrence in two connected calendars (shared invite in work + private
+      // calendar) stays one event node; the first calendar owns it.
+      const twin = adopt
+        ? await tx
+            .selectFrom('node')
+            .select('id')
+            .where('type', '=', 'event')
+            .where('source_ref', '=', ev.key)
+            .where('source', 'like', 'cal:%')
+            .where('source', '<>', opts.source)
+            .where('deleted_at', 'is', null)
+            .executeTakeFirst()
+        : undefined;
+      if (twin) {
+        res.ids.push(twin.id);
+        continue;
+      }
       const id = newId();
       await tx
         .insertInto('node')

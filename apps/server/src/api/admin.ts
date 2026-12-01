@@ -1,0 +1,165 @@
+import { timingSafeEqual } from 'node:crypto';
+import { Hono } from 'hono';
+import { sql } from 'kysely';
+import { z } from 'zod';
+import { ClaudeClient } from '../ai/claude.js';
+import { createTenant } from '../bootstrap.js';
+import type { AppContext } from '../context.js';
+import { withTenant } from '../db/db.js';
+import { CLOUD_MODELS, costUsd } from '../services/platform.js';
+
+function tokenOk(header: string | undefined, expected: string): boolean {
+  const given = Buffer.from(header?.match(/^Bearer\s+(.+)$/i)?.[1] ?? '');
+  const want = Buffer.from(expected);
+  return given.length === want.length && timingSafeEqual(given, want);
+}
+
+/**
+ * Super-admin API (platform operator, not a tenant user): all tenants with usage and cost,
+ * the Anthropic key and models, budgets and AI policies. Guarded by ZETTRA_ADMIN_TOKEN.
+ * Tenant data is still read through RLS-scoped transactions, one tenant at a time.
+ */
+export function createAdminApi(ctx: AppContext): Hono {
+  const app = new Hono();
+
+  app.use('*', async (c, next) => {
+    const token = ctx.config.ZETTRA_ADMIN_TOKEN;
+    if (!token) return c.json({ error: 'super admin is disabled — set ZETTRA_ADMIN_TOKEN (≥16 chars)' }, 404);
+    if (!tokenOk(c.req.header('authorization'), token)) return c.json({ error: 'unauthorized' }, 401);
+    await next();
+  });
+
+  app.get('/overview', async (c) => {
+    const tenants = await ctx.db.selectFrom('tenant').select(['id', 'name', 'plan', 'created_at']).orderBy('created_at').execute();
+    const rows = [];
+    for (const t of tenants) {
+      const stats = await withTenant(ctx.db, t.id, async (tx) => {
+        const counts = await sql<{ type: string; n: number }>`select type, count(*)::int as n from node where deleted_at is null group by type`.execute(tx);
+        const misc = await sql<{ users: number; accounts: number; storage: string | null; failed: number }>`
+          select (select count(*)::int from app_user) as users,
+                 (select count(*)::int from account) as accounts,
+                 (select sum(size_bytes) from blob) as storage,
+                 (select count(*)::int from node where status = 'failed' and deleted_at is null) as failed`.execute(tx);
+        const usage = await sql<{ calls: number; input: string | null; output: string | null; cost: string | null; errors: number }>`
+          select count(*)::int as calls, sum(input_tokens) as input, sum(output_tokens) as output, sum(cost_usd) as cost,
+                 count(*) filter (where not ok)::int as errors
+          from model_run where created_at >= date_trunc('month', now())`.execute(tx);
+        return { counts: Object.fromEntries(counts.rows.map((r) => [r.type, r.n])), misc: misc.rows[0]!, usage: usage.rows[0]! };
+      });
+      const ai = ctx.platform.tenantAi(t.id);
+      rows.push({
+        id: t.id,
+        name: t.name,
+        plan: t.plan,
+        createdAt: t.created_at,
+        users: stats.misc.users,
+        accounts: stats.misc.accounts,
+        storageBytes: Number(stats.misc.storage ?? 0),
+        failed: stats.misc.failed,
+        counts: stats.counts,
+        usage: {
+          calls: stats.usage.calls,
+          inputTokens: Number(stats.usage.input ?? 0),
+          outputTokens: Number(stats.usage.output ?? 0),
+          costUsd: Number(stats.usage.cost ?? 0),
+          errors: stats.usage.errors,
+        },
+        budgetUsd: ai.budgetUsd,
+        policy: ai.policy,
+        effectivePolicy: ctx.platform.policyFor(t.id),
+      });
+    }
+    const jobs = await sql<{ name: string; state: string; n: number }>`
+      select name, state::text, count(*)::int as n from pgboss.job group by name, state`.execute(ctx.db).catch(() => ({ rows: [] as Array<{ name: string; state: string; n: number }> }));
+    const dbSize = await sql<{ size: string }>`select pg_database_size(current_database())::text as size`.execute(ctx.db);
+    return c.json({
+      tenants: rows,
+      totals: {
+        tenants: rows.length,
+        costUsd: Math.round(rows.reduce((s, r) => s + r.usage.costUsd, 0) * 1e6) / 1e6,
+        calls: rows.reduce((s, r) => s + r.usage.calls, 0),
+        storageBytes: rows.reduce((s, r) => s + r.storageBytes, 0),
+      },
+      ai: { ...ctx.platform.view(), defaultPolicy: ctx.config.ZETTRA_AI_POLICY },
+      google: ctx.platform.googleView(),
+      system: {
+        dbSizeBytes: Number(dbSize.rows[0]?.size ?? 0),
+        jobs: jobs.rows,
+        models: { llm: ctx.router.describe('llm'), embed: ctx.router.describe('embed'), ocr: ctx.router.describe('ocr'), asr: ctx.router.describe('asr') },
+      },
+    });
+  });
+
+  app.put('/ai', async (c) => {
+    const body = z
+      .object({
+        anthropicKey: z.string().min(10).max(300).nullable().optional(),
+        models: z.object({ enrich: z.enum(CLOUD_MODELS).optional(), ask: z.enum(CLOUD_MODELS).optional() }).optional(),
+        globalBudgetUsd: z.number().min(0).max(1_000_000).nullable().optional(),
+        cloudEnabled: z.boolean().optional(),
+      })
+      .safeParse(await c.req.json());
+    if (!body.success) return c.json({ error: body.error.issues.map((i) => i.message).join('; ') }, 400);
+    const p = body.data;
+    await ctx.platform.updateAi({
+      ...(p.anthropicKey !== undefined ? { anthropicKey: p.anthropicKey } : {}),
+      ...(p.models ? { models: Object.fromEntries(Object.entries(p.models).filter(([, v]) => v)) } : {}),
+      ...(p.globalBudgetUsd !== undefined ? { globalBudgetUsd: p.globalBudgetUsd } : {}),
+      ...(p.cloudEnabled !== undefined ? { cloudEnabled: p.cloudEnabled } : {}),
+    });
+    return c.json(ctx.platform.view());
+  });
+
+  app.put('/google', async (c) => {
+    const body = z
+      .object({ clientId: z.string().min(10).max(300).optional(), clientSecret: z.string().min(5).max(300).nullable().optional() })
+      .safeParse(await c.req.json());
+    if (!body.success) return c.json({ error: body.error.issues.map((i) => i.message).join('; ') }, 400);
+    await ctx.platform.updateGoogle({
+      ...(body.data.clientId ? { clientId: body.data.clientId.trim() } : {}),
+      ...(body.data.clientSecret !== undefined ? { clientSecret: body.data.clientSecret } : {}),
+    });
+    return c.json(ctx.platform.googleView());
+  });
+
+  /** Verifies the key with a tiny request (a few tokens) and reports latency and cost. */
+  app.post('/ai/test', async (c) => {
+    const key = ctx.platform.anthropicKey();
+    if (!key) return c.json({ ok: false, message: 'Kein Anthropic-Key hinterlegt' }, 400);
+    const model = ctx.platform.modelFor('ask');
+    const started = Date.now();
+    try {
+      const r = await new ClaudeClient(key, model).complete('Antworte nur mit dem Wort OK.', { maxTokens: 512 });
+      return c.json({ ok: true, model: r.model, reply: r.text.trim().slice(0, 40), latencyMs: Date.now() - started, costUsd: costUsd(model, r.inputTokens, r.outputTokens) });
+    } catch (err) {
+      return c.json({ ok: false, model, message: (err as Error).message.slice(0, 300) }, 400);
+    }
+  });
+
+  app.patch('/tenants/:id', async (c) => {
+    const body = z
+      .object({
+        name: z.string().min(1).max(120).optional(),
+        policy: z.enum(['local_only', 'cloud_allowed']).nullable().optional(),
+        budgetUsd: z.number().min(0).max(1_000_000).nullable().optional(),
+      })
+      .safeParse(await c.req.json());
+    if (!body.success) return c.json({ error: body.error.issues.map((i) => i.message).join('; ') }, 400);
+    const ok = await ctx.platform.updateTenant(c.req.param('id'), {
+      ...(body.data.name ? { name: body.data.name } : {}),
+      ...(body.data.policy !== undefined ? { policy: body.data.policy } : {}),
+      ...(body.data.budgetUsd !== undefined ? { budgetUsd: body.data.budgetUsd } : {}),
+    });
+    return ok ? c.json({ ok: true }) : c.json({ error: 'tenant not found' }, 404);
+  });
+
+  app.post('/tenants', async (c) => {
+    const body = z.object({ name: z.string().min(1).max(120) }).safeParse(await c.req.json());
+    if (!body.success) return c.json({ error: 'name required' }, 400);
+    const actor = await createTenant(ctx.db, body.data.name);
+    await ctx.platform.refresh();
+    return c.json({ id: actor.tenantId }, 201);
+  });
+
+  return app;
+}

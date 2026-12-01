@@ -9,6 +9,8 @@ import { Dashboard } from './pages/Dashboard';
 import { DebugPage } from './pages/DebugPage';
 import { Inbox } from './pages/Inbox';
 import { Insights } from './pages/Insights';
+import { Connections } from './pages/Connections';
+import { AdminPage } from './pages/AdminPage';
 import { NodePage } from './pages/NodePage';
 import { Review } from './pages/Review';
 import { SearchPage } from './pages/SearchPage';
@@ -31,6 +33,8 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/n/:id" element={<NodePage />} />
               <Route path="/debug" element={<DebugPage />} />
               <Route path="/insights" element={<Insights />} />
+              <Route path="/connections" element={<Connections />} />
+              <Route path="/admin" element={<AdminPage />} />
               <Route path="*" element={<div className="page muted">Seite nicht gefunden.</div>} />
             </Routes>
           </Shell>

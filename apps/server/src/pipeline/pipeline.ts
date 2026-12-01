@@ -123,7 +123,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
   const fullText = pages.map((p) => p.text).join('\n\n');
   // Privacy per fact: documents about local-only topics (health …) never reach a cloud model.
   const sensitive = matchHints(fullText, DEFAULT_TOPICS).some((m) => ctx.config.LOCAL_ONLY_TOPICS.includes(m.key));
-  const llmPolicy: PrivacyPolicy = sensitive ? 'local_only' : ctx.router.defaultPolicy;
+  const llmPolicy: PrivacyPolicy = sensitive ? 'local_only' : ctx.platform.policyFor(tenantId);
   const useLlm = ctx.router.llmAvailable(llmPolicy) && fullText.trim().length > 0;
   const enrichHash = hash(fullText, useLlm ? ctx.router.describeLlm().model ?? '' : 'heuristic');
   let enrichment: Enrichment | undefined;
@@ -153,7 +153,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
       try {
         const raw = await ctx.router.chatJson(
           buildEnrichPrompt({ text: fullText, filename: node.original_name ?? undefined, topicKeys: DEFAULT_TOPICS.map((t) => t.key) }),
-          { purpose: 'enrich', policy: llmPolicy, promptVersion: ENRICH_PROMPT_VERSION, report },
+          { purpose: 'enrich', policy: llmPolicy, promptVersion: ENRICH_PROMPT_VERSION, report, tenantId },
         );
         enrichment = enrichmentSchema.parse(raw);
         // Rules are reliable for some facts (issuer, recurring costs, contract terms) — fill gaps.
@@ -411,6 +411,7 @@ async function logModelRun(ctx: AppContext, tenantId: string, r: ModelCallReport
         latency_ms: r.latencyMs,
         ok: r.ok,
         error: r.error ?? null,
+        cost_usd: r.costUsd ?? 0,
       })
       .execute(),
   ).catch((err) => console.error('[model_run]', err));

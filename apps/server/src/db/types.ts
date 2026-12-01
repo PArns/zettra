@@ -155,7 +155,14 @@ export interface ModelRunTable {
   latency_ms: number | null;
   ok: boolean;
   error: string | null;
+  cost_usd: ColumnType<string, number | undefined, number>;
   created_at: DefaultTimestamp;
+}
+
+export interface PlatformSettingTable {
+  key: string;
+  value: JsonDefault;
+  updated_at: DefaultTimestamp;
 }
 
 export interface AccountTable {
@@ -185,4 +192,5 @@ export interface DB {
   feedback: FeedbackTable;
   model_run: ModelRunTable;
   account: AccountTable;
+  platform_setting: PlatformSettingTable;
 }

@@ -49,6 +49,7 @@ export function NodePage() {
         <NodeIcon type={d.node.type} kind={d.node.content_kind ?? null} size={56} />
       </div>
       <TitleEditor key={d.node.id} id={d.node.id} title={d.node.title ?? ''} />
+      {d.node.type === 'event' && <EventPanel d={d} />}
       <Properties d={d} />
       {d.node.summary && !isEntity && (
         <div style={{ display: 'flex', gap: 10, padding: '12px 14px', background: 'var(--bg-sidebar)', borderRadius: 8, margin: '8px 0' }}>
@@ -463,6 +464,107 @@ function HighlightedText({ text, needle }: { text: string; needle: string | null
         {text.slice(range[0], range[1])}
       </mark>
       {text.slice(range[1])}
+    </>
+  );
+}
+
+function EventPanel({ d }: { d: NodeDetail }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [text, setText] = useState('');
+  const p = d.node.props as { start?: string; end?: string; allDay?: boolean; location?: string | null; description?: string | null; url?: string | null };
+  const add = useMutation({
+    mutationFn: () => api.eventNote(d.node.id, text),
+    onSuccess: () => {
+      setText('');
+      toast('Notiz gespeichert und mit dem Termin verknüpft');
+      void qc.invalidateQueries();
+    },
+  });
+  const when = (() => {
+    if (!p.start) return '—';
+    if (p.allDay) return formatDate(p.start);
+    const s = new Date(p.start);
+    const e = p.end ? new Date(p.end) : undefined;
+    const day = s.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const t = (x: Date) => x.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    return `${day}, ${t(s)}${e ? `–${t(e)}` : ''} Uhr`;
+  })();
+  const people = d.edges.filter((e) => e.kind === 'participant' && e.direction === 'out');
+  const notes = d.edges.filter((e) => e.kind === 'notes_of' && e.direction === 'in' && e.review !== 'rejected');
+  const mails = d.edges.filter((e) => e.kind === 'invitation_for' && e.direction === 'in');
+  return (
+    <div className="event-panel">
+      <div className="event-when">
+        <Calendar size={16} /> {when}
+        {p.location && <span className="faint"> · {p.location}</span>}
+      </div>
+      {people.length > 0 && (
+        <div className="event-people">
+          {people.map((e) => (
+            <Link key={e.id} to={`/n/${e.other_id}`} className="pill person">
+              {e.other_title}
+            </Link>
+          ))}
+        </div>
+      )}
+      {p.description && <div className="event-desc">{p.description}</div>}
+      <h3>Notizen zum Termin {notes.length > 0 && <span className="faint">{notes.length}</span>}</h3>
+      <div className="rows">
+        {notes.map((n) => (
+          <div key={n.id} className="row">
+            <NodeIcon type={n.other_type} />
+            <Link to={`/n/${n.other_id}`} className="row-title">
+              {n.other_title}
+            </Link>
+            <span className="row-meta">
+              {n.origin === 'user' ? 'von dir verknüpft' : `automatisch · ${n.evidence?.map((x) => x.reason).join(' · ') ?? ''}`}
+            </span>
+            {n.review === 'unreviewed' && <ReviewButtonsInline id={n.id} />}
+          </div>
+        ))}
+        {notes.length === 0 && <div className="empty" style={{ padding: '4px 0' }}>Noch keine Notizen. Notizen, Fotos oder Aufnahmen während oder nach dem Termin verknüpft Jarvis automatisch.</div>}
+      </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (text.trim()) add.mutate();
+        }}
+        style={{ display: 'flex', gap: 8, marginTop: 8 }}
+      >
+        <textarea className="field" style={{ flex: 1, minHeight: 60 }} value={text} onChange={(e) => setText(e.target.value)} placeholder="Notiz zu diesem Termin …" />
+        <button className="btn primary" disabled={!text.trim() || add.isPending}>
+          Speichern
+        </button>
+      </form>
+      {mails.length > 0 && (
+        <>
+          <h3>Einladung</h3>
+          {mails.map((m) => (
+            <Link key={m.id} to={`/n/${m.other_id}`} className="row">
+              <NodeIcon type="email" /> <span className="row-title">{m.other_title}</span>
+            </Link>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ReviewButtonsInline({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const review = useMutation({
+    mutationFn: (verdict: 'confirmed' | 'rejected') => api.reviewEdge(id, verdict),
+    onSuccess: () => void qc.invalidateQueries(),
+  });
+  return (
+    <>
+      <button className="icon-btn ok" title="Stimmt" onClick={() => review.mutate('confirmed')}>
+        <Check />
+      </button>
+      <button className="icon-btn no" title="Gehört nicht dazu" onClick={() => review.mutate('rejected')}>
+        <X />
+      </button>
     </>
   );
 }

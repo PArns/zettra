@@ -105,6 +105,7 @@ export function Dashboard() {
           <div className="bento">
             <FeedCard a={att.data} />
             <div className="span-5 col">
+              <EventsCard a={att.data} />
               <LedgerCard a={att.data} />
               <ContractsCard a={att.data} />
             </div>
@@ -338,6 +339,39 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
           </button>
         </div>
         {children}
+      </div>
+    </div>
+  );
+}
+
+function EventsCard({ a }: { a: Attention }) {
+  const navigate = useNavigate();
+  if (a.events.length === 0) return null;
+  const fmt = (e: Attention['events'][number]) => {
+    if (e.all_day) return formatDate(e.start);
+    const d = new Date(e.start);
+    const today = new Date().toDateString() === d.toDateString();
+    return `${today ? 'heute' : d.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' })} ${d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`;
+  };
+  return (
+    <div className="glass card">
+      <div className="card-head">
+        <CalendarClock /> Termine
+      </div>
+      <div className="glass-list">
+        {a.events.slice(0, 6).map((e) => (
+          <div key={e.id} className="glass-row" onClick={() => navigate(`/n/${e.id}`)}>
+            <span className="t">
+              {e.title}
+              <div className="m">
+                {fmt(e)}
+                {e.location ? ` · ${e.location}` : ''}
+                {e.attendees ? ` · ${e.attendees} Teilnehmer` : ''}
+              </div>
+            </span>
+            {e.notes > 0 && <span className="due">{e.notes} Notiz{e.notes > 1 ? 'en' : ''}</span>}
+          </div>
+        ))}
       </div>
     </div>
   );

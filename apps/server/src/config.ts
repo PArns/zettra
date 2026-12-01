@@ -32,7 +32,6 @@ const schema = z.object({
 
   // Opt-in cloud LLM (Claude). Used only when ZETTRA_AI_POLICY=cloud_allowed and no local LLM is set.
   ANTHROPIC_API_KEY: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
-  CLOUD_LLM_MODEL: z.string().default('claude-opus-5-5'),
   ZETTRA_AI_POLICY: z.enum(['local_only', 'cloud_allowed']).default('local_only'),
   /** Topics whose documents never leave the host, whatever the global policy says. */
   LOCAL_ONLY_TOPICS: z
@@ -44,6 +43,14 @@ const schema = z.object({
   ZETTRA_SECRET_KEY: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
   /** Minutes between automatic mail/calendar syncs (0 = manual only). */
   SYNC_INTERVAL_MIN: z.coerce.number().min(0).default(10),
+
+  /** Public base URL of this instance (OAuth redirect URIs), e.g. https://zettra.example.org */
+  PUBLIC_URL: z.string().default('http://localhost:4000').transform((v) => v.replace(/\/+$/, '')),
+  /** Test hook: serve all Google endpoints (OAuth, Gmail, Calendar) from one base URL. */
+  GOOGLE_API_BASE: optionalUrl,
+
+  /** Bearer token for the super-admin API (/api/admin). Unset = super admin disabled. */
+  ZETTRA_ADMIN_TOKEN: z.string().optional().transform((v) => (v && v.trim().length >= 16 ? v.trim() : undefined)),
 
   /** Bearer token for the MCP endpoint (/mcp). Unset = MCP disabled. */
   MCP_TOKEN: z.string().optional().transform((v) => (v && v.trim().length >= 16 ? v.trim() : undefined)),
