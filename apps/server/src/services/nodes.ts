@@ -1,3 +1,4 @@
+import { NOT_CONNECTIONS } from './node-meta.js';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
@@ -87,6 +88,8 @@ export async function getNode(ctx: AppContext, actor: Actor, id: string) {
       node,
       fields,
       edges: edges.rows,
+      // Same count as search cards and the palette (node-meta): active links to other entries.
+      connections: edges.rows.filter((e) => e.review !== 'rejected' && !NOT_CONNECTIONS.includes(e.kind)).length,
       pages,
       chunks: chunkStats,
       extractions: extractions.map((x) => ({
