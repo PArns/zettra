@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
 import type { Locale } from '@zettra/core';
+import { tenantActor } from '../bootstrap.js';
 import { inDomainSql } from './domains.js';
 import { taskTitle } from './jarvis.js';
 
@@ -217,26 +218,47 @@ export async function refreshCase(tx: Tx, caseId: string): Promise<void> {
 
 /** Assigns every content node not yet in a case (backfill after an upgrade, or on demand). */
 export async function rebuildCases(ctx: AppContext, actor: Actor): Promise<number> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
-    const rows = await sql<{ id: string }>`
-      select n.id from node n
-      where n.deleted_at is null and n.type = any(${CASE_MEMBER_TYPES}::text[]) and n.mail_class is distinct from 'spam'
-        and not exists (select 1 from edge e where e.src = n.id and e.kind = 'in_case')
-        and exists (select 1 from edge e where (e.src = n.id or e.dst = n.id) and e.kind = any(${[...CASE_EDGES]}::text[]) and e.review <> 'rejected')
-      order by n.created_at`.execute(tx);
-    const done = new Set<string>();
-    let cases = 0;
-    for (const r of rows.rows) {
-      if (done.has(r.id)) continue;
-      const id = await assignCases(tx, actor, r.id);
-      if (id) {
-        cases++;
-        const members = await tx.selectFrom('edge').select('src').where('dst', '=', id).where('kind', '=', 'in_case').execute();
-        members.forEach((m) => done.add(m.src));
-      }
+  const ids = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+    (
+      await sql<{ id: string }>`
+        select n.id from node n
+        where n.deleted_at is null and n.type = any(${CASE_MEMBER_TYPES}::text[]) and n.mail_class is distinct from 'spam'
+          and not exists (select 1 from edge e where e.src = n.id and e.kind = 'in_case')
+          and exists (select 1 from edge e where (e.src = n.id or e.dst = n.id) and e.kind = any(${[...CASE_EDGES]}::text[]) and e.review <> 'rejected')
+        order by n.created_at`.execute(tx)
+    ).rows.map((r) => r.id),
+  );
+  // One short transaction per node: no long lock-holding transaction next to the live pipeline.
+  const done = new Set<string>();
+  let cases = 0;
+  for (const nodeId of ids) {
+    if (done.has(nodeId)) continue;
+    const members = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+      const id = await assignCases(tx, actor, nodeId);
+      return id ? (await tx.selectFrom('edge').select('src').where('dst', '=', id).where('kind', '=', 'in_case').execute()).map((m) => m.src) : undefined;
+    });
+    if (members) {
+      cases++;
+      members.forEach((m) => done.add(m));
     }
-    return cases;
-  });
+  }
+  return cases;
+}
+
+/**
+ * Startup backfill for content that existed before cases did — once per tenant. New content gets
+ * its case in the pipeline; without the flag, every loose pair (a mail with one attachment) would
+ * be re-checked on every start.
+ */
+export async function backfillCases(ctx: AppContext): Promise<void> {
+  for (const t of await ctx.db.selectFrom('tenant').select(['id', 'settings']).execute()) {
+    if ((t.settings as { casesBackfilled?: boolean }).casesBackfilled) continue;
+    const actor = await tenantActor(ctx.db, t.id);
+    if (!actor) continue;
+    const n = await rebuildCases(ctx, actor);
+    await ctx.db.updateTable('tenant').set({ settings: sql`settings || '{"casesBackfilled": true}'::jsonb` }).where('id', '=', t.id).execute();
+    if (n) console.log(`[cases] assembled ${n} case(s) for tenant ${t.id}`);
+  }
 }
 
 // ---- read side ---------------------------------------------------------------------------------

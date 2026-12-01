@@ -277,4 +277,23 @@ describe('calendar sync and meeting notes', () => {
     const a = await attention(ctx, actor);
     expect(a.events.some((e) => e.id === event.id && e.notes === 1)).toBe(true);
   });
+
+  it('every tenant is synced, and as itself: its own user and space own the imported events', async () => {
+    const { createTenant, tenantActor } = await import('../src/bootstrap.js');
+    const { enqueueAllSyncs, syncAccount, SYNC_QUEUE } = await import('../src/connectors/sync.js');
+    const other = await createTenant(ctx.db, 'Zweiter Mandant');
+    const acc = (await createAccount(ctx, other, { kind: 'ics', name: 'Kalender B', config: { url: icsUrl } })).id;
+
+    await enqueueAllSyncs(ctx);
+    const jobs = await ctx.queue.boss.fetch<{ tenantId: string; accountId: string }>(SYNC_QUEUE, { batchSize: 50 });
+    expect(jobs.some((j) => j.data.tenantId === other.tenantId && j.data.accountId === acc)).toBe(true);
+
+    // What the worker does with such a job.
+    const jobActor = (await tenantActor(ctx.db, other.tenantId))!;
+    expect([jobActor.userId, jobActor.spaceId]).toEqual([other.userId, other.spaceId]);
+    await syncAccount(ctx, jobActor, acc);
+    const events = await withTenant(ctx.db, other.tenantId, (tx) => tx.selectFrom('node').select(['space_id', 'owner_id']).where('type', '=', 'event').execute());
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.every((e) => e.space_id === other.spaceId && e.owner_id === other.userId)).toBe(true);
+  });
 });

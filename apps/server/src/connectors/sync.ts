@@ -34,13 +34,16 @@ export async function enqueueSync(ctx: AppContext, actor: Actor, accountId: stri
   await ctx.queue.boss.send(SYNC_QUEUE, { tenantId: actor.tenantId, accountId } satisfies SyncJob, { singletonKey: accountId, retryLimit: 1 });
 }
 
-export async function enqueueAllSyncs(ctx: AppContext, actor: Actor): Promise<number> {
-  const ids = await withTenant(ctx.db, actor.tenantId, (tx) =>
-    tx.selectFrom('account').select(['id', 'config']).execute(),
-  );
-  const enabled = ids.filter((a) => (a.config as { enabled?: boolean }).enabled !== false);
-  for (const a of enabled) await enqueueSync(ctx, actor, a.id);
-  return enabled.length;
+/** Periodic sync: every enabled account of every tenant (one singleton job per account). */
+export async function enqueueAllSyncs(ctx: AppContext): Promise<number> {
+  let total = 0;
+  for (const t of await ctx.db.selectFrom('tenant').select('id').execute()) {
+    const ids = await withTenant(ctx.db, t.id, (tx) => tx.selectFrom('account').select(['id', 'config']).execute());
+    const enabled = ids.filter((a) => (a.config as { enabled?: boolean }).enabled !== false);
+    for (const a of enabled) await ctx.queue.boss.send(SYNC_QUEUE, { tenantId: t.id, accountId: a.id } satisfies SyncJob, { singletonKey: a.id, retryLimit: 1 });
+    total += enabled.length;
+  }
+  return total;
 }
 
 /** After an account's domain or its strength changed, everything not decided by the user is re-sorted. */

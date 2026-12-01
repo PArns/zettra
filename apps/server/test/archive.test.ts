@@ -52,7 +52,7 @@ let actor: Actor;
 let close: () => Promise<void>;
 
 beforeAll(async () => {
-  ({ ctx, actor, close } = await setupTestApp('archive'));
+  ({ ctx, actor, close } = await setupTestApp('archive', { MAX_CONTAINER_FILES: '25' }));
 });
 afterAll(async () => {
   await close?.();
@@ -128,5 +128,22 @@ describe('archives in the Briefkasten', () => {
     const r = await ingest(ctx, actor, { bytes: docx, filename: 'nebenkosten.docx', source: 'upload' });
     await runPipeline(ctx, actor.tenantId, r.nodeId);
     expect((await search(ctx, actor, { q: 'Nebenkostenabrechnung' })).hits.some((h) => h.node.id === r.nodeId)).toBe(true);
+  });
+
+  it('nested archives share one file budget: a ZIP of ZIPs of ZIPs cannot fan out', async () => {
+    // 4 × 4 × 4 = 64 files plus 20 inner archives — far above the budget of 25.
+    const leaf = zip(Array.from({ length: 4 }, (_, i) => ({ name: `f${i}.txt`, data: `Datei ${i} ${Math.random()}` })));
+    const mid = () => zip(Array.from({ length: 4 }, (_, i) => ({ name: `m${i}.zip`, data: zip([{ name: 'x.txt', data: `${i} ${Math.random()}` }, { name: 'y.zip', data: leaf }]) })));
+    const outer = zip(Array.from({ length: 4 }, (_, i) => ({ name: `o${i}.zip`, data: mid() })));
+    const r = await ingest(ctx, actor, { bytes: outer, filename: 'faecher.zip', source: 'upload' });
+    await runPipeline(ctx, actor.tenantId, r.nodeId);
+    await settle();
+    const all = await ctx.db.selectFrom('node').select('id').where('source', '=', 'archive').where('created_at', '>=', new Date(Date.now() - 60_000)).execute();
+    const root = (await getNode(ctx, actor, r.nodeId))!.node;
+    expect((root.props as { descendants: number }).descendants).toBe(25);
+    expect(all.length).toBeLessThanOrEqual(25 + 10); // this test's tree plus earlier tests' archives at most
+    // A re-run of the same archive does not draw on the budget again.
+    await runPipeline(ctx, actor.tenantId, r.nodeId, true);
+    expect(((await getNode(ctx, actor, r.nodeId))!.node.props as { descendants: number }).descendants).toBe(25);
   });
 });

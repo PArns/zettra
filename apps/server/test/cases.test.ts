@@ -121,4 +121,17 @@ describe('cases assemble themselves', () => {
     await runPipeline(ctx, actor.tenantId, y, true);
     expect((await listCases(ctx, actor)).some((c) => c.id === id)).toBe(false);
   });
+
+  it('the startup backfill runs once per tenant', async () => {
+    const { backfillCases } = await import('../src/services/cases.js');
+    await backfillCases(ctx);
+    const t = await ctx.db.selectFrom('tenant').select('settings').where('id', '=', actor.tenantId).executeTakeFirstOrThrow();
+    expect((t.settings as { casesBackfilled?: boolean }).casesBackfilled).toBe(true);
+    // With the flag set, a second start does not touch the tenant: a case-less pair stays case-less.
+    const a = await add('Kaufvertrag Fahrrad', 'fahrrad.txt');
+    const b = await add('Rechnung Fahrradhändler', 'fahrrad-rechnung.txt');
+    await ctx.db.insertInto('edge').values({ id: crypto.randomUUID(), tenant_id: actor.tenantId, src: a, dst: b, kind: 'related', origin: 'user', confidence: 1, review: 'confirmed' }).execute();
+    await backfillCases(ctx);
+    expect(await caseOf(a)).toBeUndefined();
+  });
 });

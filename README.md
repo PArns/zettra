@@ -83,7 +83,9 @@ parser touches it:
   (`Rechnung.pdf.exe`, right-to-left tricks), content that contradicts its extension, disk images,
   macro documents, password-protected archives and **decompression bombs** (declared size/ratio,
   overlapping entries, nested archives — read from the ZIP directory, nothing is ever unpacked).
-- Mails are limited to 50 attachments / 200 MB and three levels of mails-in-mails.
+- Mails are limited to 50 attachments / 200 MB and three levels of mails-in-mails; everything
+  below one top-level mail or archive shares one budget of `MAX_CONTAINER_FILES` (default 1000)
+  files, so a ZIP of ZIPs of ZIPs cannot fan out into millions of entries.
 - **ZIP archives** that pass the gate are opened: every file becomes its own node with its own
   security check (max. 200 files, 100 MB each, 500 MB per archive, three levels of nesting). Each
   entry is inflated with a hard output cap, so a header that lies about the size cannot exhaust
@@ -172,7 +174,9 @@ chooses their own password; a reset link (24 h) sets a new password and ends all
 locked-out owner gets a reset link from the super admin. Links carry the token in the URL
 fragment (never in server logs) and are stored hashed. MCP and the super admin keep their own
 bearer tokens.
-`ZETTRA_AUTH=off` disables login — only for tests or a fully trusted network.
+`ZETTRA_AUTH=off` disables login — only for tests or a fully trusted network. Behind a reverse
+proxy set `TRUST_PROXY=true` (the proxy must set `X-Forwarded-For`), otherwise all clients share
+the proxy's IP and wrong passwords from one client throttle everyone.
 
 With an NVIDIA GPU, add the local model services (LLM + embeddings via Ollama, PaddleOCR-VL via
 vLLM, Whisper via speaches):

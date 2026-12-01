@@ -17,8 +17,15 @@ const schema = z.object({
   INBOX_DIR: z.string().optional(),
   WEB_DIST_DIR: z.string().optional(),
   MAX_UPLOAD_MB: z.coerce.number().default(512),
+  /** Files at most below one top-level mail or archive, across all nesting levels. */
+  MAX_CONTAINER_FILES: z.coerce.number().int().min(1).default(1000),
   /** Login for the web UI and REST API. "off" only for tests or a trusted single-user network. */
   ZETTRA_AUTH: z.enum(['on', 'off']).default('on'),
+  /** true behind a reverse proxy that sets X-Forwarded-For (login throttling per real client IP). */
+  TRUST_PROXY: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true' || v === '1'),
   /** Optional fixed first-run setup code; otherwise a random one is printed to the log at startup. */
   ZETTRA_SETUP_CODE: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
 

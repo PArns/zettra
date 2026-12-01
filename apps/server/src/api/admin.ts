@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { ClaudeClient } from '../ai/claude.js';
-import { createTenant } from '../bootstrap.js';
+import { createTenant, tenantActor } from '../bootstrap.js';
 import type { AppContext } from '../context.js';
 import { withTenant } from '../db/db.js';
 import { CLOUD_MODELS, costUsd } from '../services/platform.js';
@@ -202,11 +202,7 @@ export function createAdminApi(ctx: AppContext): Hono<{ Variables: { user?: Sess
   app.post('/tenants/:id/seed', async (c) => {
     const tenantId = c.req.param('id');
     const force = (await c.req.json().catch(() => ({}))) as { force?: boolean };
-    const actor = await withTenant(ctx.db, tenantId, async (tx) => {
-      const user = await tx.selectFrom('app_user').select('id').orderBy('created_at').limit(1).executeTakeFirst();
-      const space = await tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirst();
-      return user && space ? { tenantId, userId: user.id, spaceId: space.id } : undefined;
-    }).catch(() => undefined);
+    const actor = await tenantActor(ctx.db, tenantId).catch(() => undefined);
     if (!actor) return c.json({ error: 'tenant not found' }, 404);
     const r = await seedDemo(ctx, actor, { force: force.force === true });
     return c.json(r, r.skipped ? 200 : 201);

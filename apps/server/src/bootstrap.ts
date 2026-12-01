@@ -21,6 +21,18 @@ export async function ensureDefaultTenant(db: Db, name = 'Zettra'): Promise<Acto
   return createTenant(db, name);
 }
 
+/**
+ * The actor background work acts as inside a tenant: its first user and first space. Jobs carry
+ * only a tenant id; anything they create (mails, events) is owned within that same tenant.
+ */
+export async function tenantActor(db: Db, tenantId: string): Promise<Actor | undefined> {
+  return withTenant(db, tenantId, async (tx) => {
+    const user = await tx.selectFrom('app_user').select('id').orderBy('created_at').limit(1).executeTakeFirst();
+    const space = await tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirst();
+    return user && space ? { tenantId, userId: user.id, spaceId: space.id } : undefined;
+  });
+}
+
 export async function createTenant(db: Db, name: string, displayName = ''): Promise<Actor> {
   const tenantId = newId();
   await db.insertInto('tenant').values({ id: tenantId, name }).execute();

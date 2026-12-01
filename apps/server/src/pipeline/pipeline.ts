@@ -31,7 +31,11 @@ import type { MailClass } from '@zettra/core';
 
 const CHUNK_VERSION = 'chunk-v1';
 /** Per-mail limits against attachment bombs. */
-export const MAIL_LIMITS = { maxAttachments: 50, maxAttachmentBytes: 200 * 1024 * 1024, maxNesting: 3 } as const;
+export const MAIL_LIMITS = {
+  maxAttachments: 50,
+  maxAttachmentBytes: 200 * 1024 * 1024,
+  maxNesting: 3,
+} as const;
 const ENRICH_VERSION = `enrich-${ENRICH_PROMPT_VERSION}`;
 
 function hash(...parts: string[]): string {
@@ -391,30 +395,56 @@ async function embedNode(
 }
 
 /** Mail facts are deterministic: sender/recipients/thread become confirmed connector edges. */
-/** How deep a node sits in mails-in-mails / archives-in-archives (0 = top level). */
-async function containerDepth(ctx: AppContext, actor: Actor, nodeId: string): Promise<number> {
+/**
+ * Room for `wanted` child files of a container (mail or archive): its nesting depth and how many
+ * children it may create. Per level a mail may hold 50 files and an archive 200, but a ZIP of 100
+ * ZIPs of 100 ZIPs would still fan out to a million nodes — so every container also draws on one
+ * budget (MAX_CONTAINER_FILES) kept on the top-level node. Re-runs only draw for children beyond what they already got.
+ */
+async function claimChildren(ctx: AppContext, actor: Actor, nodeId: string, wanted: number): Promise<{ depth: number; granted: number }> {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
-    let current = nodeId;
-    for (let d = 0; d < MAIL_LIMITS.maxNesting + 1; d++) {
-      const parent = await tx.selectFrom('edge').select('dst').where('src', '=', current).where('kind', '=', 'attachment_of').executeTakeFirst();
-      if (!parent) return d;
-      current = parent.dst;
+    let root = nodeId;
+    let depth = 0;
+    for (; depth <= MAIL_LIMITS.maxNesting; depth++) {
+      const parent = await tx.selectFrom('edge').select('dst').where('src', '=', root).where('kind', '=', 'attachment_of').executeTakeFirst();
+      if (!parent) break;
+      root = parent.dst;
     }
-    return MAIL_LIMITS.maxNesting + 1;
+    if (depth >= MAIL_LIMITS.maxNesting || wanted <= 0) return { depth, granted: 0 };
+    const self = await tx.selectFrom('node').select(sql<number>`coalesce((props->>'childrenGranted')::int, 0)`.as('had')).where('id', '=', nodeId).executeTakeFirstOrThrow();
+    const extra = Math.max(0, wanted - self.had);
+    // Row lock on the root: parallel workers unpacking siblings cannot overdraw the budget.
+    const used = (
+      await sql<{ used: number }>`select coalesce((props->>'descendants')::int, 0) as used from node where id = ${root} for update`.execute(tx)
+    ).rows[0]?.used ?? 0;
+    const take = Math.min(extra, Math.max(0, ctx.config.MAX_CONTAINER_FILES - used));
+    if (take > 0) {
+      await tx.updateTable('node').set({ props: sql`props || jsonb_build_object('descendants', ${used + take}::int)` }).where('id', '=', root).execute();
+    }
+    const granted = Math.min(wanted, self.had + take);
+    await tx.updateTable('node').set({ props: sql`props || jsonb_build_object('childrenGranted', ${granted}::int)` }).where('id', '=', nodeId).execute();
+    return { depth, granted };
   });
+}
+
+async function noteDropped(ctx: AppContext, actor: Actor, nodeId: string, dropped: number, reason: 'spam' | 'nesting' | 'limits'): Promise<void> {
+  await withTenant(ctx.db, actor.tenantId, (tx) =>
+    tx
+      .updateTable('node')
+      .set({ props: sql`props || jsonb_build_object('droppedAttachments', ${dropped}::int, 'droppedReason', ${reason}::text)` })
+      .where('id', '=', nodeId)
+      .execute(),
+  );
 }
 
 /**
  * Files from an archive go through the Briefkasten one by one (own node, own security gate,
  * `attachment_of` → the archive). Archives inside archives are opened up to the nesting limit.
  */
-async function applyArchive(ctx: AppContext, actor: Actor, nodeId: string, entries: NonNullable<ExtractResult['archive']>): Promise<void> {
-  if (await containerDepth(ctx, actor, nodeId) >= MAIL_LIMITS.maxNesting) {
-    await withTenant(ctx.db, actor.tenantId, (tx) =>
-      tx.updateTable('node').set({ props: sql`props || jsonb_build_object('droppedAttachments', ${entries.length}::int, 'droppedReason', 'nesting')` }).where('id', '=', nodeId).execute(),
-    );
-    return;
-  }
+async function applyArchive(ctx: AppContext, actor: Actor, nodeId: string, all: NonNullable<ExtractResult['archive']>): Promise<void> {
+  const { depth, granted } = await claimChildren(ctx, actor, nodeId, all.length);
+  const entries = all.slice(0, granted);
+  if (granted < all.length) await noteDropped(ctx, actor, nodeId, all.length - granted, depth >= MAIL_LIMITS.maxNesting ? 'nesting' : 'limits');
   for (const e of entries) {
     const stored = await ctx.blobs.put(e.bytes);
     await withTenant(ctx.db, actor.tenantId, (tx) =>
@@ -427,20 +457,13 @@ async function applyEmail(ctx: AppContext, actor: Actor, nodeId: string, extract
   const email = extract.email!;
   // Attachments go through the Briefkasten themselves (own node, own pipeline, own security
   // gate). Limits stop "attachment bombs": too many parts, too many bytes, mails nested in mails.
-  const depth = await containerDepth(ctx, actor, nodeId);
   let budget = MAIL_LIMITS.maxAttachmentBytes;
   // Spam attachments are not imported at all (marking the mail "not spam" re-runs this).
-  const accepted = depth >= MAIL_LIMITS.maxNesting || mailClass === 'spam' ? [] : email.attachments.slice(0, MAIL_LIMITS.maxAttachments).filter((a) => (budget -= a.bytes.length) >= 0);
+  const wanted = mailClass === 'spam' ? [] : email.attachments.slice(0, MAIL_LIMITS.maxAttachments).filter((a) => (budget -= a.bytes.length) >= 0);
+  const { depth, granted } = await claimChildren(ctx, actor, nodeId, wanted.length);
+  const accepted = wanted.slice(0, granted);
   const dropped = email.attachments.length - accepted.length;
-  if (dropped > 0) {
-    await withTenant(ctx.db, actor.tenantId, (tx) =>
-      tx
-        .updateTable('node')
-        .set({ props: sql`props || jsonb_build_object('droppedAttachments', ${dropped}::int, 'droppedReason', ${mailClass === 'spam' ? 'spam' : depth >= MAIL_LIMITS.maxNesting ? 'nesting' : 'limits'}::text)` })
-        .where('id', '=', nodeId)
-        .execute(),
-    );
-  }
+  if (dropped > 0) await noteDropped(ctx, actor, nodeId, dropped, mailClass === 'spam' ? 'spam' : depth >= MAIL_LIMITS.maxNesting ? 'nesting' : 'limits');
   for (const att of accepted) {
     const stored = await ctx.blobs.put(att.bytes);
     await withTenant(ctx.db, actor.tenantId, (tx) =>

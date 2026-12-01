@@ -123,6 +123,12 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   const secureCookie = (c: { req: { url: string; header: (n: string) => string | undefined } }) =>
     c.req.url.startsWith('https:') || c.req.header('x-forwarded-proto') === 'https' || (ctx.config.PUBLIC_URL ?? '').startsWith('https:');
   const clientIp = (c: Parameters<typeof getConnInfo>[0]) => {
+    // Behind a reverse proxy every request comes from the proxy; with TRUST_PROXY its
+    // X-Forwarded-For names the real client (the proxy must set it, not pass it through).
+    if (ctx.config.TRUST_PROXY) {
+      const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
+      if (forwarded) return forwarded;
+    }
     try {
       return getConnInfo(c).remote.address ?? 'unknown';
     } catch {
@@ -143,7 +149,14 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const path = c.req.path;
     // Mutating requests must come from this origin (the session cookie is SameSite=Lax as well).
     const origin = c.req.header('origin');
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && origin && new URL(origin).host !== new URL(c.req.url).host && origin !== ctx.config.PUBLIC_URL) {
+    const originHost = (() => {
+      try {
+        return origin ? new URL(origin).host : undefined;
+      } catch {
+        return 'unparsable'; // e.g. "Origin: null" from sandboxed pages — never same-origin
+      }
+    })();
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && origin && originHost !== new URL(c.req.url).host && origin !== ctx.config.PUBLIC_URL) {
       return c.json({ error: 'cross-origin request refused' }, 403);
     }
     const user = await sessionUser(ctx, getCookie(c, SESSION_COOKIE));

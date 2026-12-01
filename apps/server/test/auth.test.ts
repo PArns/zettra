@@ -12,7 +12,7 @@ let close: () => Promise<void>;
 const CODE = 'abcd-1234-efgh';
 
 beforeAll(async () => {
-  ({ ctx, actor, close } = await setupTestApp('auth', { ZETTRA_AUTH: 'on', ZETTRA_SETUP_CODE: CODE }));
+  ({ ctx, actor, close } = await setupTestApp('auth', { ZETTRA_AUTH: 'on', ZETTRA_SETUP_CODE: CODE, TRUST_PROXY: 'true' }));
 });
 afterAll(async () => {
   await close?.();
@@ -154,5 +154,18 @@ describe('login', () => {
     let last = 0;
     for (let i = 0; i < 11; i++) last = (await api().request('/api/auth/login', json({ email: 'alex@example.org', password: `wrong-${i}` }))).status;
     expect(last).toBe(429);
+  });
+
+  it('behind a proxy, failed logins from one client do not lock out the others', async () => {
+    const from = (ip: string, email: string, password: string) =>
+      api().request('/api/auth/login', json({ email, password }, undefined, { 'x-forwarded-for': `${ip}, 10.0.0.1` }));
+    let last = 0;
+    for (let i = 0; i < 52; i++) last = (await from('203.0.113.7', `nobody${i}@example.org`, 'wrong password')).status;
+    expect(last).toBe(429);
+    expect((await from('198.51.100.20', 'kim@example.org', 'kims new long password')).status).toBe(200);
+  });
+
+  it('an unparsable Origin (e.g. "null") is refused, not a server error', async () => {
+    expect((await api().request('/api/inbox/note', json({ text: 'x' }, owner, { origin: 'null' }))).status).toBe(403);
   });
 });
