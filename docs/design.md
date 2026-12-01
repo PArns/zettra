@@ -1,6 +1,6 @@
 # Zettra — Design Document
 
-Status: **Draft v0.2** · 2026-12-01 · supersedes the previous "second brain / supertag" concept
+Status: **Draft v0.3** · 2026-12-01 · supersedes the previous "second brain / supertag" concept
 (still available in git history on `main`). v0.2 incorporates the feature interview (§1.4).
 
 ---
@@ -122,7 +122,7 @@ reuse best-of-breed OSS *components* (OCR models, ASR, search extensions, canvas
 | Option | Pros | Cons | Verdict |
 | ------ | ---- | ---- | ------- |
 | **PostgreSQL 18 + pgvector + BM25 ext. (ParadeDB `pg_search` or `pg_textsearch`)**, graph as `node`/`edge` tables | Most mature, one transactional store for docs/edges/vectors/FTS, JSONB + typed columns, recursive CTEs for traversal, excellent backup/PITR, huge ecosystem | Graph queries are SQL not Cypher; deep traversals (> 4 hops) are slower than native graph DBs; BM25 needs an extension | **✅ Chosen** |
-| **SurrealDB 3.x** | Literally "document + graph + vector + FTS in one", edges are documents, `->rel->` traversal syntax, hybrid search built in | Young (3.0 early 2026, frequent major changes), BSL licence, smaller ops/tooling ecosystem, mostly vendor-reported benchmarks | 🔶 Strong alternative; revisit after a spike |
+| **SurrealDB 3.x** | Literally "document + graph + vector + FTS in one", edges are documents, `->rel->` traversal syntax, hybrid search built in | Young (3.0 early 2026, frequent major changes), BSL licence, smaller ops/tooling ecosystem, mostly vendor-reported benchmarks | ❌ Not chosen — revisit only if PG hits a hard limit |
 | **ArangoDB** | Mature multi-model (doc + graph + search via ArangoSearch) | Licence changed to BSL for 3.12+, community edition limits, vector search newer | ❌ |
 | **Postgres + Apache AGE** (Cypher in PG) | Cypher on top of Postgres | Project activity declining (sparse board reports, low outside contributions), lags behind PG versions | ❌ Risky dependency |
 | **Neo4j / Memgraph + separate store** | Best-in-class traversal | Second database to sync, consistency problems, vectors/FTS split again | ❌ Overkill for a personal graph |
@@ -145,8 +145,28 @@ Rationale: the hard problems here are *extraction quality* and *link quality*, n
 performance. One transactional store means a document, its chunks, embeddings, tags and edges are
 always consistent — and the feedback loop can join everything in plain SQL.
 
-**Spike (phase 0):** implement the same 6 benchmark queries (§7.4) on PG and SurrealDB 3 with a
-synthetic 100 k-document graph. Switch only if SurrealDB is decisively better *and* stable.
+**Final (2026-12-01):** PostgreSQL is decided — no SurrealDB spike. Every requirement maps
+cleanly:
+
+| Requirement | PostgreSQL mapping |
+| ----------- | ------------------ |
+| Documents with flexible metadata | `node` row + `props jsonb` (GIN index where needed) |
+| Typed, filterable fields | `node_field` with typed `value_*` columns + btree indexes |
+| Typed, attributed edges | `edge` table (kind, confidence, review, evidence), indexes on `(src, kind)` and `(dst, kind)` |
+| 1–3 hop traversal, mind map | recursive CTE with depth limit + cycle detection (`CYCLE` clause) |
+| Shortest path / neighbourhood | recursive CTE; materialised per-node degree/cluster stats for large graphs |
+| Full-text (DE/EN) | BM25 extension on `chunk.text`; `tsvector` + `german`/`english` configs as fallback |
+| Fuzzy names / typeahead | `pg_trgm` GIN indexes on titles, aliases, entity names |
+| Semantic search | `pgvector` HNSW on `halfvec`, iterative index scans for filtered queries |
+| Hybrid ranking | one SQL query: BM25 CTE + vector CTE → RRF |
+| Facets | `GROUP BY` over typed columns / edges (or `pg_search` aggregates) |
+| Multi-tenancy | `tenant_id` everywhere + row-level security; partitioning by tenant possible later |
+| Time-ordered ids | native `uuidv7()` (PostgreSQL 18) |
+| Job queue | pg-boss tables, transactional with the data |
+| Audit / undo | append-only `feedback` + `merge_log`, soft deletes |
+
+The benchmark queries in §7.5 remain as a **performance regression suite** on a synthetic
+100 k-document graph (phase 0), not as a DB comparison.
 
 ### 3.4 Blob storage
 
@@ -517,7 +537,7 @@ Typeahead (titles, tags, people via trigram) < 30 ms; hybrid < 100 ms p95 at 1 M
 no LLM in the hot path (query understanding — e.g. "Rechnungen von Telekom 2025" → filters — is an
 optional pre-step with cached parse).
 
-### 7.5 Benchmark queries (also used for the DB spike)
+### 7.5 Benchmark queries (performance regression suite)
 
 1. Hybrid search with type + date filter.
 2. All nodes within 2 hops of X with kind filter, ordered by confidence.
@@ -697,7 +717,7 @@ loaded as a native module via napi-rs without changing the architecture.
 
 | Phase | Scope | Exit criterion |
 | ----- | ----- | -------------- |
-| **0 — Foundation** | Repo, compose (incl. GPU model services), multi-tenant schema + RLS, migrations, blob store, queue, DB spike (PG vs SurrealDB) | Spike report; upload stores file + node |
+| **0 — Foundation** | Repo, compose (incl. GPU model services), multi-tenant schema + RLS, migrations, blob store, queue, synthetic 100 k benchmark suite (§7.5) | Benchmarks within budget; upload stores file + node |
 | **1 — Briefkasten & documents** | Web upload + watched folder + mail-forward address, PDF text, OCR tiers (OCRmyPDF + VLM), layout JSON, scan splitting, chunking, embeddings, hybrid search, debug UI (ingest, inspector with bbox overlay, search playground) | Throw 1 k real documents in, find them; bbox overlays work |
 | **2 — Enrichment & corrections** | doc_type + field schemas, topics/tags, summaries, deadlines → reminders, review queue, `feedback`, correction propagation, eval dashboards, rules | Precision per task measured on own data |
 | **3 — MCP & Ask** | MCP server (search/get/neighbors/ingest/review/timeline/ask), natural-language Q&A with citations | Claude can search, read, tag and answer via MCP |
