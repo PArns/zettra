@@ -512,6 +512,7 @@ export const en: Messages = {
     },
   },
   connections: {
+    domainOptional: 'Optional – without a domain, everything lands under “All”.',
     title: 'Accounts & calendars',
     lead: 'Mailboxes and calendars that Zia reads automatically. Each account can be assigned to one or more domains.',
     googleConnected: 'Google account connected – first sync is running.',
@@ -573,6 +574,8 @@ export const en: Messages = {
       connected: 'Connected – first sync is running',
     },
     form: {
+      appPasswordHint: 'For Gmail, iCloud & co. an app password, not your normal password.',
+      passwordMissing: 'Please enter the password.',
       name: 'Name',
       namePlaceholderMail: 'e.g. work mailbox',
       namePlaceholderCalendar: 'e.g. company calendar',
@@ -601,6 +604,7 @@ export const en: Messages = {
     },
   },
   admin: {
+    budgetSaveHint: 'Saves on Enter or when you leave the field; empty = no limit',
     sessionHint: 'You are signed in as a super admin.',
     title: 'Super admin',
     lead: 'Platform-wide settings: all tenants, the Anthropic key, models and budgets. Sign in with the admin token ({env}).',
@@ -651,6 +655,7 @@ export const en: Messages = {
       help: 'In the Google Cloud Console: create an OAuth client (web application), add the redirect URI above and enable the Gmail API and Google Calendar API. Zettra only asks for read access.',
     },
     tenants: {
+      seedConfirm: 'Load demo data into “{name}”?',
       ownerEmail: 'Owner e-mail (optional, gets an invitation link)',
       withDemo: 'with demo data',
       created: 'Tenant created',
@@ -681,6 +686,8 @@ export const en: Messages = {
       updated: 'Tenant updated',
     },
     system: {
+      jobNames: { pipeline: 'Processing', sync: 'Sync', reindex: 'Re-index', maintenance: 'Maintenance' },
+      jobStates: { created: 'waiting', active: 'running', completed: 'done', failed: 'failed', retry: 'retrying', cancelled: 'cancelled' },
       title: 'System',
       notConnected: 'not connected',
       jobs: 'Jobs',
@@ -768,6 +775,7 @@ export const en: Messages = {
     },
   },
   linker: {
+    recent: 'Recent',
     search: 'Search entries …',
     move: 'select',
     link: 'link',

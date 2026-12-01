@@ -2026,3 +2026,22 @@ details.giro[open] > summary svg { transform: rotate(180deg); }
 .sys-status .led { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); flex-shrink: 0; }
 .sys-status .led.on { background: var(--green); }
 .sys-status .more { margin-left: 4px; display: inline-flex; align-items: center; gap: 4px; min-height: 32px; border: 0; background: none; color: var(--blue-ink); font-weight: 600; cursor: pointer; }
+.budget-input { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); }
+.budget-input .field { width: 96px; }
+/* Disabled is neutral, never a washed-out brand colour. */
+.btn:disabled, .btn.primary:disabled, .btn.brand:disabled { opacity: 1; background: var(--fill-2); color: var(--ink-3); box-shadow: none; filter: none; cursor: not-allowed; }
+/* Link picker: the context is the dialog title; the field is one clear, bordered input. */
+h2.picker-context { margin: 0 0 var(--s-3); font-size: 15px; font-weight: 620; letter-spacing: -0.01em; color: var(--ink); display: block; }
+.picker-field { height: 48px; padding: 0 14px; border-radius: var(--r-md); background: var(--field); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow 0.15s; }
+.picker-field:focus-within { box-shadow: inset 0 0 0 1px var(--blue), 0 0 0 4px var(--ring); }
+.picker-field input { font-size: 17px; }
+/* One domain look: dot + label on a tint; solid only when selected. */
+.domain-tag, .domain-btn {
+  display: inline-flex; align-items: center; gap: 6px; border-radius: var(--r-pill); font-weight: 600;
+  color: color-mix(in oklab, var(--dc) 72%, var(--ink)); background: color-mix(in oklab, var(--dc) 13%, transparent);
+}
+.domain-tag { height: 22px; padding: 0 9px; font-size: 11.5px; }
+.domain-tag::before, .domain-btn::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--dc); flex-shrink: 0; }
+.seg .domain-btn, .domain-btn { border: 0; }
+.seg button.domain-btn.on { background: var(--dc); color: #fff; }
+.seg button.domain-btn.on::before { background: #fff; }

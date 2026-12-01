@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { domainColor, useDomain } from '../components/domain';
+import { domainStyle, useDomain } from '../components/domain';
 import { api, type EdgeView, type Field, type NodeDetail } from '../api';
 import { useDropActions } from '../components/drop';
 import { GraphMap } from '../components/GraphMap';
@@ -590,7 +590,7 @@ function DomainRow({ d }: { d: NodeDetail }) {
             // Optimistic: the clicked domain lights up at once; an error falls back to the server state.
             const on = set.isPending ? set.variables === dm.key : current?.other_id === dm.id;
             return (
-              <button key={dm.key} className={on ? 'on' : ''} style={on ? { background: domainColor(dm.key), color: '#fff' } : undefined} onClick={() => set.mutate(dm.key)}>
+              <button key={dm.key} className={`domain-btn ${on ? 'on' : ''}`} aria-pressed={on} style={domainStyle(dm.key)} onClick={() => set.mutate(dm.key)}>
                 {dm.title}
               </button>
             );

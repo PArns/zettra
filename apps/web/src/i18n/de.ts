@@ -516,6 +516,7 @@ export const de = {
     },
   },
   connections: {
+    domainOptional: 'Optional – ohne Bereich landet alles unter „Alle“.',
     title: 'Konten & Kalender',
     lead: 'Postfächer und Kalender, die Zia automatisch einliest. Jedes Konto kann einem oder mehreren Bereichen zugeordnet werden.',
     googleConnected: 'Google-Konto verbunden – erster Sync läuft.',
@@ -577,6 +578,8 @@ export const de = {
       connected: 'Verbunden – erster Sync läuft',
     },
     form: {
+      appPasswordHint: 'Bei Gmail, iCloud & Co. ein App-Passwort, nicht dein normales Passwort.',
+      passwordMissing: 'Bitte das Passwort eingeben.',
       name: 'Name',
       namePlaceholderMail: 'z. B. Arbeits-Postfach',
       namePlaceholderCalendar: 'z. B. Firmenkalender',
@@ -605,6 +608,7 @@ export const de = {
     },
   },
   admin: {
+    budgetSaveHint: 'Speichert mit Enter oder beim Verlassen des Felds; leer = kein Limit',
     sessionHint: 'Du bist als Super-Admin angemeldet.',
     title: 'Super-Admin',
     lead: 'Plattformweite Einstellungen: alle Mandanten, Anthropic-Key, Modelle und Budgets. Zugang mit dem Admin-Token ({env}).',
@@ -655,6 +659,7 @@ export const de = {
       help: 'In der Google Cloud Console: OAuth-Client (Webanwendung) anlegen, obige Redirect-URI eintragen und Gmail API + Google Calendar API aktivieren. Zettra fragt nur Lesezugriff an.',
     },
     tenants: {
+      seedConfirm: 'Demo-Daten in „{name}“ einspielen?',
       ownerEmail: 'E-Mail des Besitzers (optional, erhält Einladungslink)',
       withDemo: 'mit Demo-Daten',
       created: 'Mandant angelegt',
@@ -685,6 +690,8 @@ export const de = {
       updated: 'Mandant aktualisiert',
     },
     system: {
+      jobNames: { pipeline: 'Verarbeitung', sync: 'Abgleich', reindex: 'Neu indizieren', maintenance: 'Wartung' },
+      jobStates: { created: 'wartet', active: 'läuft', completed: 'fertig', failed: 'fehlgeschlagen', retry: 'erneut', cancelled: 'abgebrochen' },
       title: 'System',
       notConnected: 'nicht verbunden',
       jobs: 'Jobs',
@@ -772,6 +779,7 @@ export const de = {
     },
   },
   linker: {
+    recent: 'Zuletzt',
     search: 'Eintrag suchen …',
     move: 'wählen',
     link: 'verknüpfen',

@@ -35,7 +35,13 @@ export function LinkPicker({
   const input = useRef<HTMLInputElement>(null);
   const dq = q.trim();
   const suggest = useQuery({ queryKey: ['suggest', dq], queryFn: () => api.suggest(dq), enabled: dq.length > 0, placeholderData: keepPreviousData });
-  const items = dq ? (suggest.data ?? []).filter((s) => s.id !== source.id).slice(0, 10) : [];
+  // With an empty query, the last few entries are the likely candidates.
+  const dash = useQuery({ queryKey: ['dashboard'], queryFn: api.dashboard, staleTime: 30_000 });
+  const recent = (dash.data?.recent ?? [])
+    .filter((n) => n.id !== source.id)
+    .slice(0, 5)
+    .map((n) => ({ id: n.id, type: n.type, title: n.title ?? t('common.untitled'), occurredAt: n.occurred_at ?? null, meta: null }));
+  const items = dq ? (suggest.data ?? []).filter((s) => s.id !== source.id).slice(0, 10) : recent;
   useEffect(() => input.current?.focus(), []);
   useEffect(() => setSel(0), [dq]);
 
@@ -57,7 +63,7 @@ export function LinkPicker({
         <div
           className="palette picker"
           role="dialog"
-          aria-label={t('linker.title')}
+          aria-labelledby="picker-title"
           onMouseDown={(e) => e.stopPropagation()}
           onKeyDown={(e) => {
             if (e.key === 'Escape') onClose();
@@ -74,14 +80,17 @@ export function LinkPicker({
           }}
         >
           <div className="picker-head">
-            <div className="picker-context">{placeholder ?? t('linker.placeholder', { title: source.title ?? t('common.untitled') })}</div>
+            <h2 id="picker-title" className="picker-context">
+              {placeholder ?? t('linker.placeholder', { title: source.title ?? t('common.untitled') })}
+            </h2>
             <label className="picker-field">
               <Search />
               <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('linker.search')} aria-label={t('linker.search')} />
             </label>
           </div>
-          {dq && (
-            <div className={`palette-list ${suggest.isFetching ? 'is-fetching' : ''}`} role="listbox">
+          {(dq || items.length > 0) && (
+            <div className={`palette-list ${suggest.isFetching ? 'is-fetching' : ''}`} role="listbox" aria-label={t('linker.search')}>
+              {!dq && <div className="palette-group">{t('linker.recent')}</div>}
               {items.map((s, i) => (
                 <ResultRow
                   key={s.id}
@@ -96,7 +105,7 @@ export function LinkPicker({
                   draggable={false}
                 />
               ))}
-              {suggest.isSuccess && items.length === 0 && <div className="empty">{t('linker.empty')}</div>}
+              {dq && suggest.isSuccess && items.length === 0 && <div className="empty">{t('linker.empty')}</div>}
             </div>
           )}
           <div className="palette-foot">

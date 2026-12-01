@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, Check, Mail, Plug, Plus, RefreshCw, Trash, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, type Account, type ConnectionTest, type DomainMode } from '../api';
-import { domainColor, useDomain } from '../components/domain';
+import { domainStyle, useDomain } from '../components/domain';
 import { PageHeader, useToast } from '../components/ui';
 import { useT, type MessageKey } from '../i18n';
 import { relativeTime } from '../lib/format';
@@ -52,12 +52,13 @@ function DomainPicker({ value, mode, onChange }: { value: string[]; mode: Domain
         {domains.map((d) => {
           const on = value.includes(d.key);
           return (
-            <button key={d.key} type="button" className={on ? 'on' : ''} aria-pressed={on} style={on ? { background: domainColor(d.key), color: '#fff' } : undefined} onClick={() => toggle(d.key)}>
+            <button key={d.key} type="button" className={`domain-btn ${on ? 'on' : ''}`} aria-pressed={on} style={domainStyle(d.key)} onClick={() => toggle(d.key)}>
               {on && <Check size={13} />} {d.title}
             </button>
           );
         })}
       </div>
+      {value.length === 0 && <div className="faint" style={{ fontSize: 12 }}>{t('connections.domainOptional')}</div>}
       {value.length > 0 && (
         <>
           <div className="seg">
@@ -171,6 +172,7 @@ function AddAccount({ onDone }: { onDone: () => void }) {
   const [mode, setMode] = useState<DomainMode>('mostly');
   const [test, setTest] = useState<ConnectionTest | null>(null);
   const [folders, setFolders] = useState<string[]>(['INBOX']);
+  const [missing, setMissing] = useState(false);
 
   const config = (): Record<string, unknown> =>
     kind === 'imap' ? { host, port, secure: port === 993, user, folders, sinceDays } : kind === 'ics' ? { url } : { serverUrl: url, user };
@@ -233,7 +235,8 @@ function AddAccount({ onDone }: { onDone: () => void }) {
             </label>
             <label>
               {t('connections.form.appPassword')}
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" aria-describedby="pw-hint" />
+              <span id="pw-hint" className="faint">{t('connections.form.appPasswordHint')}</span>
             </label>
             <label>
               {t('connections.form.sinceDays')}
@@ -291,7 +294,13 @@ function AddAccount({ onDone }: { onDone: () => void }) {
         <button className="btn" onClick={onDone}>
           {t('common.cancel')}
         </button>
-        <button className="btn primary" disabled={create.isPending || (kind !== 'ics' && !password)} onClick={() => create.mutate()}>
+        {missing && kind !== 'ics' && !password && (
+          <div className="auth-error" role="alert" style={{ marginRight: 'auto' }}>
+            {t('connections.form.passwordMissing')}
+          </div>
+        )}
+        {/* Enabled always: a missing password is explained inline instead of a mute grey button. */}
+        <button className="btn primary" disabled={create.isPending} onClick={() => (kind !== 'ics' && !password ? setMissing(true) : create.mutate())}>
           {t('connections.form.submit')}
         </button>
       </div>

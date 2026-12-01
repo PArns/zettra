@@ -3,7 +3,7 @@ import { ArrowRight, AtSign, Building2, Check, Hash, Plus, Sparkles, User } from
 import { useEffect, useMemo, useState } from 'react';
 import { api, type LearningSuggestion } from '../api';
 import { useI18n, useT } from '../i18n';
-import { domainColor } from './domain';
+import { domainColor, domainStyle } from './domain';
 import { LanguageSwitch, Portal, useToast } from './ui';
 
 // The server derives a domain's key from its (German) title and shows built-in domains in the
@@ -238,8 +238,9 @@ function LearnStep({ onBack, onNext }: { onBack: () => void; onNext: (reclassifi
                       {list.map((d) => (
                         <button
                           key={d.key}
-                          className={choice[k] === d.key ? 'on' : ''}
-                          style={choice[k] === d.key ? { background: domainColor(d.key), color: '#fff' } : undefined}
+                          className={`domain-btn ${choice[k] === d.key ? 'on' : ''}`}
+                          aria-pressed={choice[k] === d.key}
+                          style={domainStyle(d.key)}
                           onClick={() => setChoice((c) => ({ ...c, [k]: c[k] === d.key ? 'skip' : d.key }))}
                         >
                           {d.title}
