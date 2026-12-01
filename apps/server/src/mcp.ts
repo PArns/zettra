@@ -15,6 +15,7 @@ import { ingest } from './services/ingest.js';
 import { attention, contracts, ledger, openTasks, updateTask } from './services/assistant.js';
 import { getNode, neighbors, reviewEdge, reviewQueue } from './services/nodes.js';
 import { search } from './services/search.js';
+import { getMeeting, personStatements } from './services/meetings.js';
 
 /**
  * MCP server (design doc §10): agents use Zettra as memory. Reads are direct; writes made by
@@ -97,6 +98,39 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
       annotations: { readOnlyHint: true },
     },
     async ({ id, depth }) => text(await neighbors(ctx, actor, id, depth ?? 1)),
+  );
+
+  server.registerTool(
+    'meeting_transcript',
+    {
+      title: 'Meeting transcript',
+      description: 'Transcript of a recorded meeting note: who said what (speaker names where known; unconfirmed attributions are marked), plus the typed notes with the time they were written.',
+      inputSchema: { noteId: z.string().uuid() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ noteId }) => {
+      const m = await getMeeting(ctx, actor, noteId);
+      if (!m) return { ...text('meeting note not found'), isError: true };
+      return text({
+        note: m.note,
+        event: m.event,
+        recording: m.recording,
+        transcript: m.utterances.map((u) => ({ start: u.start, end: u.end, speaker: u.personName ?? u.label, confirmed: u.review === 'confirmed', text: u.text })),
+        notes: m.marks.filter((x) => x.kind === 'text').map((x) => ({ t: x.t, text: (x.payload as { text: string }).text })),
+        openSpeakerQuestions: m.questions.length,
+      });
+    },
+  );
+
+  server.registerTool(
+    'person_statements',
+    {
+      title: 'What a person said',
+      description: "Statements a person made in recorded meetings, newest meeting first, with the meeting note and time in the recording.",
+      inputSchema: { personId: z.string().uuid(), limit: z.number().int().min(1).max(500).optional() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ personId, limit }) => text(await personStatements(ctx, actor, personId, limit ?? 100)),
   );
 
   server.registerTool(

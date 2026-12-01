@@ -15,7 +15,7 @@ export interface IngestInput {
   /** Extra props (e.g. the connector account and folder the item came from). */
   props?: Record<string, unknown>;
   /** Edge from the new node to an existing node, created by the user (e.g. "note for this event"). */
-  link?: { nodeId: string; kind: 'notes_of'; origin?: 'user' | 'agent'; agent?: string };
+  link?: { nodeId: string; kind: 'notes_of' | 'transcript_of'; origin?: 'user' | 'agent'; agent?: string };
 }
 
 export interface IngestResult {

@@ -21,6 +21,7 @@ import { CasePage } from './pages/CasePage';
 import { Connections } from './pages/Connections';
 import { AdminPage } from './pages/AdminPage';
 import { NodePage } from './pages/NodePage';
+import { MeetingPage, NewMeetingPage } from './pages/MeetingPage';
 import { Review } from './pages/Review';
 import { SearchPage } from './pages/SearchPage';
 import './styles.css';
@@ -75,6 +76,8 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/case/:id" element={<CasePage />} />
               <Route path="/connections" element={<Connections />} />
               <Route path="/admin" element={<AdminPage />} />
+              <Route path="/meeting/new" element={<NewMeetingPage />} />
+              <Route path="/meeting/:id" element={<MeetingPage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Shell>

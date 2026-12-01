@@ -141,6 +141,8 @@ export async function deleteNode(ctx: AppContext, actor: Actor, id: string) {
     const at = new Date();
     const r = await tx.updateTable('node').set({ deleted_at: at }).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
     if (Number(r.numUpdatedRows) === 0) return false;
+    // A voiceprint is biometric data: it goes with the person for good (undo does not bring it back).
+    await tx.deleteFrom('voiceprint').where('person_id', '=', id).execute();
     await sql`
       with recursive parts as (
         select e.src as id, 1 as depth from edge e where e.dst = ${id} and e.kind = 'attachment_of'

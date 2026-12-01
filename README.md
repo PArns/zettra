@@ -59,6 +59,38 @@ are data, not instructions). Unlike Parky she has a memory:
   pinned memories are always in context; saying the same thing again strengthens instead of
   duplicating. REST: `/api/memory`; MCP: `recall`, `remember`.
 
+### Meetings
+
+Record a meeting and take notes alongside it — with a pen on the iPad or the keyboard
+(`/meeting/new`). Every stroke and every typed paragraph gets the time since the recording
+started, so afterwards each note sits next to what was being said: tap a note to jump the audio
+there, and the transcript line lights up.
+
+- **Transcript with speakers.** The recording is transcribed (`ASR_URL`) and, with a diarization
+  service (`DIARIZE_URL`, see below), split by speaker. Known voices are recognised (unconfirmed
+  until you confirm); for an unknown or uncertain voice Zettra plays a short snippet and asks
+  **"Who is speaking?"** — pick a suggestion, type a new name (creates a person) or skip.
+  Your answer teaches Zettra the voice, and other open questions with the same voice resolve
+  themselves.
+- **Knowledge about people.** What a person said is searchable by their name and listed per person
+  (`GET /api/people/:id/statements`; MCP `person_statements`, `meeting_transcript`).
+- **Privacy.** Voiceprints are biometric data. They are learned only from your answers, never
+  leave your server, and audio and voice embeddings are never sent to a cloud model. Turn speaker
+  recognition off per tenant (`PUT /api/settings/meetings {"speakerRecognition": false}` — this
+  deletes all stored voices); deleting a person deletes their voiceprint;
+  `DELETE /api/people/:id/voiceprint` forgets just the voice.
+- **Diarization service.** Any local HTTP service that answers `POST /diarize` (multipart `file`)
+  with `{ "segments": [{ "start", "end", "speaker" }], "embeddings": { "<speaker>": [ … ] } }`
+  (L2-normalised speaker embeddings, e.g. ECAPA/WeSpeaker). Without it you still get the transcript,
+  just without speakers. See `docker-compose.gpu.yml` and design doc §16h.
+- Handwriting is stored as ink, not yet recognised as text (planned).
+
+API: `POST /api/meetings`, `POST /api/meetings/:noteId/recording` (multipart `file` + `started_at`),
+`POST|DELETE /api/meetings/:noteId/marks`, `GET /api/meetings/:noteId`, `GET /api/speaker-questions`,
+`POST /api/speaker-questions/:id`, `PATCH /api/utterances/:id`, `GET /api/people/:id/statements`,
+`DELETE /api/people/:id/voiceprint`, `GET|PUT /api/settings/meetings`. File downloads support HTTP
+`Range` (audio seeking and snippets).
+
 ### Cases (Vorgänge)
 
 Mail threads, attachments, letters sharing a contract/policy/customer/file number, invoices,
@@ -149,7 +181,7 @@ claude mcp add --transport http zettra http://localhost:4000/mcp --header "Autho
 
 | Kind | Tools |
 |---|---|
-| Read | `ask` (cited answers; amounts/dates from typed fields), `search`, `get_node`, `neighbors`, `timeline`, `attention`, `list_tasks`, `upcoming_events`, `ledger`, `contracts`, `domains`, `review_queue`; resource `zettra://node/{id}` |
+| Read | `ask` (cited answers; amounts/dates from typed fields), `search`, `get_node`, `neighbors`, `timeline`, `attention`, `list_tasks`, `upcoming_events`, `ledger`, `contracts`, `domains`, `review_queue`, `meeting_transcript`, `person_statements`; resource `zettra://node/{id}` |
 | Write — new content (stored directly) | `add_note`, `upload_document` (base64, runs the full pipeline), `add_event_note` (notes linked to a calendar event), `create_task` (optional due date + node), `update_task` / `complete_task` (done, dismiss, snooze, rename) |
 | Write — statements about existing content (review queue) | `propose_link`, `propose_tag`, `propose_field` (typed fact), `set_domain`, `review_link` (only on explicit user request) |
 

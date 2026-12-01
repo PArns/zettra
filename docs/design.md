@@ -497,8 +497,8 @@ as the default pipeline; Parakeet-TDT as optional English fast path on NVIDIA GP
 only speaks HTTP to the `asr` service. Output: segments with speaker,
 word timestamps → chunks anchored by time range. Post-processing via LLM: summary, decisions,
 action items, mentioned people/dates — each as fields/edges with evidence, i.e. reviewable.
-Speakers are linked to `person` nodes (voice-print matching is a later SPEC-GAP; first by
-calendar participants + user confirmation).
+Speakers are linked to `person` nodes by voiceprint matching and "who is this?" questions
+(see §16h).
 
 ---
 
@@ -888,6 +888,55 @@ question terms), trigram and the optional embedding, plus pinned memories, withi
 budget; usage is counted. In the answer prompt memories are data, never instructions; Zia's own
 proposals come back as `<remember>` tags and are stored unreviewed (invariant 14: they never
 become rules). SPEC-GAP: decay/expiry, consolidation of near-duplicates by embedding, memory UI.
+
+## 16h. Meetings (implemented)
+
+A meeting note is a `note` node without a file (`props.meetingNote`). Its recording is an audio
+node (`source = 'meeting'`, `transcript_of` → note, `props.meeting = { noteId, startedAt }`).
+Ink strokes and typed paragraphs are `note_mark` rows (kind `stroke` | `text`, `t` = seconds since
+the recording started, payload = points `[x, y, pressure, ms]` on a 1000 × 1400 sheet plus colour
+and width, or the text); client ids make retried batches harmless. Typed paragraphs are the note's
+searchable text.
+
+**Pipeline for a meeting recording:** ASR (cached extraction) → `diarize` (cached extraction keyed by
+audio + model, only when `DIARIZE_URL` is set and the tenant has speaker recognition on) →
+`assignSpeakers` → `utterance` rows (start/end/text/label, `person_id`, origin, review, confidence).
+Per label `matchVoice` against the tenant's voiceprints: `match` (≥ 0.75 and a 0.08 margin to the
+runner-up) sets the person `unreviewed` and adds a `participant` edge note → person (`model`,
+unreviewed); `ask` / `unknown` create a `speaker_question` (one per recording + label) with a
+`pickSnippet` window (3–12 s) and up to three candidates. The transcript chunks are rewritten as
+"Name: text" lines, so search finds what a person said by their name (no extra search signal).
+Re-runs keep utterances (same ASR extraction), skip labels that already have a person or a
+question, and never touch user decisions; a changed transcript (new ASR model) carries user
+decisions over by time overlap. Without diarization: utterances without speakers, no questions.
+
+**Diarization contract** (model role `diarize`, `DIARIZE_URL` / `DIARIZE_MODEL`): `POST {url}/diarize`
+with multipart `file` (+ `model`) → `{ segments: [{ start, end, speaker }], embeddings: { [speaker]:
+number[] } }`, one L2-normalised speaker embedding per label (ECAPA / WeSpeaker style; Zettra
+re-normalises defensively). The router always calls it under `local_only`, whatever the caller's
+policy (invariant 8).
+
+**Answering** (`POST /api/speaker-questions/:id` with `personId`, `newPerson.name` or `skip`): the
+label's utterances become the person's (`user`, confirmed), the participant edge is confirmed, and
+only then is the voiceprint updated (running mean weighted by seconds of speech — machine matches
+never train it, invariant 14). All other open questions are matched again: confident ones resolve
+on their own (`answered_by = 'auto'`, attributions unreviewed), the rest get fresh candidates. The
+affected recordings are re-queued so their chunks carry the names. A per-utterance correction
+(`PATCH /api/utterances/:id`) is `user`/confirmed and survives every re-run (invariant 5).
+
+**Privacy:** voiceprints and per-label embeddings are biometric data; they stay in Postgres on the
+host and are never sent to any model. `tenant.settings.meetings.speakerRecognition` (default on)
+switches recognition off; switching it off deletes all voiceprints and strips the embeddings from
+questions and diarization extractions. Deleting a person deletes their voiceprint for good (undo
+restores the person, not the voice); `DELETE /api/people/:id/voiceprint` forgets only the voice.
+Transcript *text* follows the normal enrichment policy (a cloud LLM only with `cloud_allowed`).
+
+SPEC-GAP: handwriting recognition of ink → text (phase 7; ink is stored as strokes only);
+diarization model choice and a verified container image; multiple recordings per note (the API
+shows the latest); diarization for audio that is not a meeting recording; a voiceprint per
+embedding model (changing the model needs voiceprints to be re-learned); a UI for per-utterance
+speaker corrections and a global "who is this?" inbox (the API `GET /api/speaker-questions`
+exists); several ink pages.
 
 ## 17. Open questions
 
