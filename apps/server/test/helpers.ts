@@ -7,19 +7,38 @@ import { loadConfig } from '../src/config.js';
 
 export const BASE_URL = process.env.TEST_DATABASE_URL ?? 'postgres://postgres@localhost:5432/postgres';
 
-/** Creates a fresh database per test file and a full app context on top of it. */
-export async function setupTestApp(name: string, env: Record<string, string> = {}) {
-  const dbName = `zettra_test_${name}`;
+async function adminQuery(sql: string) {
   const admin = new pg.Client({ connectionString: BASE_URL });
   await admin.connect();
-  await admin.query(`drop database if exists ${dbName} with (force)`);
-  await admin.query(`create database ${dbName}`);
-  await admin.end();
+  try {
+    await admin.query(sql);
+  } finally {
+    await admin.end();
+  }
+}
+
+/**
+ * Creates a fresh database per test file and a full app context on top of it, and drops it again
+ * on close. The name is unique per test process: several runs share one test server (parallel
+ * worktrees, `pnpm -r test`), and a fixed name let one run's `drop … with (force)` kill another
+ * run's connections mid-test.
+ */
+export async function setupTestApp(name: string, env: Record<string, string> = {}) {
+  const dbName = `zettra_test_${name}_${process.pid}`;
+  await adminQuery(`drop database if exists ${dbName} with (force)`);
+  await adminQuery(`create database ${dbName}`);
   const url = new URL(BASE_URL);
   url.pathname = `/${dbName}`;
   const dataDir = await mkdtemp(join(tmpdir(), 'zettra-test-'));
   const config = loadConfig({ DATABASE_URL: url.toString(), DATA_DIR: dataDir, ZETTRA_AUTH: 'off', ...env } as NodeJS.ProcessEnv);
-  return createAppContext(config);
+  const app = await createAppContext(config);
+  return {
+    ...app,
+    close: async () => {
+      await app.close();
+      await adminQuery(`drop database if exists ${dbName} with (force)`).catch(() => {});
+    },
+  };
 }
 
 /** Builds a minimal, valid single-page PDF with a text layer. */
