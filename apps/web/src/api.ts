@@ -641,6 +641,8 @@ export interface BoardCard {
   assignee: { id: string | null; title: string } | null;
   case: { id: string; title: string | null } | null;
   machine: 'zia' | 'agent' | null;
+  /** Assigned to my person node, or nobody's and made by me ("Nur meine"). */
+  mine: boolean;
 }
 export interface Board {
   cards: BoardCard[];
@@ -649,6 +651,14 @@ export interface Board {
   truncated: Record<BoardStatus, number>;
   /** Open tasks outside the selected domain. */
   outsideDomain: number;
+  /** The account is linked to its person node ("Das bin ich"). */
+  linked: boolean;
+}
+
+/** "Das bin ich": the account's person node, or a person (same e-mail) to confirm. */
+export interface MyPerson {
+  person: { id: string; title: string | null } | null;
+  suggestion: { id: string; title: string | null } | null;
 }
 
 export type CaseStatus = 'open' | 'waiting' | 'closed';
@@ -788,6 +798,8 @@ export const api = {
   logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST', ...jsonBody({}) }),
   updateProfile: (patch: { displayName?: string; locale?: 'de' | 'en' | null; timezone?: string; timezoneAuto?: boolean; theme?: Theme; onboardingStep?: string | null; onboarded?: boolean }) =>
     request<{ ok: true }>('/api/account/profile', { method: 'PATCH', ...jsonBody(patch) }),
+  myPerson: () => request<MyPerson>('/api/account/person'),
+  setMyPerson: (id: string | null) => request<MyPerson>('/api/account/person', { method: 'PUT', ...jsonBody({ id }) }),
   reminders: () => request<ReminderPrefs>('/api/account/reminders'),
   setReminders: (patch: Partial<ReminderPrefs>) => request<ReminderPrefs>('/api/account/reminders', { method: 'PUT', ...jsonBody(patch) }),
   inkStrokes: (nodeId: string, blockId: string) => request<Array<{ id: string; payload: StrokePayload }>>(`/api/nodes/${nodeId}/ink/${blockId}`),

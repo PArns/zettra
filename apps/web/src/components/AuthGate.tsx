@@ -468,6 +468,96 @@ function McpSection() {
   );
 }
 
+/**
+ * "Das bin ich": which person node is this account (the board's "Nur meine" reads it). A person
+ * with the account's e-mail is offered, but only the person's click links it (invariant 14).
+ */
+function MePerson({ onClose }: { onClose: () => void }) {
+  const t = useT();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const me = useQuery({ queryKey: ['me-person'], queryFn: api.myPerson });
+  const [text, setText] = useState('');
+  const dq = text.trim();
+  const found = useQuery({ queryKey: ['suggest', dq], queryFn: () => api.suggest(dq), enabled: dq.length > 1 });
+  const people = (found.data ?? []).filter((s) => s.type === 'person');
+  const picked = people.find((p) => p.title === text);
+  const save = async (id: string | null) => {
+    try {
+      qc.setQueryData(['me-person'], await api.setMyPerson(id));
+      setText('');
+      toast(t(id ? 'auth.meSaved' : 'auth.meCleared'));
+      void qc.invalidateQueries({ queryKey: ['board'] });
+    } catch (e) {
+      toast(t('common.error', { message: (e as Error).message }));
+    }
+  };
+  const person = me.data?.person;
+  const suggestion = me.data?.suggestion;
+  return (
+    <div className="acct-row">
+      {person ? (
+        <span className="acct-label">{t('auth.me')}</span>
+      ) : (
+        <label className="acct-label" htmlFor="acct-me">
+          {t('auth.me')}
+        </label>
+      )}
+      <div className="acct-control acct-stack">
+        {person ? (
+          <div className="acct-control">
+            <span className="acct-me-name">{person.title ?? t('common.untitled')}</span>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                // The dialog closes first: the page opens behind no modal.
+                onClose();
+                navigate(`/n/${person.id}`);
+              }}
+            >
+              {t('auth.meOpen')}
+            </button>
+            <button type="button" className="btn" onClick={() => void save(null)}>
+              {t('auth.meUnlink')}
+            </button>
+          </div>
+        ) : (
+          <>
+            {suggestion && (
+              <div className="acct-control">
+                <span>{t('auth.meSuggestion', { name: suggestion.title ?? t('common.untitled') })}</span>
+                <button type="button" className="btn" onClick={() => void save(suggestion.id)}>
+                  {t('auth.meConfirm')}
+                </button>
+              </div>
+            )}
+            <form
+              className="acct-control"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (picked) void save(picked.id);
+              }}
+            >
+              <input id="acct-me" className="field" list="acct-me-people" value={text} onChange={(e) => setText(e.target.value)} placeholder={t('auth.mePlaceholder')} autoComplete="off" />
+              <datalist id="acct-me-people">
+                {people.map((p) => (
+                  <option key={p.id} value={p.title} />
+                ))}
+              </datalist>
+              <button className="btn" type="submit" disabled={!picked}>
+                {t('auth.save')}
+              </button>
+            </form>
+          </>
+        )}
+        <span className="faint acct-hint">{t('auth.meHint')}</span>
+      </div>
+    </div>
+  );
+}
+
 /** Reminder preferences, saved on every change (like the language). */
 export function RemindersSection() {
   const t = useT();
@@ -597,6 +687,7 @@ function AccountDialog({ user, onClose }: { user: NonNullable<AuthStatus['user']
                 <span className="faint acct-hint">{t('auth.timezoneHint')}</span>
               </div>
             </div>
+            <MePerson onClose={onClose} />
             <div className="acct-row">
               <span className="acct-label">{t('auth.assistant')}</span>
               <div className="acct-control">

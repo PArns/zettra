@@ -5,7 +5,8 @@ import type { Actor, AppContext } from '../src/context.js';
 import { json, newId, withTenant } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { boardTasks } from '../src/services/board.js';
-import { createTask, updateTask } from '../src/services/assistant.js';
+import { createTask, quality, updateTask } from '../src/services/assistant.js';
+import { myPerson, setMyPerson } from '../src/services/auth.js';
 import { ingest } from '../src/services/ingest.js';
 import { setupTestApp } from './helpers.js';
 
@@ -157,5 +158,80 @@ describe('task board', () => {
     expect((await board(member)).some((c) => c.id === personal)).toBe(false);
     const seen = await withTenant(ctx.db, member, (tx) => tx.selectFrom('task_board').select('node_id').where('node_id', '=', personal).execute());
     expect(seen).toHaveLength(0);
+  });
+  it('takes back "Nicht nötig": the card returns to its column, agents cannot undo', async () => {
+    const id = (await createTask(ctx, actor, { title: 'Oops', origin: 'user', status: 'doing' }))!;
+    expect(await updateTask(ctx, actor, id, { dismissed: true })).toBe(true);
+    expect(await card(id)).toBeUndefined();
+    const verdicts = async () =>
+      (await withTenant(ctx.db, actor, (tx) => tx.selectFrom('feedback').select('verdict').where('target_id', '=', id).orderBy('created_at').orderBy('id').execute())).map((v) => v.verdict);
+    expect(await verdicts()).toEqual(['wrong']);
+    expect(await updateTask(ctx, actor, id, { dismissed: false }, { agent: true })).toBe(false);
+    expect(await card(id)).toBeUndefined();
+    // Another member cannot take back this person's verdict.
+    const member = { ...actor, userId: newId() };
+    await withTenant(ctx.db, { tenantId: actor.tenantId, userId: '' }, (tx) =>
+      tx.insertInto('app_user').values({ id: member.userId, tenant_id: actor.tenantId, email: `u-${member.userId}@example.org`, display_name: 'U', role: 'member' }).execute(),
+    );
+    expect(await updateTask(ctx, member, id, { dismissed: false })).toBe(false);
+    const weekly = async () => (await quality(ctx, actor)).weekly.reduce((n, w) => n + w.wrong, 0);
+    const wrongBefore = await weekly();
+    expect(await updateTask(ctx, actor, id, { dismissed: false })).toBe(true);
+    expect((await card(id))?.status).toBe('doing');
+    // Append-only: a counter-row, and the statistics count neither.
+    expect(await verdicts()).toEqual(['wrong', 'withdrawn']);
+    expect(await weekly()).toBe(wrongBefore - 1);
+  });
+
+  it('"Nur meine": assigned to my person node, or nobody\'s and mine; set by me only', async () => {
+    const other = await createTenant(ctx.db, 'Me neighbour');
+    await withTenant(ctx.db, actor, (tx) => tx.updateTable('app_user').set({ email: 'me@example.org' }).where('id', '=', actor.userId).execute());
+    const [me, you] = [newId(), newId()];
+    await withTenant(ctx.db, actor, (tx) =>
+      tx
+        .insertInto('node')
+        .values([
+          { id: me, tenant_id: actor.tenantId, space_id: actor.spaceId, type: 'person', title: 'Ich Selbst', props: json({ emails: ['ME@example.org'] }) },
+          { id: you, tenant_id: actor.tenantId, space_id: actor.spaceId, type: 'person', title: 'Du', props: json({}) },
+        ])
+        .execute(),
+    );
+    // Offered by e-mail, but not linked until the person confirms (invariant 14).
+    expect(await myPerson(ctx, actor)).toEqual({ person: null, suggestion: { id: me, title: 'Ich Selbst' } });
+    const assign = async (task: string, person: string) =>
+      withTenant(ctx.db, actor, (tx) =>
+        tx.insertInto('edge').values({ id: newId(), tenant_id: actor.tenantId, src: task, dst: person, kind: 'assigned_to', origin: 'user', review: 'confirmed' }).execute(),
+      );
+    const mineA = (await createTask(ctx, actor, { title: 'Mine assigned', origin: 'user' }))!;
+    const yours = (await createTask(ctx, actor, { title: 'Yours', origin: 'user' }))!;
+    const nobodys = (await createTask(ctx, actor, { title: 'Nobody', origin: 'user' }))!;
+    await assign(mineA, me);
+    await assign(yours, you);
+    expect((await boardTasks(ctx, actor, { doneDays: 14 })).linked).toBe(false);
+    expect((await card(mineA))?.mine).toBe(false);
+    expect((await card(nobodys))?.mine).toBe(true);
+
+    // Another tenant's person cannot be linked; an own one can.
+    const foreign = newId();
+    await withTenant(ctx.db, other, (tx) =>
+      tx.insertInto('node').values({ id: foreign, tenant_id: other.tenantId, space_id: other.spaceId, type: 'person', title: 'Fremd', props: json({}) }).execute(),
+    );
+    expect(await setMyPerson(ctx, actor, foreign)).toBe(false);
+    expect(await setMyPerson(ctx, actor, mineA)).toBe(false); // not a person
+    expect(await setMyPerson(ctx, actor, me)).toBe(true);
+    expect(await myPerson(ctx, actor)).toEqual({ person: { id: me, title: 'Ich Selbst' }, suggestion: null });
+    const b = await boardTasks(ctx, actor, { doneDays: 14 });
+    expect(b.linked).toBe(true);
+    const mine = new Set(b.cards.filter((c) => c.mine).map((c) => c.id));
+    expect(mine.has(mineA)).toBe(true);
+    expect(mine.has(nobodys)).toBe(true);
+    expect(mine.has(yours)).toBe(false);
+    // Another member: the same cards are not theirs.
+    const member = { ...actor, userId: newId() };
+    await withTenant(ctx.db, { tenantId: actor.tenantId, userId: '' }, (tx) =>
+      tx.insertInto('app_user').values({ id: member.userId, tenant_id: actor.tenantId, email: `m-${member.userId}@example.org`, display_name: 'M', role: 'member' }).execute(),
+    );
+    expect((await boardTasks(ctx, member, { doneDays: 14 })).cards.filter((c) => [mineA, nobodys].includes(c.id) && c.mine)).toEqual([]);
+    expect(await setMyPerson(ctx, actor, null)).toBe(true);
   });
 });

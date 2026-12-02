@@ -30,6 +30,9 @@ import {
   listPeople,
   redeemLink,
   updateProfile,
+  myPerson,
+  setMyPerson,
+  sessionAlive,
   login,
   logout,
   MIN_PASSWORD,
@@ -115,6 +118,8 @@ import {
   updateDomainRules,
 } from '../services/domains.js';
 import { boardTasks, BOARD_STATUSES } from '../services/board.js';
+import { LiveHub } from '../services/live.js';
+import { streamSSE } from 'hono/streaming';
 import { attention, brief, reminderPrefs, setReminderPrefs, cancellationDraft, contracts, createTask, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../services/assistant.js';
 
 const uuid = z.string().uuid();
@@ -180,7 +185,7 @@ export function firstRunSetupCode(ctx: AppContext): string {
  * the auth routes and the token-guarded admin API needs a session; the acting tenant/user comes
  * from the session through an async context, so handlers simply use `actor`.
  */
-export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variables: { user?: SessionUser } }> {
+export function createApi(ctx: AppContext, defaultActor: Actor, live = new LiveHub(ctx.config.DATABASE_URL)): Hono<{ Variables: { user?: SessionUser } }> {
   const app = new Hono<{ Variables: { user?: SessionUser } }>();
   const current = new AsyncLocalStorage<Actor>();
   const actor: Actor = {
@@ -262,6 +267,52 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({ features: FEATURES.filter((f) => features.has(f)), usage: await accountUsage(ctx, actor) });
   });
 
+  /**
+   * Live channel (design §10.1): ids and kinds of changes the person may see, as Server-Sent Events.
+   * A `: ping` every 25 s keeps proxies from closing it and checks the session without extending
+   * it (expired or logged out → the stream ends). A client that does not keep up is dropped; it
+   * reconnects and refetches. Errors end the stream silently — no server text reaches the browser.
+   */
+  app.get('/api/events', (c) => {
+    const token = getCookie(c, SESSION_COOKIE);
+    const scope = { tenantId: actor.tenantId, userId: actor.userId, session: token };
+    let push: (data: string) => void = () => undefined;
+    let end: () => void = () => undefined;
+    const unsub = live.subscribe(scope, (events) => push(JSON.stringify(events)), () => end());
+    if (!unsub) return c.json({ error: 'too many open live streams' }, 429);
+    c.header('x-accel-buffering', 'no');
+    return streamSSE(c, async (stream) => {
+      let inFlight = 0;
+      end = () => {
+        unsub();
+        void stream.close().catch(() => undefined);
+      };
+      push = (data) => {
+        // Writes pile up: the client is stalled. Drop it rather than buffer without end.
+        if (inFlight >= 4) return end();
+        inFlight++;
+        void stream
+          .writeSSE({ data })
+          .catch(() => end())
+          .finally(() => inFlight--);
+      };
+      stream.onAbort(unsub);
+      try {
+        await stream.writeSSE({ event: 'ready', data: '' });
+        while (!stream.aborted && !stream.closed) {
+          await stream.sleep(25_000);
+          if (stream.aborted || stream.closed) break;
+          if (authOn && !(await sessionAlive(ctx, token))) break;
+          await stream.write(': ping\n\n');
+        }
+      } catch {
+        // A failed session check or write: just end the stream (the client reconnects).
+      } finally {
+        unsub();
+      }
+    });
+  });
+
   app.get('/api/auth/status', async (c) => {
     const user = c.get('user');
     return c.json({
@@ -299,7 +350,10 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
 
   app.post('/api/auth/logout', async (c) => {
     const token = getCookie(c, SESSION_COOKIE);
-    if (token) await logout(ctx, token);
+    if (token) {
+      await logout(ctx, token);
+      live.closeSession(token);
+    }
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
     return c.json({ ok: true });
   });
@@ -330,6 +384,14 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       ...(input.onboarded !== undefined ? { onboarded: input.onboarded } : {}),
     });
     return c.json({ ok: true });
+  });
+
+  /** "Das bin ich": the person node that is this account, plus a suggestion to confirm (never auto-set). */
+  app.get('/api/account/person', async (c) => c.json(await myPerson(ctx, actor)));
+  app.put('/api/account/person', async (c) => {
+    const input = parse(z.object({ id: uuid.nullable() }), await c.req.json());
+    if (!(await setMyPerson(ctx, actor, input.id))) throw new HttpError(404, 'person not found');
+    return c.json(await myPerson(ctx, actor));
   });
 
   /** Reminder preferences of the person behind the request (also without login: the owner). */
