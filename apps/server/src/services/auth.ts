@@ -9,6 +9,8 @@ const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: n
 const SCRYPT = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 export const SESSION_COOKIE = 'zettra_session';
 export const SESSION_DAYS = 30;
+/** Absolute limit: a session ends this long after login, however active it is (sliding expiry aside). */
+export const SESSION_MAX_DAYS = 90;
 export const MIN_PASSWORD = 10;
 
 export async function hashPassword(password: string): Promise<string> {
@@ -98,9 +100,14 @@ export async function changePassword(ctx: AppContext, userId: string, current: s
   const cred = await ctx.db.selectFrom('credential').select(['password_hash']).where('user_id', '=', userId).executeTakeFirst();
   if (!cred || !(await verifyPassword(current, cred.password_hash))) return false;
   await ctx.db.updateTable('credential').set({ password_hash: await hashPassword(next), updated_at: new Date() }).where('user_id', '=', userId).execute();
-  // Every other session of this user ends.
-  await ctx.db.deleteFrom('session').where('user_id', '=', userId).execute();
+  await revokeAccess(ctx, userId);
   return true;
+}
+
+/** After a password change or reset: every session and every personal MCP token of the user ends. */
+async function revokeAccess(ctx: AppContext, userId: string): Promise<void> {
+  await ctx.db.deleteFrom('session').where('user_id', '=', userId).execute();
+  await ctx.db.deleteFrom('mcp_token').where('user_id', '=', userId).execute();
 }
 
 // ---- login throttling (per process; enough for a self-hosted single instance) -----------------
@@ -163,11 +170,12 @@ export async function sessionUser(ctx: AppContext, token: string | undefined): P
   const s = await ctx.db
     .selectFrom('session')
     .leftJoin('credential', 'credential.user_id', 'session.user_id')
-    .select(['session.user_id', 'session.tenant_id', 'session.expires_at', 'session.last_seen_at', 'credential.is_superadmin'])
+    .select(['session.user_id', 'session.tenant_id', 'session.created_at', 'session.expires_at', 'session.last_seen_at', 'credential.is_superadmin'])
     .where('session.token_hash', '=', hash)
     .executeTakeFirst();
   if (!s) return undefined;
-  if (s.expires_at.getTime() < Date.now()) {
+  const hardEnd = s.created_at.getTime() + SESSION_MAX_DAYS * 86_400_000;
+  if (s.expires_at.getTime() < Date.now() || hardEnd < Date.now()) {
     await ctx.db.deleteFrom('session').where('token_hash', '=', hash).execute();
     return undefined;
   }
@@ -181,7 +189,7 @@ export async function sessionUser(ctx: AppContext, token: string | undefined): P
   if (Date.now() - s.last_seen_at.getTime() > 10 * 60_000) {
     await ctx.db
       .updateTable('session')
-      .set({ last_seen_at: new Date(), expires_at: new Date(Date.now() + SESSION_DAYS * 86_400_000) })
+      .set({ last_seen_at: new Date(), expires_at: new Date(Math.min(Date.now() + SESSION_DAYS * 86_400_000, hardEnd)) })
       .where('token_hash', '=', hash)
       .execute();
   }
@@ -259,8 +267,24 @@ export async function createInvite(ctx: AppContext, actor: Actor, input: { email
   });
 }
 
-/** A reset link for a user of the tenant (by an owner, or by the platform operator). */
-export async function createReset(ctx: AppContext, tenantId: string, userId: string, createdBy?: string) {
+/**
+ * Whether `caller` may act on another person's account (reset link, role or group change): an
+ * owner manages the members of their tenant; other owners and super admins only a super admin
+ * (a reset link is a takeover of that account). Acting on yourself is always allowed.
+ */
+export async function mayManageUser(ctx: AppContext, caller: { userId: string; superadmin: boolean }, tenantId: string, targetId: string): Promise<boolean> {
+  if (caller.superadmin || caller.userId === targetId) return true;
+  const target = await withTenant(ctx.db, tenantId, (tx) => tx.selectFrom('app_user').select('role').where('id', '=', targetId).executeTakeFirst());
+  const cred = await ctx.db.selectFrom('credential').select('is_superadmin').where('user_id', '=', targetId).executeTakeFirst();
+  return !!target && target.role !== 'owner' && cred?.is_superadmin !== true;
+}
+
+/**
+ * A reset link for a user of the tenant (by an owner, or by the platform operator). `caller`
+ * (when given) must pass mayManageUser; the operator's own route passes none.
+ */
+export async function createReset(ctx: AppContext, tenantId: string, userId: string, createdBy?: string, caller?: { userId: string; superadmin: boolean }) {
+  if (caller && !(await mayManageUser(ctx, caller, tenantId, userId))) return 'forbidden' as const;
   const cred = await ctx.db.selectFrom('credential').select('email').where('user_id', '=', userId).where('tenant_id', '=', tenantId).executeTakeFirst();
   if (!cred) return undefined;
   await ctx.db.deleteFrom('auth_token').where('user_id', '=', userId).where('purpose', '=', 'reset').where('used_at', 'is', null).execute();
@@ -306,7 +330,7 @@ export async function redeemLink(ctx: AppContext, token: string, password: strin
     return id ? email : undefined;
   }
   await ctx.db.updateTable('credential').set({ password_hash: await hashPassword(password), updated_at: new Date() }).where('user_id', '=', row.user_id!).execute();
-  await ctx.db.deleteFrom('session').where('user_id', '=', row.user_id!).execute();
+  await revokeAccess(ctx, row.user_id!);
   return email;
 }
 

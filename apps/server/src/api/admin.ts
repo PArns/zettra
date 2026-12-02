@@ -188,7 +188,7 @@ export function createAdminApi(ctx: AppContext): Hono<{ Variables: { user?: Sess
       tx.selectFrom('app_user').select('id').where('role', '=', 'owner').orderBy('created_at').limit(1).executeTakeFirst(),
     ).catch(() => undefined);
     const r = ownerRow ? await createReset(ctx, tenantId, ownerRow.id) : undefined;
-    if (!r) return c.json({ error: 'no owner with a login in this tenant' }, 404);
+    if (!r || r === 'forbidden') return c.json({ error: 'no owner with a login in this tenant' }, 404);
     return c.json({ link: `${baseUrl(c)}/accept#token=${r.token}`, expiresAt: r.expiresAt }, 201);
   });
 

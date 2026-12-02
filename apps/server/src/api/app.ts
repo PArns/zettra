@@ -368,7 +368,8 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
   app.post('/api/account/users/:id/reset', async (c) => {
     const user = owner(c);
-    const r = await createReset(ctx, user.actor.tenantId, parse(uuid, c.req.param('id')), user.actor.userId);
+    const r = await createReset(ctx, user.actor.tenantId, parse(uuid, c.req.param('id')), user.actor.userId, { userId: user.actor.userId, superadmin: user.superadmin });
+    if (r === 'forbidden') throw new HttpError(403, 'only a super admin can reset an owner or super admin');
     if (!r) throw new HttpError(404, 'user not found');
     return c.json({ link: linkUrl(c, r.token), expiresAt: r.expiresAt }, 201);
   });
