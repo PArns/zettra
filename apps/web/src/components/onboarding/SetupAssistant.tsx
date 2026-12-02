@@ -6,7 +6,7 @@ import { api } from '../../api';
 import { useT } from '../../i18n';
 import { Portal, useDialog, useToast } from '../ui';
 import { STEPS, move, resumeIndex, shouldOpen, type StepKey } from './steps';
-import { AboutStep, AiStep, ConnectStep, DocsStep, DomainsStep, HelloStep, TourStep, type Commit } from './SetupSteps';
+import { AboutStep, AiStep, ConnectStep, DocsStep, DomainsStep, HelloStep, RemindersStep, TourStep, type Commit } from './SetupSteps';
 import './setup.css';
 
 const VIEWS: Record<StepKey, (p: { commit: Commit }) => ReactNode> = {
@@ -14,12 +14,13 @@ const VIEWS: Record<StepKey, (p: { commit: Commit }) => ReactNode> = {
   domains: DomainsStep,
   about: AboutStep,
   connect: ConnectStep,
+  reminders: RemindersStep,
   ai: AiStep,
   docs: DocsStep,
   tour: TourStep,
 };
 
-/** Opens the assistant from anywhere (account dialog), at the saved step. */
+/** Opens the assistant from anywhere (account dialog, settings menu), at the saved step. */
 export const openSetupAssistant = () => window.dispatchEvent(new Event('zettra:setup'));
 
 /**

@@ -73,3 +73,13 @@ describe('quick note with files', () => {
     expect((await attachments(nodeId)).map((e) => e.src)).toEqual([f]);
   });
 });
+
+describe('a fresh quick note', () => {
+  it('has its title and its text right away, before the pipeline ran', async () => {
+    const r = (await (await json('/api/inbox/note', { text: '# Anruf Autohaus Meier.\n\nTermin am Montag um 9.' })).json()) as { nodeId: string };
+    const node = (await (await api.request(`/api/nodes/${r.nodeId}`)).json()) as { node: { title: string; status: string } };
+    expect(node.node).toMatchObject({ title: 'Anruf Autohaus Meier', status: 'ingesting' });
+    const page = (await (await api.request(`/api/nodes/${r.nodeId}/page`)).json()) as { version: number; seed?: { text: string } };
+    expect(page).toMatchObject({ version: 0, seed: { text: '# Anruf Autohaus Meier.\n\nTermin am Montag um 9.' } });
+  });
+});

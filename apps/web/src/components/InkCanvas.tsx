@@ -16,6 +16,9 @@ export interface InkStroke {
   payload: StrokePayload;
 }
 
+/** The default (navy) ink turns light on a dark sheet, so it stays readable; stored colours stay as drawn. */
+const shown = (color: string) => (color === COLORS[0] && window.matchMedia?.('(prefers-color-scheme: dark)').matches ? '#e2e8f0' : color);
+
 function drawStroke(g: CanvasRenderingContext2D, s: StrokePayload, scale: number, halo: boolean) {
   const pts = s.points;
   g.lineCap = 'round';
@@ -28,7 +31,7 @@ function drawStroke(g: CanvasRenderingContext2D, s: StrokePayload, scale: number
     if (pts.length === 1) g.lineTo(pts[0]![0] * scale + 0.1, pts[0]![1] * scale);
     g.stroke();
   }
-  g.strokeStyle = s.color;
+  g.strokeStyle = shown(s.color);
   for (let i = 0; i < pts.length; i++) {
     const a = pts[Math.max(0, i - 1)]!;
     const b = pts[i]!;
@@ -40,26 +43,38 @@ function drawStroke(g: CanvasRenderingContext2D, s: StrokePayload, scale: number
   }
 }
 
+const NO_HIGHLIGHT: ReadonlySet<string> = new Set();
+
 /**
  * The ink sheet: Pointer Events with pressure, a few colours and widths, an eraser and a select
  * tool (tap a stroke to jump to its moment). Once a pen is seen, touches are ignored — palm
  * rejection on the iPad. Each finished stroke is handed up with the time it was started.
+ * A note's handwriting block uses it without a recording: no select tool, a lower sheet, and
+ * read-only (no tools, no drawing) where the page cannot be edited.
  */
 export function InkCanvas({
   strokes,
-  highlight,
-  now,
+  highlight = NO_HIGHLIGHT,
+  now = () => 0,
   onStroke,
   onErase,
   onSelect,
+  readOnly = false,
+  sheetHeight = PAGE_H,
+  label,
 }: {
   strokes: InkStroke[];
-  highlight: ReadonlySet<string>;
+  highlight?: ReadonlySet<string>;
   /** Seconds since the recording started (the mark's `t`). */
-  now: () => number;
+  now?: () => number;
   onStroke: (payload: StrokePayload, t: number) => void;
   onErase: (ids: string[]) => void;
-  onSelect: (id: string) => void;
+  onSelect?: (id: string) => void;
+  readOnly?: boolean;
+  /** Height of the sheet in page units (the width is always 1000). */
+  sheetHeight?: number;
+  /** Accessible name of the sheet. */
+  label?: string;
 }) {
   const t = useT();
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -85,17 +100,17 @@ export function InkCanvas({
     if (!el || !g || !size) return;
     const dpr = window.devicePixelRatio || 1;
     el.width = Math.round(size * dpr);
-    el.height = Math.round((size * PAGE_H * dpr) / PAGE_W);
+    el.height = Math.round((size * sheetHeight * dpr) / PAGE_W);
     const scale = el.width / PAGE_W;
     g.clearRect(0, 0, el.width, el.height);
     for (const s of strokes) if (!erased.current.has(s.id)) drawStroke(g, s.payload, scale, highlight.has(s.id));
     if (live.current) drawStroke(g, { points: live.current.points, color, width }, scale, false);
-  }, [strokes, highlight, size, color, width]);
+  }, [strokes, highlight, size, color, width, sheetHeight]);
   useEffect(redraw, [redraw]);
 
   const toPage = (e: React.PointerEvent | PointerEvent): [number, number] => {
     const r = canvas.current!.getBoundingClientRect();
-    return [((e.clientX - r.left) / r.width) * PAGE_W, ((e.clientY - r.top) / r.height) * PAGE_H];
+    return [((e.clientX - r.left) / r.width) * PAGE_W, ((e.clientY - r.top) / r.height) * sheetHeight];
   };
   const hits = (x: number, y: number, radius: number) => strokes.filter((s) => !erased.current.has(s.id) && strokeHit(s.payload.points, x, y, radius));
 
@@ -105,7 +120,7 @@ export function InkCanvas({
     const [x, y] = toPage(e);
     if (tool === 'select') {
       const hit = hits(x, y, 14)[0];
-      if (hit) onSelect(hit.id);
+      if (hit) onSelect?.(hit.id);
       return;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -143,6 +158,7 @@ export function InkCanvas({
 
   return (
     <div className="ink">
+      {!readOnly && (
       <div className="ink-tools" role="toolbar" aria-label={t('meeting.ink')}>
         <Track className="segmented" role="group">
           <button type="button" className={tool === 'pen' ? 'on' : ''} aria-pressed={tool === 'pen'} title={t('meeting.pen')} aria-label={t('meeting.pen')} onClick={() => setTool('pen')}>
@@ -151,9 +167,11 @@ export function InkCanvas({
           <button type="button" className={tool === 'eraser' ? 'on' : ''} aria-pressed={tool === 'eraser'} title={t('meeting.eraser')} aria-label={t('meeting.eraser')} onClick={() => setTool('eraser')}>
             <Eraser size={15} />
           </button>
-          <button type="button" className={tool === 'select' ? 'on' : ''} aria-pressed={tool === 'select'} title={t('meeting.select')} aria-label={t('meeting.select')} onClick={() => setTool('select')}>
-            <MousePointer2 size={15} />
-          </button>
+          {onSelect && (
+            <button type="button" className={tool === 'select' ? 'on' : ''} aria-pressed={tool === 'select'} title={t('meeting.select')} aria-label={t('meeting.select')} onClick={() => setTool('select')}>
+              <MousePointer2 size={15} />
+            </button>
+          )}
         </Track>
         <div className="ink-swatches">
           {COLORS.map((c) => (
@@ -161,7 +179,7 @@ export function InkCanvas({
               key={c}
               type="button"
               className={`ink-swatch${c === color ? ' on' : ''}`}
-              style={{ background: c }}
+              style={{ background: shown(c) }}
               aria-label={t('meeting.color', { color: c })}
               aria-pressed={c === color}
               onClick={() => {
@@ -180,13 +198,14 @@ export function InkCanvas({
         </Track>
         {penSeen && <span className="small-note">{t('meeting.penOnly')}</span>}
       </div>
+      )}
       <canvas
         ref={canvas}
-        className={`ink-sheet tool-${tool}`}
-        onPointerDown={down}
-        onPointerMove={move}
-        onPointerUp={up}
-        onPointerCancel={up}
+        className={`ink-sheet ${readOnly ? 'read-only' : `tool-${tool}`}`}
+        style={sheetHeight === PAGE_H ? undefined : { aspectRatio: `${PAGE_W} / ${sheetHeight}` }}
+        role="img"
+        aria-label={label ?? t('meeting.ink')}
+        {...(readOnly ? {} : { onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: up })}
       />
     </div>
   );

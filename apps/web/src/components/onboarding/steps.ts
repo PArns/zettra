@@ -1,9 +1,5 @@
-/**
- * The setup assistant's steps and the rules for opening and resuming it. Pure, so it is unit-tested.
- * SPEC-GAP: reminder preferences (what to be reminded of, how far ahead) get a step here once such
- * settings exist; today reminders follow the due dates on each entry.
- */
-export const STEPS = ['hello', 'domains', 'about', 'connect', 'ai', 'docs', 'tour'] as const;
+/** The setup assistant's steps and the rules for opening and resuming it. Pure, so it is unit-tested. */
+export const STEPS = ['hello', 'domains', 'about', 'connect', 'reminders', 'ai', 'docs', 'tour'] as const;
 export type StepKey = (typeof STEPS)[number];
 
 /** Where to start: the saved step when it still exists, else the first. */

@@ -72,7 +72,7 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
   const dirty = useRef(false);
   const blocked = useRef(false); // while a conflict is open nothing is saved
   // The first save of a working copy records where its text came from.
-  const provenance = useRef(seedCopy && page.seed ? { origin: 'working_copy' as const, basedOn: page.seed.extractionId } : {});
+  const provenance = useRef(seedCopy && page.seed?.extractionId ? { origin: 'working_copy' as const, basedOn: page.seed.extractionId } : {});
   const editorRef = useRef<Editor | null>(null);
 
   const save = useCallback(
@@ -123,7 +123,7 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
       (e: Error) => toast(t('upload.failed', { message: e.message })),
     );
 
-  const extensions = useMemo(() => pageExtensions(t), [t]);
+  const extensions = useMemo(() => pageExtensions(t, id), [t, id]);
   const editor = useEditor({
     extensions,
     ...(page.doc

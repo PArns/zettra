@@ -18,7 +18,8 @@ export interface PageState {
   origin: string | null;
   updatedAt: Date | null;
   /** Without a page: the extracted text, so the editor can start from it (note body / working copy). */
-  seed?: { text: string; extractionId: string } | undefined;
+  /** `extractionId` is missing while a fresh note is still being processed (text from its original). */
+  seed?: { text: string; extractionId?: string } | undefined;
 }
 
 export type SaveResult = { status: 'saved'; version: number } | { status: 'conflict'; current: PageState } | { status: 'not_found' };
@@ -61,7 +62,21 @@ async function stateInTx(tx: Tx, nodeId: string): Promise<PageState> {
 
 /** The current page of a node (version 0 and an optional seed when nothing was written yet). */
 export async function getPage(ctx: AppContext, actor: Actor, nodeId: string): Promise<PageState | undefined> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => ((await liveNode(tx, nodeId)) ? stateInTx(tx, nodeId) : undefined));
+  const r = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    if (!(await liveNode(tx, nodeId))) return undefined;
+    const state = await stateInTx(tx, nodeId);
+    const blob = state.version === 0 && !state.seed
+      ? await tx.selectFrom('node').select(['blob_sha256', 'mime']).where('id', '=', nodeId).where('type', '=', 'note').executeTakeFirst()
+      : undefined;
+    return { state, blob };
+  });
+  if (!r) return undefined;
+  // A note that was just captured has no extraction yet: its typed text is the original itself.
+  if (r.blob?.blob_sha256 && r.blob.mime?.startsWith('text/')) {
+    const text = (await ctx.blobs.get(r.blob.blob_sha256)).toString('utf8').trim();
+    if (text) return { ...r.state, seed: { text } };
+  }
+  return r.state;
 }
 
 /**

@@ -11,7 +11,7 @@ import { useDomain } from './domain';
 import { DashCard } from '../dash/layout';
 
 /** Appointments on the Zia page: two weeks with a dot per item kind and day, and the week's agenda under it; another day opens its items inline. */
-export function MiniCalendar({ events }: { events: UpcomingEvent[] }) {
+export function MiniCalendar({ events, ahead }: { events: UpcomingEvent[]; /** Days ahead the events cover (the reminder horizon). */ ahead: number }) {
   const t = useT();
   const { domain } = useDomain();
   const now = today();
@@ -30,7 +30,7 @@ export function MiniCalendar({ events }: { events: UpcomingEvent[] }) {
       id="calendar"
       icon={CalendarRange}
       className="mini-cal"
-      count={todays ? t('dash.events.today', { count: todays }) : events.length ? t('dash.events.week', { count: events.length }) : t('dash.events.none')}
+      count={todays ? t('dash.events.today', { count: todays }) : events.length ? t('dash.events.week', { count: events.length, days: ahead }) : t('dash.events.none', { days: ahead })}
       more={
         <Link to={`/calendar?d=${sel}`} className="more">
           {t('calendar.open')} <ArrowRight size={12} />

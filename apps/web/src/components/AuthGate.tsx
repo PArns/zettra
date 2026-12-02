@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, LogOut, Sparkles, UserPlus, UserRound, X } from 'lucide-react';
+import { Bell, KeyRound, LogOut, Sparkles, UserPlus, UserRound, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ApiError, api, type AuthStatus } from '../api';
+import { ApiError, api, type AuthStatus, type ReminderPrefs } from '../api';
 import { formatDate } from '../lib/format';
 import { browserLocale, useI18n, useT } from '../i18n';
 import { openSetupAssistant } from './onboarding/SetupAssistant';
 import { reopenMode } from './onboarding/steps';
+import { ReminderFields } from './ReminderFields';
 import { Ambient, Brand, LanguageSwitch, Portal, Track, useDialog, useToast } from './ui';
 
 /**
@@ -333,7 +334,35 @@ function People() {
   );
 }
 
-/** The account: profile (name, language), security (password) and, for owners, the people. */
+/** Reminder preferences, saved on every change (like the language). */
+export function RemindersSection() {
+  const t = useT();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const prefs = useQuery({ queryKey: ['reminders'], queryFn: api.reminders });
+  const save = async (patch: Partial<ReminderPrefs>) => {
+    qc.setQueryData<ReminderPrefs>(['reminders'], (old) => (old ? { ...old, ...patch } : old));
+    try {
+      qc.setQueryData(['reminders'], await api.setReminders(patch));
+      toast(t('auth.remindersSaved'));
+    } catch (e) {
+      toast(t('common.error', { message: (e as Error).message }));
+      void qc.invalidateQueries({ queryKey: ['reminders'] });
+    }
+    void qc.invalidateQueries({ queryKey: ['attention'] });
+    void qc.invalidateQueries({ queryKey: ['brief'] });
+  };
+  return (
+    <section className="acct-section">
+      <h3 className="acct-head">
+        <Bell /> {t('auth.reminders')}
+      </h3>
+      {prefs.data ? <ReminderFields value={prefs.data} onChange={(p) => void save(p)} /> : <div className="skeleton" style={{ height: 96 }} />}
+    </section>
+  );
+}
+
+/** The account: profile (name, language), reminders, security (password) and, for owners, the people. */
 function AccountDialog({ user, onClose }: { user: NonNullable<AuthStatus['user']>; onClose: () => void }) {
   const t = useT();
   const toast = useToast();
@@ -421,6 +450,8 @@ function AccountDialog({ user, onClose }: { user: NonNullable<AuthStatus['user']
               </div>
             </div>
           </section>
+
+          <RemindersSection />
 
           <section className="acct-section">
             <h3 className="acct-head">

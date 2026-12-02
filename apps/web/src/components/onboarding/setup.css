@@ -132,3 +132,7 @@
 @media (prefers-reduced-transparency: reduce) {
   .setup { backdrop-filter: none; -webkit-backdrop-filter: none; background-color: var(--panel-solid); }
 }
+
+/* Reminders step: the account dialog's fields, label above control. */
+.setup-reminders { display: grid; gap: var(--s-4); }
+.setup-remind-row { display: grid; gap: 8px; }

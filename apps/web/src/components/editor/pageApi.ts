@@ -10,7 +10,7 @@ export interface PageState {
   authorId: string | null;
   origin: string | null;
   updatedAt: string | null;
-  seed?: { text: string; extractionId: string };
+  seed?: { text: string; extractionId?: string };
 }
 
 export interface PageVersionInfo {

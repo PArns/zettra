@@ -2,13 +2,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, FileText, ShieldAlert, StickyNote, X } from 'lucide-react';
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { api, type EdgeView, type NodeDetail } from '../api';
+import { api, uploadFile, type EdgeView, type NodeDetail } from '../api';
 import { useT } from '../i18n';
 import type { CaptureFile } from '../lib/capture';
 import { Thumb } from './Thumb';
 import { useToast } from './ui';
 
-type Item = CaptureFile & { preview?: string };
+type Item = CaptureFile & { preview?: string; /** Share uploaded, 0–1 (XHR progress). */ progress?: number };
 
 /**
  * Files picked for a quick note. Each one goes into the Briefkasten right away (own node, own
@@ -33,9 +33,8 @@ export function useCaptureFiles() {
         const key = `f${seq.current++}`;
         const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined;
         set([...store.current, { key, name: file.name || 'image', state: 'uploading', ...(preview ? { preview } : {}) }]);
-        const job = api.upload([file]).then(
-          ({ results: [r] }) => {
-            if (!r) return patch(key, { state: 'error', error: '—' });
+        const job = uploadFile(file, (share) => patch(key, { progress: share })).then(
+          (r) => {
             // Removed while it was still uploading: take the fresh copy out again.
             if (dropped.current.has(key)) return void (!r.duplicate && api.deleteNode(r.nodeId).catch(() => {}));
             patch(key, { state: 'done', nodeId: r.nodeId, duplicate: r.duplicate });
@@ -99,7 +98,7 @@ export function CaptureList({ files, onRemove }: { files: Item[]; onRemove: (key
               </span>
               <small role={f.state === 'error' ? 'alert' : undefined}>
                 {f.state === 'uploading'
-                  ? t('fab.uploading')
+                  ? t('fab.uploadingPct', { pct: Math.round((f.progress ?? 0) * 100) })
                   : f.state === 'error'
                     ? t('fab.uploadFailed', { message: f.error ?? '' })
                     : quarantined
@@ -114,7 +113,11 @@ export function CaptureList({ files, onRemove }: { files: Item[]; onRemove: (key
             <button type="button" className="icon-btn" aria-label={t('fab.removeFile', { name: f.name })} title={t('fab.removeFile', { name: f.name })} onClick={() => onRemove(f.key)}>
               <X />
             </button>
-            {f.state === 'uploading' && <span className="qn-file-progress" aria-hidden="true" />}
+            {f.state === 'uploading' && (
+              <span className="qn-file-progress" aria-hidden="true">
+                <span style={{ transform: `scaleX(${f.progress ?? 0})` }} />
+              </span>
+            )}
           </li>
         );
       })}

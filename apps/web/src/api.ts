@@ -1,4 +1,5 @@
 import { currentLocale } from './i18n';
+import type { StrokePayload } from './lib/meeting';
 /** Thin typed client for the Zettra REST API. */
 
 export interface NodeSummary {
@@ -218,8 +219,15 @@ export interface ContractItem {
   daysLeft: number | null;
 }
 
+/** Per person: how many days ahead payments, deadlines and appointments count as "soon"; the daily summary. */
+export interface ReminderPrefs {
+  days: number;
+  dailyBrief: boolean;
+}
+
 export interface Attention {
   today: string;
+  reminders: ReminderPrefs;
   tasks: TaskItem[];
   counts: Record<TaskItem['bucket'], number>;
   ledger: Ledger;
@@ -464,6 +472,31 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/**
+ * One file into the Briefkasten with upload progress (fetch has none): `onProgress` gets 0–1.
+ * Same headers and error shape as `request`.
+ */
+export function uploadFile(file: File, onProgress: (share: number) => void): Promise<{ filename: string; nodeId: string; duplicate: boolean }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const form = new FormData();
+    form.append('file', file);
+    xhr.open('POST', '/api/inbox');
+    xhr.setRequestHeader('x-zettra-locale', currentLocale());
+    xhr.responseType = 'json';
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onerror = () => reject(new ApiError(0, 'network error'));
+    xhr.onload = () => {
+      const body = xhr.response as { results?: Array<{ filename: string; nodeId: string; duplicate: boolean }>; error?: string } | null;
+      if (xhr.status === 401) window.dispatchEvent(new Event('zettra:unauthorized'));
+      const r = body?.results?.[0];
+      if (xhr.status >= 200 && xhr.status < 300 && r) resolve(r);
+      else reject(new ApiError(xhr.status, body?.error ?? `${xhr.status} ${xhr.statusText}`));
+    };
+    xhr.send(form);
+  });
+}
+
 export const jsonBody = (body: unknown): RequestInit => ({
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify(body),
@@ -631,6 +664,12 @@ export const api = {
   logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST', ...jsonBody({}) }),
   updateProfile: (patch: { displayName?: string; locale?: 'de' | 'en' | null; onboardingStep?: string | null; onboarded?: boolean }) =>
     request<{ ok: true }>('/api/account/profile', { method: 'PATCH', ...jsonBody(patch) }),
+  reminders: () => request<ReminderPrefs>('/api/account/reminders'),
+  setReminders: (patch: Partial<ReminderPrefs>) => request<ReminderPrefs>('/api/account/reminders', { method: 'PUT', ...jsonBody(patch) }),
+  inkStrokes: (nodeId: string, blockId: string) => request<Array<{ id: string; payload: StrokePayload }>>(`/api/nodes/${nodeId}/ink/${blockId}`),
+  addInk: (nodeId: string, blockId: string, strokes: Array<{ id: string; payload: StrokePayload }>) =>
+    request<{ ids: string[] }>(`/api/nodes/${nodeId}/ink/${blockId}`, { method: 'POST', ...jsonBody({ strokes }) }),
+  deleteInk: (nodeId: string, ids: string[]) => request<{ deleted: number }>(`/api/nodes/${nodeId}/ink`, { method: 'DELETE', ...jsonBody({ ids }) }),
   changePassword: (current: string, next: string) => request<{ ok: true }>('/api/account/password', { method: 'POST', ...jsonBody({ current, next }) }),
   people: () =>
     request<{

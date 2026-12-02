@@ -31,6 +31,8 @@ export interface AppUserTable {
   dashboard: JsonNullable;
   onboarded_at: Timestamp | null;
   onboarding_step: string | null;
+  remind_days: Generated<number>;
+  daily_brief: Generated<boolean>;
 }
 
 export interface NodeUserStateTable {
@@ -304,6 +306,15 @@ export interface NoteMarkTable {
   created_at: DefaultTimestamp;
 }
 
+export interface InkStrokeTable {
+  id: string;
+  tenant_id: string;
+  node_id: string;
+  block_id: string;
+  payload: Json;
+  created_at: DefaultTimestamp;
+}
+
 export interface SpeakerQuestionTable {
   id: string;
   tenant_id: string;
@@ -342,6 +353,7 @@ export interface DB {
   utterance: UtteranceTable;
   voiceprint: VoiceprintTable;
   note_mark: NoteMarkTable;
+  ink_stroke: InkStrokeTable;
   speaker_question: SpeakerQuestionTable;
   page_version: PageVersionTable;
   node_user_state: NodeUserStateTable;
