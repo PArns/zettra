@@ -276,7 +276,8 @@ export async function recentNodes(
       id: r.id,
       type: r.type,
       title: r.title,
-      excerpt: r.summary ? r.summary.replace(/\s+/g, ' ').slice(0, 160) : null,
+      // Markdown marks ("# ", "- ") are noise in a one-line excerpt.
+      excerpt: r.summary ? r.summary.replace(/(^|\s)[#>*-]+(?=\s)/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160) : null,
       editedAt: r.edited_at,
       pinned: r.pinned,
     }));

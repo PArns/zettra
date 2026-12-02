@@ -2775,13 +2775,13 @@ a.recent-row { color: inherit; min-height: 40px; }
 .segmented button { min-height: 36px; }
 .brand-link { display: inline-flex; align-items: center; min-height: 36px; }
 details > summary { min-height: 36px; align-items: center; }
-.pill a { align-self: stretch; display: inline-flex; align-items: center; }
+.pill a { display: inline-flex; align-items: center; min-height: 36px; margin: -1px 0; }
 .ed-summary textarea { min-height: 36px; }
 /* Dense chips (case chip in a row, calendar items) keep their look; an invisible pad gives them a 36 px target. */
 .case-chip, .cal-item, .cal-docs { position: relative; }
 .case-chip::after, .cal-item::after, .cal-docs::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 36px; transform: translateY(-50%); }
 .mobile-top a { display: inline-flex; align-items: center; min-height: 36px; }
-.title-input { min-height: 36px; }
+textarea.title-input { min-height: max(36px, 1.15em); }
 .bento > .dash-more { order: 999; }
 @media (max-width: 480px) { .node-actions .btn { padding: 0 8px; } }
 .nav-skeleton { height: 36px; }
