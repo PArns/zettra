@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Brain, Briefcase, Camera, Mic, NotebookPen, Paperclip, Plus, StickyNote, Upload, type LucideIcon } from 'lucide-react';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { captureState } from '../lib/capture';
@@ -10,6 +10,11 @@ import { NewCaseDialog } from './cases';
 import { CaptureList, useCaptureFiles } from './NoteFiles';
 import { useNewNote } from './editor/NewNote';
 import { pageApi } from './editor/pageApi';
+import type { QuickContent } from './editor/QuickEditor';
+import { textDoc } from './editor/quickText';
+
+// The quick note's editor (TipTap) loads when the sheet opens, never with the "+" itself.
+const QuickEditor = lazy(() => import('./editor/QuickEditor'));
 import { StatusPill, useToast } from './ui';
 import { useErrorToast, useFeature } from './useMe';
 
@@ -53,7 +58,8 @@ export function Fab() {
 
   useEffect(() => {
     if (mode === 'closed') return;
-    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setMode('closed');
+    // A click into the quick note's "/" or "@" menu (on <body>) is still inside the sheet.
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && !(e.target as Element).closest?.('.ed-menu') && setMode('closed');
     window.addEventListener('mousedown', close);
     return () => window.removeEventListener('mousedown', close);
   }, [mode]);
@@ -150,14 +156,27 @@ function SheetHead({ title, onBack }: { title: string; onBack: () => void }) {
   );
 }
 
-function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void }) {
+/**
+ * A quick note: rich text with "@" and "/" (see QuickEditor), files alongside. Saved through the
+ * inbox note path (duplicate check on the plain text), with the rich page, so mentions become
+ * links and to-dos become tasks. `initial`: text and files handed in from outside (share sheet).
+ */
+function QuickNote({ initial, onBack, onDone }: { initial?: { text: string; files: File[] } | null; onBack: () => void; onDone: () => void }) {
   const t = useT();
   const toast = useToast();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [text, setText] = useState('');
+  const [content, setContent] = useState<QuickContent>({ doc: textDoc(initial?.text ?? ''), text: initial?.text?.trim() ?? '' });
+  const text = content.text;
+  // Shared or opened files start uploading right away (once, also under StrictMode).
+  const took = useRef(false);
   const fail = useErrorToast();
   const files = useCaptureFiles();
+  useEffect(() => {
+    if (took.current || !initial?.files.length) return;
+    took.current = true;
+    files.add(initial.files);
+  }, [initial, files]);
   const pickFile = useRef<HTMLInputElement>(null);
   const pickPhoto = useRef<HTMLInputElement>(null);
   const state = captureState(text, files.files);
@@ -172,7 +191,7 @@ function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void 
       const ids = await ready();
       // Files without text are a capture on their own; an empty note around them adds nothing.
       if (!text.trim()) return { nodeId: ids[0] ?? null, duplicate: false, filesOnly: ids.length };
-      return { ...(await api.note(text, ids)), filesOnly: 0 };
+      return { ...(await api.note(text, ids, content.doc)), filesOnly: 0 };
     },
     onSuccess: (r) => {
       // The same text again is not a second note: say so and offer the existing one.
@@ -186,14 +205,7 @@ function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void 
   // What was typed so far (and the files) moves into a real note, opened in the editor.
   const toEditor = useMutation({
     mutationFn: async () =>
-      pageApi.createNote(
-        undefined,
-        {
-          type: 'doc',
-          content: text.split(/\n{2,}/).map((p) => ({ type: 'paragraph', content: p.trim() ? [{ type: 'text', text: p.trim() }] : [] })),
-        },
-        await ready(),
-      ),
+      pageApi.createNote(undefined, content.doc, await ready()),
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ['notes'] });
       onDone();
@@ -227,28 +239,20 @@ function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void 
       }}
     >
       <SheetHead title={t('fab.note')} onBack={onBack} />
-      <textarea
-        className="field fab-note"
-        autoFocus
-        rows={5}
-        value={text}
-        placeholder={t('fab.notePlaceholder')}
-        aria-label={t('fab.note')}
-        onChange={(e) => setText(e.target.value)}
-        onPaste={(e) => {
-          // A pasted screenshot or copied files become attachments; text pastes as usual.
-          const pasted = [...e.clipboardData.files];
-          if (pasted.length === 0) return;
-          e.preventDefault();
-          files.add(pasted);
-        }}
-        onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-            e.preventDefault();
-            submit();
-          }
-        }}
-      />
+      {/* Same box before and after the editor loads: the sheet never changes height. */}
+      <div className="field fab-note qn-box">
+        <Suspense fallback={<div className="ed-content qn-editor qn-fallback">{t('fab.notePlaceholder')}</div>}>
+          <QuickEditor
+            initialText={initial?.text}
+            placeholder={t('fab.notePlaceholder')}
+            label={t('fab.note')}
+            onChange={setContent}
+            onSubmit={submit}
+            onFiles={files.add}
+            onPickFiles={() => pickFile.current?.click()}
+          />
+        </Suspense>
+      </div>
       <CaptureList files={files.files} onRemove={files.remove} />
       {picker(pickFile, {})}
       {picker(pickPhoto, { accept: 'image/*', capture: 'environment' })}

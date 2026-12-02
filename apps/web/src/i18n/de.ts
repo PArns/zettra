@@ -158,7 +158,7 @@ export const de = {
     noteDesc: 'Gedanke, Idee, Merkzettel',
     openEditor: 'Im Editor öffnen',
     noteDuplicate: 'Gibt es schon',
-    notePlaceholder: 'Was willst du festhalten?',
+    notePlaceholder: 'Was willst du festhalten? „/“ für Aufgabe & Co., „@“ für Verweise und Daten',
     saveHint: '⌘↵ speichert',
     save: 'Speichern',
     noteSaved: 'Notiz gespeichert – Zia verknüpft sie.',

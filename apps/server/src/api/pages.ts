@@ -19,7 +19,7 @@ const pageNode: z.ZodType<PageNode> = z.lazy(() =>
     marks: z.array(z.object({ type: z.string().max(60), attrs: attrs.optional() })).max(50).optional(),
   }),
 );
-const pageDoc = z.object({ type: z.literal('doc'), content: z.array(pageNode).max(20_000).optional(), attrs: attrs.optional() });
+export const pageDoc = z.object({ type: z.literal('doc'), content: z.array(pageNode).max(20_000).optional(), attrs: attrs.optional() });
 
 const invalid = (error: string) => new HTTPException(400, { res: Response.json({ error }, { status: 400 }) });
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {

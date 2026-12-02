@@ -818,8 +818,8 @@ export const api = {
   tagNode: (id: string, name: string) => request<{ tagId: string }>(`/api/nodes/${id}/tags`, { method: 'POST', ...jsonBody({ name }) }),
   addEdge: (src: string, dst: string, kind: string) => request<{ id: string }>('/api/edges', { method: 'POST', ...jsonBody({ src, dst, kind }) }),
   /** A quick note; `attachments` are files uploaded beforehand that hang on it (`attachment_of`). */
-  note: (text: string, attachments: string[] = []) =>
-    request<{ nodeId: string; duplicate: boolean }>('/api/inbox/note', { method: 'POST', ...jsonBody({ text, ...(attachments.length ? { attachments } : {}) }) }),
+  note: (text: string, attachments: string[] = [], doc?: unknown) =>
+    request<{ nodeId: string; duplicate: boolean }>('/api/inbox/note', { method: 'POST', ...jsonBody({ text, ...(attachments.length ? { attachments } : {}), ...(doc ? { doc } : {}) }) }),
   search: (q: string, type?: string, domain?: string) =>
     request<{ hits: SearchHit[]; signals: string[]; tookMs: number; timings: Record<string, number> }>(
       `/api/search?q=${encodeURIComponent(q)}${type ? `&type=${type}` : ''}${dq(domain) ? `&${dq(domain)}` : ''}`,

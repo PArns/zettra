@@ -17,7 +17,7 @@ import { BlockAttrs, Callout, Column, Columns, DateChip, Embed, Highlight, Linke
 import { CodeHighlight } from './code';
 import { InkBlock } from './InkBlock';
 import { dateSuggestions } from './links';
-import { slashEntries, recentSlash, rememberSlash, type SlashEntry, type SlashHost } from './slash';
+import { SLASH, slashEntries, recentSlash, rememberSlash, type SlashEntry, type SlashHost, type SlashItem } from './slash';
 import { menuRender } from './SuggestionMenu';
 
 export { Callout };
@@ -28,7 +28,8 @@ export interface EditorHost extends SlashHost {
 }
 const NO_HOST: EditorHost = { pickFiles: () => {}, openBlockMenu: () => {} };
 
-function slashCommand(t: typeof T, host: EditorHost) {
+/** The "/" menu; `items`: the blocks offered (the quick note offers a few). */
+export function slashCommand(t: typeof T, host: SlashHost, items: SlashItem[] = SLASH) {
   const label = (k: string) => t(`editor.slash.${k}` as Parameters<typeof T>[0]);
   return Extension.create({
     name: 'slashCommand',
@@ -39,7 +40,7 @@ function slashCommand(t: typeof T, host: EditorHost) {
           pluginKey: new PluginKey('slashCommand'),
           char: '/',
           allow: ({ editor }) => !editor.isActive('codeBlock'),
-          items: ({ query }) => slashEntries(query, label, recentSlash()),
+          items: ({ query }) => slashEntries(query, label, recentSlash(), items),
           command: ({ editor, range, props }) => {
             rememberSlash(props.item.key);
             void props.item.run(editor.chain().focus().deleteRange(range), host).run();
@@ -175,6 +176,25 @@ export function pasteMarkdown(editor: Editor, event: ClipboardEvent): boolean {
   return editor.commands.insertContent(text, { contentType: 'markdown' });
 }
 
+/** `@` and `[[`: entries as mentions, dates as chips. */
+export function mentions(t: typeof T) {
+  return Mention.configure({
+    renderHTML: ({ node }) => ['a', { href: `/n/${node.attrs.id}`, class: 'mention', 'data-mention': node.attrs.id }, `@${node.attrs.label ?? ''}`],
+    renderText: ({ node }) => `@${node.attrs.label ?? ''}`,
+    suggestions: [
+      { char: '@', items: mentionItems, command: mentionCommand, render: menuRender<MentionItem>(mentionMenuItem, () => t('editor.mentionEmpty')) },
+      {
+        char: '[[',
+        allowSpaces: true,
+        pluginKey: new PluginKey('pageLink'),
+        items: mentionItems,
+        command: mentionCommand,
+        render: menuRender<MentionItem>(mentionMenuItem, () => t('editor.mentionEmpty')),
+      },
+    ],
+  });
+}
+
 /**
  * Everything the page editor understands — also used to render old versions read-only.
  * `nodeId`: the page's node, where handwriting blocks keep their strokes and live blocks query.
@@ -203,21 +223,7 @@ export function pageExtensions(t: typeof T, nodeId: string | null = null, host: 
     Placeholder.configure({
       placeholder: ({ node }) => (node.type.name === 'heading' ? t('editor.placeholderHeading') : t('editor.placeholder')),
     }),
-    Mention.configure({
-      renderHTML: ({ node }) => ['a', { href: `/n/${node.attrs.id}`, class: 'mention', 'data-mention': node.attrs.id }, `@${node.attrs.label ?? ''}`],
-      renderText: ({ node }) => `@${node.attrs.label ?? ''}`,
-      suggestions: [
-        { char: '@', items: mentionItems, command: mentionCommand, render: menuRender<MentionItem>(mentionMenuItem, () => t('editor.mentionEmpty')) },
-        {
-          char: '[[',
-          allowSpaces: true,
-          pluginKey: new PluginKey('pageLink'),
-          items: mentionItems,
-          command: mentionCommand,
-          render: menuRender<MentionItem>(mentionMenuItem, () => t('editor.mentionEmpty')),
-        },
-      ],
-    }),
+    mentions(t),
     slashCommand(t, host),
     dragHandle(t('editor.dragHandle'), host),
   ];

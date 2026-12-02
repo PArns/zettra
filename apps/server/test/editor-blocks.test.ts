@@ -113,4 +113,28 @@ describe('editor blocks', () => {
     expect((await tasks(`?for=${id}&scope=linked`)).map((t) => t.title).sort()).toEqual(['Beitrag prüfen', 'Reifen wechseln']);
     expect((await req('/api/tasks?for=nope')).status).toBe(400);
   });
+
+  it('a quick note with rich text: mentions become links, to-dos tasks; the same text again is the same note', async () => {
+    const anna = newId();
+    await withTenant(ctx.db, actor.tenantId, (tx) =>
+      tx.insertInto('node').values({ id: anna, tenant_id: actor.tenantId, space_id: actor.spaceId, type: 'person', title: 'Anna Kern', source: 'user', status: 'ready', props: json({}) }).execute(),
+    );
+    const rich = doc(para(text('Mit '), { type: 'mention', attrs: { id: anna, label: 'Anna Kern' } }, text(' sprechen')), todo(false, text('Stand buchen '), { type: 'date', attrs: { date: '2026-12-09' } }));
+    const body = { text: 'Mit @Anna Kern sprechen\n- [ ] Stand buchen 2026-12-09', doc: rich };
+    const r = await req('/api/inbox/note', 'POST', body);
+    expect(r.status).toBe(201);
+    const { nodeId, duplicate } = (await r.json()) as { nodeId: string; duplicate: boolean };
+    expect(duplicate).toBe(false);
+    expect((await edges(nodeId)).map((e) => [e.dst, e.origin, e.review])).toEqual([[anna, 'user', 'confirmed']]);
+    expect((await tasks()).filter((t) => t.docId === nodeId).map((t) => [t.title, t.due])).toEqual([['Stand buchen', '2026-12-09']]);
+    const page = (await (await req(`/api/nodes/${nodeId}/page`)).json()) as { version: number; doc: unknown };
+    expect(page).toMatchObject({ version: 1, doc: rich });
+
+    // Same text again (even with other rich content): the existing note, its page untouched.
+    const again = await req('/api/inbox/note', 'POST', { ...body, doc: doc(para(text('anders'))) });
+    expect(await again.json()).toMatchObject({ nodeId, duplicate: true });
+    expect(((await (await req(`/api/nodes/${nodeId}/page`)).json()) as { version: number }).version).toBe(1);
+    // Plain text only still works as before.
+    expect((await req('/api/inbox/note', 'POST', { text: 'Nur Text, kein Editor' })).status).toBe(201);
+  });
 });

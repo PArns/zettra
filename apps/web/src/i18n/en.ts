@@ -154,7 +154,7 @@ export const en: Messages = {
     noteDesc: 'A thought, idea or reminder',
     openEditor: 'Open in editor',
     noteDuplicate: 'Already there',
-    notePlaceholder: 'What do you want to keep?',
+    notePlaceholder: 'What do you want to keep? “/” for to-dos & more, “@” for links and dates',
     saveHint: '⌘↵ saves',
     save: 'Save',
     noteSaved: 'Note saved – Zia links it up.',

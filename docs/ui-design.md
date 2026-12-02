@@ -172,8 +172,14 @@ It opens a frosted sheet:
 - **Neue Notiz:** creates an empty note (`POST /api/notes`) and opens it in the editor
   (`useNewNote`, also behind `n`, the command palette's empty state, the notes page and the
   dashboard's "Zuletzt bearbeitet").
-- **Schnelle Notiz:** a textarea. ⌘/Ctrl+Enter saves via `POST /api/inbox/note`, and a toast
-  offers "Öffnen"; the same text again says "Gibt es schon". "Im Editor öffnen" moves the text into
+- **Schnelle Notiz:** a small editor (`editor/QuickEditor.tsx`, loaded when the sheet opens, in a
+  fixed 148 px box that is the same before and after it loads) with the page editor's "@" (entries,
+  people, date chips like `@morgen`) and a short "/" menu: Liste, Nummerierte Liste, Überschrift,
+  Aufgabe, Datum, Verweis, Dokument einbetten, Bild oder Datei (no tables or layout in a quick
+  capture). Escape closes an open menu first, then the sheet. Saving sends the plain text (the
+  note's file and the duplicate check, `quickText`) and the rich page, so mentions become links
+  and to-dos tasks; "Im Editor öffnen" carries the rich content into the new note. ⌘/Ctrl+Enter saves via `POST /api/inbox/note`, and a toast
+  offers "Öffnen"; the same text again says "Gibt es schon". "Im Editor öffnen" moves the content into
   a real note. The key hint is hidden on touch screens.
   Files come along: drop them on the sheet, paste a screenshot, use the paperclip, or (on touch
   screens) the camera button (`accept="image/*" capture`). Each file uploads right away with its
