@@ -1459,7 +1459,6 @@ body[data-drag='member'] .tl-item { opacity: 0.85; }
 .st-chip a { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; }
 /* Supertag icon tile: a lucide glyph (or the user's emoji) on a tint of the type's hue. */
 .st-tile { --h: var(--st, var(--blue)); display: inline-grid; place-items: center; flex-shrink: 0; width: 26px; height: 26px; border-radius: var(--r-sm); color: var(--h); background: color-mix(in oklab, var(--h) 15%, transparent); font-size: 14px; line-height: 1; }
-.st-tile[class*='type-'] { --h: var(--tc); }
 .st-tile svg { width: 15px; height: 15px; stroke-width: 1.9; }
 .st-tile.sm { width: 22px; height: 22px; border-radius: 7px; font-size: 12px; }
 .st-tile.sm svg { width: 13px; height: 13px; }
