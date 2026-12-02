@@ -1,4 +1,4 @@
-import { Extension, Node, mergeAttributes, type ChainedCommands, type Editor, type Extensions } from '@tiptap/core';
+import { Extension, type Editor, type Extensions } from '@tiptap/core';
 import Mention from '@tiptap/extension-mention';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { TableKit } from '@tiptap/extension-table';
@@ -8,91 +8,53 @@ import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import StarterKit from '@tiptap/starter-kit';
 import Suggestion from '@tiptap/suggestion';
-import { typeLabel } from '../../lib/format';
+import { CalendarDays } from 'lucide-react';
+import { formatShortDay, typeLabel } from '../../lib/format';
 import { NodeIcon } from '../ui';
-import {
-  AtSign,
-  CheckSquare,
-  Code,
-  Heading1,
-  Heading2,
-  Heading3,
-  Info,
-  List,
-  ListOrdered,
-  Minus,
-  PenLine,
-  Pilcrow,
-  Quote,
-  Table,
-} from 'lucide-react';
-import type { ReactNode } from 'react';
 import { api } from '../../api';
 import type { t as T } from '../../i18n';
-import { InkBlock, uuid } from './InkBlock';
+import { BlockAttrs, Callout, Column, Columns, DateChip, Embed, Highlight, LinkedNodes, OpenTasks, Toggle } from './blocks';
+import { CodeHighlight } from './code';
+import { InkBlock } from './InkBlock';
+import { dateSuggestions } from './links';
+import { SLASH, slashEntries, recentSlash, rememberSlash, type SlashEntry, type SlashHost, type SlashItem } from './slash';
 import { menuRender } from './SuggestionMenu';
 
-/** A highlighted box around blocks (Notion's callout). */
-export const Callout = Node.create({
-  name: 'callout',
-  group: 'block',
-  content: 'block+',
-  defining: true,
-  parseHTML: () => [{ tag: 'div[data-callout]' }],
-  renderHTML: ({ HTMLAttributes }) => ['div', mergeAttributes(HTMLAttributes, { 'data-callout': '', class: 'ed-callout' }), 0],
-});
+export { Callout };
 
-interface SlashItem {
-  key: string;
-  icon: ReactNode;
-  run: (c: ChainedCommands) => ChainedCommands;
-  /** Other words that find it ("aufgabe" → To-do), typed without umlauts too. */
-  also: string[];
-  /** Only offered once you type a filter. */
-  rare?: boolean;
+/** What the page around the editor offers its blocks: the file picker and the ⋮⋮ menu. */
+export interface EditorHost extends SlashHost {
+  openBlockMenu: (pos: number, anchor: DOMRect) => void;
 }
+const NO_HOST: EditorHost = { pickFiles: () => {}, openBlockMenu: () => {} };
 
-/** The six everyday blocks lead; the rest follow, and the rare ones need a filter. */
-const SLASH: SlashItem[] = [
-  { key: 'h2', icon: <Heading2 />, run: (c) => c.setHeading({ level: 2 }), also: ['ueberschrift', 'überschrift', 'titel', 'heading'] },
-  { key: 'bullet', icon: <List />, run: (c) => c.toggleBulletList(), also: ['liste', 'aufzaehlung', 'aufzählung', 'punkte', 'list'] },
-  { key: 'todo', icon: <CheckSquare />, run: (c) => c.toggleTaskList(), also: ['aufgabe', 'aufgaben', 'checkbox', 'haken', 'task'] },
-  { key: 'mention', icon: <AtSign />, run: (c) => c.insertContent('@'), also: ['verweis', 'link', 'erwaehnen', 'erwähnen', 'person'] },
-  { key: 'table', icon: <Table />, run: (c) => c.insertTable({ rows: 3, cols: 3, withHeaderRow: true }), also: ['tabelle'] },
-  { key: 'divider', icon: <Minus />, run: (c) => c.setHorizontalRule(), also: ['trennlinie', 'linie', 'trenner', 'hr'] },
-  { key: 'text', icon: <Pilcrow />, run: (c) => c.setParagraph(), also: ['absatz', 'paragraph'] },
-  { key: 'h1', icon: <Heading1 />, run: (c) => c.setHeading({ level: 1 }), also: ['ueberschrift', 'überschrift', 'gross', 'groß'] },
-  { key: 'numbered', icon: <ListOrdered />, run: (c) => c.toggleOrderedList(), also: ['nummer', 'nummeriert', 'zahlen'] },
-  { key: 'quote', icon: <Quote />, run: (c) => c.toggleBlockquote(), also: ['zitat'] },
-  { key: 'callout', icon: <Info />, run: (c) => c.wrapIn('callout'), also: ['hinweis', 'box', 'info'] },
-  // A drawing sheet, then a fresh line so writing goes on below it.
-  { key: 'ink', icon: <PenLine />, run: (c) => c.insertContent([{ type: 'ink', attrs: { id: uuid() } }, { type: 'paragraph' }]), also: ['handschrift', 'zeichnen', 'skizze', 'stift', 'draw', 'pen', 'sketch'] },
-  { key: 'h3', icon: <Heading3 />, run: (c) => c.setHeading({ level: 3 }), also: ['ueberschrift', 'überschrift', 'klein'], rare: true },
-  { key: 'code', icon: <Code />, run: (c) => c.toggleCodeBlock(), also: ['quelltext'], rare: true },
-];
-
-/** Slash items for a filter: by label, key or synonym; everything but the rare ones when empty. */
-export function slashMatches(query: string, label: (key: string) => string): SlashItem[] {
-  const fold = (x: string) => x.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
-  const q = fold(query.trim());
-  if (!q) return SLASH.filter((s) => !s.rare);
-  return SLASH.filter((s) => [label(s.key), s.key, ...s.also].some((w) => fold(w).includes(q)));
-}
-
-function slashCommand(t: typeof T) {
+/** The "/" menu; `items`: the blocks offered (the quick note offers a few). */
+export function slashCommand(t: typeof T, host: SlashHost, items: SlashItem[] = SLASH) {
   const label = (k: string) => t(`editor.slash.${k}` as Parameters<typeof T>[0]);
   return Extension.create({
     name: 'slashCommand',
     addProseMirrorPlugins() {
       return [
-        Suggestion<SlashItem>({
+        Suggestion<SlashEntry>({
           editor: this.editor,
           pluginKey: new PluginKey('slashCommand'),
           char: '/',
           allow: ({ editor }) => !editor.isActive('codeBlock'),
-          items: ({ query }) => slashMatches(query, label),
-          command: ({ editor, range, props }) => void props.run(editor.chain().focus().deleteRange(range)).run(),
-          render: menuRender<SlashItem>((s) => ({ key: s.key, label: label(s.key), icon: s.icon }), () => t('editor.noCommand')),
+          items: ({ query }) => slashEntries(query, label, recentSlash(), items),
+          command: ({ editor, range, props }) => {
+            rememberSlash(props.item.key);
+            void props.item.run(editor.chain().focus().deleteRange(range), host).run();
+          },
+          render: menuRender<SlashEntry>(
+            ({ item, section }) => ({
+              key: item.key,
+              label: label(item.key),
+              icon: item.icon,
+              desc: t(`editor.slashDesc.${item.key}` as Parameters<typeof T>[0]),
+              ...(section ? { section: t(`editor.slashGroup.${section}`) } : {}),
+            }),
+            () => t('editor.noCommand'),
+          ),
         }),
       ];
     },
@@ -103,16 +65,34 @@ interface MentionItem {
   id: string;
   label: string;
   type: string;
+  /** Set for a date chip offered for what was typed ("@morgen"). */
+  date?: string;
 }
 
 /** A mention row: the type's icon and its translated label, never the raw type key. */
-const mentionMenuItem = (m: MentionItem) => ({ key: m.id, label: m.label, hint: typeLabel(m.type), icon: <NodeIcon type={m.type} size={15} /> });
+const mentionMenuItem = (m: MentionItem) =>
+  m.date
+    ? { key: m.id, label: formatShortDay(m.date), hint: m.label, icon: <CalendarDays size={15} /> }
+    : { key: m.id, label: m.label, hint: typeLabel(m.type), icon: <NodeIcon type={m.type} size={15} /> };
 
-const mentionItems = async ({ query }: { query: string }): Promise<MentionItem[]> =>
-  query.trim() ? (await api.suggest(query)).slice(0, 8).map((s) => ({ id: s.id, label: s.title, type: s.type })) : [];
+/** Nodes first; a date the text reads as ("morgen", "Freitag", "15.12.") follows as a chip. */
+const mentionItems = async ({ query }: { query: string }): Promise<MentionItem[]> => {
+  if (!query.trim()) return [];
+  const dates = dateSuggestions(query, new Date().toLocaleDateString('en-CA')).map((d) => ({ id: `date:${d.date}`, label: d.phrase, type: 'date', date: d.date }));
+  const nodes = (await api.suggest(query)).slice(0, 8 - dates.length).map((s) => ({ id: s.id, label: s.title, type: s.type }));
+  return [...nodes, ...dates];
+};
+
+/** Inserts the picked node as a mention, or a picked date as a chip, then a space. */
+const mentionCommand = ({ editor, range, props: attrs }: { editor: Editor; range: { from: number; to: number }; props: object }) => {
+  const props = attrs as MentionItem; // the picked row (Suggestion passes the item through)
+  if (editor.state.selection.$to.nodeAfter?.text?.startsWith(' ')) range.to += 1;
+  const node = props.date ? { type: 'date', attrs: { date: props.date } } : { type: 'mention', attrs: { id: props.id, label: props.label } };
+  editor.chain().focus().insertContentAt(range, [node, { type: 'text', text: ' ' }]).run();
+};
 
 /** Drag handle: grab the grip left of a block and drop it elsewhere (ProseMirror moves the node). */
-function dragHandle(label: string) {
+function dragHandle(label: string, host: EditorHost) {
   return Extension.create({
     name: 'blockDragHandle',
     addProseMirrorPlugins() {
@@ -142,6 +122,8 @@ function dragHandle(label: string) {
               view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, current)));
             };
             handle.addEventListener('mousedown', select);
+            // A click (no drag) opens the block menu: turn into, duplicate, move, link, delete.
+            handle.addEventListener('click', () => current !== null && host.openBlockMenu(current, handle.getBoundingClientRect()));
             handle.addEventListener('dragstart', (e) => {
               if (current === null || !e.dataTransfer) return;
               select();
@@ -194,38 +176,55 @@ export function pasteMarkdown(editor: Editor, event: ClipboardEvent): boolean {
   return editor.commands.insertContent(text, { contentType: 'markdown' });
 }
 
+/** `@` and `[[`: entries as mentions, dates as chips. */
+export function mentions(t: typeof T) {
+  return Mention.configure({
+    renderHTML: ({ node }) => ['a', { href: `/n/${node.attrs.id}`, class: 'mention', 'data-mention': node.attrs.id }, `@${node.attrs.label ?? ''}`],
+    renderText: ({ node }) => `@${node.attrs.label ?? ''}`,
+    suggestions: [
+      { char: '@', items: mentionItems, command: mentionCommand, render: menuRender<MentionItem>(mentionMenuItem, () => t('editor.mentionEmpty')) },
+      {
+        char: '[[',
+        allowSpaces: true,
+        pluginKey: new PluginKey('pageLink'),
+        items: mentionItems,
+        command: mentionCommand,
+        render: menuRender<MentionItem>(mentionMenuItem, () => t('editor.mentionEmpty')),
+      },
+    ],
+  });
+}
+
 /**
  * Everything the page editor understands — also used to render old versions read-only.
- * `nodeId`: the page's node, where handwriting blocks keep their strokes.
+ * `nodeId`: the page's node, where handwriting blocks keep their strokes and live blocks query.
+ * `host`: the page around the editor (file picker, block menu); absent for read-only rendering.
  */
-export function pageExtensions(t: typeof T, nodeId: string | null = null): Extensions {
+export function pageExtensions(t: typeof T, nodeId: string | null = null, host: EditorHost = NO_HOST): Extensions {
   return [
     StarterKit.configure({ link: { openOnClick: false, autolink: true, defaultProtocol: 'https' } }),
     TaskList,
     // The checkbox's (visually hidden) label is short and in the UI language; the item's text follows it.
     TaskItem.configure({ nested: true, a11y: { checkboxLabel: (_node, checked) => t(checked ? 'editor.todoDone' : 'editor.todoOpen') } }),
-    TableKit.configure({ table: { resizable: false } }),
+    TableKit.configure({ table: { resizable: true, cellMinWidth: 72, lastColumnResizable: false } }),
     Callout,
+    Toggle.configure({ openLabel: t('editor.toggleOpen'), closeLabel: t('editor.toggleClose') }),
+    Columns,
+    Column,
+    DateChip,
+    Highlight,
+    Embed.configure({ nodeId }),
+    OpenTasks.configure({ nodeId }),
+    LinkedNodes.configure({ nodeId }),
+    BlockAttrs,
+    CodeHighlight,
     InkBlock.configure({ nodeId }),
     Markdown,
     Placeholder.configure({
       placeholder: ({ node }) => (node.type.name === 'heading' ? t('editor.placeholderHeading') : t('editor.placeholder')),
     }),
-    Mention.configure({
-      renderHTML: ({ node }) => ['a', { href: `/n/${node.attrs.id}`, class: 'mention', 'data-mention': node.attrs.id }, `@${node.attrs.label ?? ''}`],
-      renderText: ({ node }) => `@${node.attrs.label ?? ''}`,
-      suggestions: [
-        { char: '@', items: mentionItems, render: menuRender<MentionItem>(mentionMenuItem, () => t('editor.mentionEmpty')) },
-        {
-          char: '[[',
-          allowSpaces: true,
-          pluginKey: new PluginKey('pageLink'),
-          items: mentionItems,
-          render: menuRender<MentionItem>(mentionMenuItem, () => t('editor.mentionEmpty')),
-        },
-      ],
-    }),
-    slashCommand(t),
-    dragHandle(t('editor.dragHandle')),
+    mentions(t),
+    slashCommand(t, host),
+    dragHandle(t('editor.dragHandle'), host),
   ];
 }

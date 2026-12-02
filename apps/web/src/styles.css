@@ -1873,6 +1873,13 @@ h2 svg { color: var(--ink-3); width: 18px; height: 18px; }
 .fab-panel { display: flex; flex-direction: column; gap: var(--s-3); padding: 4px 6px 6px; animation: item-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .fab-head { display: flex; align-items: center; gap: 6px; font-size: 14px; }
 .fab-note { width: 100%; min-height: 120px; resize: vertical; font-size: 15px; }
+/* The quick note's editor: one fixed box (also while it loads), the text scrolls inside it. */
+.fab-note.qn-box { height: 148px; min-height: 0; resize: none; padding: 0; overflow: hidden; cursor: text; }
+.qn-box .qn-field { height: 100%; }
+.qn-box .qn-editor { height: 100%; min-height: 0; overflow-y: auto; padding: 9px 12px; font-size: 15px; line-height: 1.55; outline: none; scrollbar-gutter: stable; }
+.qn-box .qn-fallback { color: var(--ink-3); }
+.qn-box:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px var(--ring); }
+@media (pointer: coarse) { .qn-box .qn-editor { font-size: 16px; } }
 .fab-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); font-size: 12px; }
 .fab-drop {
   display: flex; flex-direction: column; align-items: center; gap: 8px; padding: var(--s-5) var(--s-4); border-radius: var(--r-lg); cursor: pointer; text-align: center;
@@ -2968,7 +2975,7 @@ textarea.title-input { min-height: max(36px, 1.15em); }
    semantic colour (case status --st, review group type --tc). See docs/ui-design.md. */
 .panel, .glass, .case-card, .case-banner, .sec-banner, .summary-box, .sidebar,
 .palette, .onboarding, .modal, .confirm-dialog, .fab-sheet, .ed-drawer, .setup,
-.menu, .map-pop, .toast, .note-file {
+.menu, .map-pop, .toast, .note-file, .ed-embed, .ed-live-box, .ed-menu, .ed-table-bar, .ed-bubble {
   --glow-hue: var(--glow-color); --glow-at: 100% 0%; --glow-size: 440px 280px; --glow-a: var(--glow-card);
   background-image: radial-gradient(var(--glow-size) at var(--glow-at), color-mix(in oklab, var(--glow-hue) var(--glow-a), transparent), transparent), var(--grain);
 }
@@ -2976,7 +2983,7 @@ textarea.title-input { min-height: max(36px, 1.15em); }
 .palette, .onboarding, .modal, .confirm-dialog, .ed-drawer, .setup { --glow-at: 0% 0%; --glow-size: 620px 400px; --glow-a: var(--glow-dialog); }
 /* The "+" sheet lights up where it grows from. */
 .fab-sheet { --glow-at: 100% 100%; --glow-size: 420px 320px; --glow-a: var(--glow-dialog); }
-.menu, .map-pop, .toast, .note-file { --glow-at: 0% 0%; --glow-size: 260px 160px; --glow-a: var(--glow-pop); }
+.menu, .map-pop, .toast, .note-file, .ed-menu, .ed-table-bar, .ed-bubble { --glow-at: 0% 0%; --glow-size: 260px 160px; --glow-a: var(--glow-pop); }
 .case-card { --glow-hue: var(--st); }
 .review-group { --glow-hue: var(--tc, var(--glow-color)); }
 /* ===== end surface glow ================================================================== */

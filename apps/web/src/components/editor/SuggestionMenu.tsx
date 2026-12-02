@@ -1,12 +1,16 @@
 import { ReactRenderer } from '@tiptap/react';
 import type { SuggestionKeyDownProps, SuggestionOptions, SuggestionProps } from '@tiptap/suggestion';
-import { forwardRef, useEffect, useImperativeHandle, useState, type ReactNode } from 'react';
+import { Fragment, forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react';
 
 export interface MenuItem {
   key: string;
   label: string;
   hint?: string | undefined;
   icon?: ReactNode;
+  /** A second line under the label (slash menu). */
+  desc?: string | undefined;
+  /** A section header shown above this row ("Zuletzt", "Basis" …). */
+  section?: string | undefined;
 }
 
 interface ListProps {
@@ -23,7 +27,12 @@ export interface ListHandle {
 /** The popup of the slash menu and the mention picker: arrow keys, Enter/Tab, mouse. */
 export const SuggestionList = forwardRef<ListHandle, ListProps>(function SuggestionList({ items, command, empty, loading }, ref) {
   const [active, setActive] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => setActive(0), [items]);
+  // Keyboard moves keep the active row in view inside the (scrolling) menu.
+  useEffect(() => {
+    box.current?.querySelector('.ed-menu-item.active')?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
   useImperativeHandle(ref, () => ({
     onKeyDown: (e) => {
       if (!items.length) return false;
@@ -35,13 +44,18 @@ export const SuggestionList = forwardRef<ListHandle, ListProps>(function Suggest
     },
   }));
   return (
-    <div className="ed-menu" role="listbox">
+    <div ref={box} className={`ed-menu ${items.some((i) => i.desc) ? 'rich' : ''}`} role="listbox">
       {items.length === 0 ? (
         <div className="ed-menu-empty">{loading ? '…' : empty}</div>
       ) : (
         items.map((it, i) => (
+          <Fragment key={it.key}>
+          {it.section && (
+            <div className="ed-menu-section" role="presentation">
+              {it.section}
+            </div>
+          )}
           <button
-            key={it.key}
             type="button"
             role="option"
             aria-selected={i === active}
@@ -53,9 +67,17 @@ export const SuggestionList = forwardRef<ListHandle, ListProps>(function Suggest
             }}
           >
             {it.icon && <span className="ed-menu-icon">{it.icon}</span>}
-            <span className="ed-menu-label">{it.label}</span>
+            {it.desc ? (
+              <span className="ed-menu-text">
+                <span className="ed-menu-label">{it.label}</span>
+                <span className="ed-menu-desc">{it.desc}</span>
+              </span>
+            ) : (
+              <span className="ed-menu-label">{it.label}</span>
+            )}
             {it.hint && <span className="ed-menu-hint">{it.hint}</span>}
           </button>
+          </Fragment>
         ))
       )}
     </div>

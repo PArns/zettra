@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import { pageText, type PageDoc } from '@zettra/core';
 import type { Tx } from '../db/db.js';
 
 /** Compact facts for rich result cards (search, ⌘K, lists): one query for a page of ids. */
@@ -76,4 +77,46 @@ export async function nodeMeta(tx: Tx, ids: string[]): Promise<Map<string, NodeM
       },
     ]),
   );
+}
+
+export interface NodeCard {
+  id: string;
+  type: string;
+  title: string | null;
+  status: string;
+  occurredAt: Date | null;
+  /** First lines of the readable text (mail body, document text, note page), for the inline preview. */
+  excerpt: string | null;
+  /** Tasks only. */
+  done?: boolean;
+  meta: NodeMeta | null;
+}
+
+/**
+ * What a card of a node embedded in a note shows: title, type, the typed facts of `nodeMeta`
+ * (amount, due, sender, thumbnail) and a short text excerpt. Undefined when the node is gone.
+ */
+export async function nodeCard(tx: Tx, id: string): Promise<NodeCard | undefined> {
+  const n = await tx.selectFrom('node').select(['id', 'type', 'title', 'status', 'occurred_at', 'summary', 'props']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
+  if (!n) return undefined;
+  const page = await tx.selectFrom('page_version').select('doc').where('node_id', '=', id).orderBy('version', 'desc').limit(1).executeTakeFirst();
+  const text = page
+    ? pageText(page.doc as PageDoc)
+    : (
+        await sql<{ text: string | null }>`
+          select (select string_agg(p->>'text', E'\n\n') from jsonb_array_elements(e.output->'pages') p) as text
+          from extraction e where e.node_id = ${id} and e.status = 'succeeded' and jsonb_typeof(e.output->'pages') = 'array'
+          order by e.started_at desc limit 1`.execute(tx)
+      ).rows[0]?.text;
+  const props = n.props as Record<string, unknown>;
+  return {
+    id: n.id,
+    type: n.type,
+    title: n.title,
+    status: n.status,
+    occurredAt: n.occurred_at,
+    excerpt: (text ?? n.summary ?? '').trim().slice(0, 700) || null,
+    ...(n.type === 'task' ? { done: props.done === true } : {}),
+    meta: (await nodeMeta(tx, [id])).get(id) ?? null,
+  };
 }

@@ -39,18 +39,20 @@ import {
   setupRequired,
   type SessionUser,
 } from '../services/auth.js';
-import { builtinTitle, EDGE_KINDS, noteTitle, FIELD_TYPES, KEY_RE, fmtDay, guessMemoryKind, MAIL_CLASSES, resolveLocale, validTimeZone, type Locale } from '@zettra/core';
+import { builtinTitle, EDGE_KINDS, noteTitle, FIELD_TYPES, KEY_RE, fmtDay, guessMemoryKind, MAIL_CLASSES, resolveLocale, validTimeZone, type Locale, type PageDoc } from '@zettra/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { registerPageRoutes } from './pages.js';
+import { pageDoc, registerPageRoutes } from './pages.js';
+import { savePage } from '../services/pages.js';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
 import { sql } from 'kysely';
 import { newId, withTenant } from '../db/db.js';
+import { nodeCard } from '../services/node-meta.js';
 import { accountUsage, quotaError } from '../services/quota.js';
 import { canRelease, exportZip, listQuarantine, purge, quarantineCount, release, rescan, type QuarantineScope } from '../services/quarantine.js';
 import { FEATURES, FeatureDisabled, featuresOf, groupNames, requireFeature, type Feature } from '../services/groups.js';
@@ -450,7 +452,12 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     if (!id) throw new HttpError(404, 'node not found');
     return c.json({ id }, 201);
   });
-  app.get('/api/tasks', async (c) => c.json(await openTasks(ctx, actor, undefined, await domainOf(c.req.query('domain')), loc(c))));
+  app.get('/api/tasks', async (c) => {
+    // `for` + `scope`: the editor's "Offene Aufgaben" block (this note's tasks, or also its links').
+    const q = parse(z.object({ for: uuid.optional(), scope: z.enum(['note', 'linked']).optional() }), { for: c.req.query('for'), scope: c.req.query('scope') });
+    const about = q.for ? { nodeId: q.for, linked: q.scope === 'linked' } : undefined;
+    return c.json(await openTasks(ctx, actor, undefined, await domainOf(c.req.query('domain')), loc(c), undefined, about));
+  });
   app.patch('/api/tasks/:id', async (c) => {
     const id = parse(uuid, c.req.param('id'));
     const patch = parse(
@@ -735,7 +742,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   /** A quick note, optionally with files uploaded beforehand (`attachments`): one capture. */
   app.post('/api/inbox/note', async (c) => {
     const input = parse(
-      z.object({ text: z.string().min(1).max(1_000_000), title: z.string().max(300).optional(), attachments: z.array(uuid).max(50).optional() }),
+      z.object({ text: z.string().min(1).max(1_000_000), title: z.string().max(300).optional(), attachments: z.array(uuid).max(50).optional(), doc: pageDoc.optional() }),
       await c.req.json(),
     );
     if (input.attachments && !(await allExist(ctx, actor, input.attachments))) throw new HttpError(404, 'attachment not found');
@@ -750,6 +757,9 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     });
     // The same text again is the existing note (dedupe); the files join that one.
     if (input.attachments) await attachToNote(ctx, actor, r.nodeId, input.attachments);
+    // Rich text from the quick note's editor becomes the new note's page: mentions turn into
+    // links, to-dos into tasks (same path as the editor). A duplicate keeps its own page.
+    if (input.doc && !r.duplicate) await savePage(ctx, actor, r.nodeId, { doc: input.doc as PageDoc, baseVersion: 0 });
     return c.json(r, 201);
   });
 
@@ -836,6 +846,13 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       ).rows[0]!,
     );
     return c.json(row);
+  });
+
+  /** The live card of a node embedded in a note: title, type, typed facts, thumbnail flag, excerpt. */
+  app.get('/api/nodes/:id/card', async (c) => {
+    const card = await withTenant(ctx.db, actor.tenantId, (tx) => nodeCard(tx, parse(uuid, c.req.param('id'))));
+    if (!card) throw new HttpError(404, 'node not found');
+    return c.json(card);
   });
 
   app.get('/api/nodes/:id', async (c) => {

@@ -141,6 +141,10 @@ export interface NoteTodo {
   assigneeName?: string | undefined;
   /** Meeting notes: seconds into the recording when it was written. */
   at?: number | undefined;
+  /** The date chip on the item (the user's own pick): later moves of the chip move the due date. */
+  chipDue?: string | undefined;
+  /** The assignee is a person node the user `@`-mentioned (not a name the machine resolved). */
+  assigneePicked?: boolean | undefined;
 }
 
 /**
@@ -148,19 +152,33 @@ export interface NoteTodo {
  * `origin: user`, confirmed, and linked to the note (`due_for`). Ticking the box in the note marks
  * the task done (and back); finishing the task elsewhere is kept until the box itself changes.
  * A to-do removed from the note leaves the list. A resolved `@name` is the machine's reading of
- * the user's text, so its `assigned_to` edge is unreviewed.
- * A due phrase in the to-do ("bis Freitag") becomes the due date when the to-do is first written,
- * counted from the note's date in the person's zone.
+ * the user's text, so its `assigned_to` edge is unreviewed; an `@`-mentioned person node on the
+ * line is the user's own pick and assigns it the same way.
+ * The due date is the item's date chip (picked by the user), else a due phrase in its text
+ * ("bis Freitag") when the to-do is first written, counted from the note's date in the person's zone.
  */
 async function syncNoteTodos(tx: Tx, actor: Actor, nodeId: string, doc: PageDoc, noteDate: Date): Promise<void> {
   const ref = localDay(noteDate, await timezoneOf(tx, actor));
+  const todos = pageTodos(doc);
+  const mentioned = [...new Set(todos.flatMap((x) => x.mentions))].filter((id) => UUID.test(id));
+  const people = new Map(
+    mentioned.length
+      ? (await tx.selectFrom('node').select(['id', 'title']).where('id', 'in', mentioned).where('type', '=', 'person').where('deleted_at', 'is', null).execute()).map((p) => [p.id, p.title])
+      : [],
+  );
   await syncTodos(
     tx,
     actor,
     nodeId,
-    pageTodos(doc).map((x) => {
-      const phrase = findDuePhrase(x.text);
-      return { ...x, due: phrase ? parseDuePhrase(phrase, ref) : undefined };
+    todos.map(({ mentions, due: chip, ...x }) => {
+      const phrase = chip ? undefined : findDuePhrase(x.text);
+      const assigneeId = mentions.find((id) => people.has(id));
+      return {
+        ...x,
+        due: chip ?? (phrase ? parseDuePhrase(phrase, ref) : undefined),
+        ...(chip ? { chipDue: chip } : {}),
+        ...(assigneeId ? { assigneeId, assigneeName: people.get(assigneeId) ?? undefined, assigneePicked: true } : {}),
+      };
     }),
   );
 }
@@ -182,9 +200,17 @@ export async function syncTodos(tx: Tx, actor: Actor, nodeId: string, all: NoteT
     const row = byRef.get(ref);
     if (row) {
       const props = row.props as Record<string, unknown>;
-      if (props.noteChecked === todo.checked && !row.deleted_at) continue;
-      const next = props.noteChecked === todo.checked ? props : { ...props, done: todo.checked, doneAt: todo.checked ? now.toISOString() : null, noteChecked: todo.checked };
-      await tx.updateTable('node').set({ props: json(next), deleted_at: null, updated_at: now }).where('id', '=', row.id).execute();
+      // The chip moved in the note → the task's due date follows; a date set elsewhere stays until then.
+      const chip = todo.chipDue ?? null;
+      const chipMoved = (props.noteDue ?? null) !== chip;
+      if (props.noteChecked === todo.checked && !row.deleted_at && !chipMoved) continue;
+      let next = props.noteChecked === todo.checked ? props : { ...props, done: todo.checked, doneAt: todo.checked ? now.toISOString() : null, noteChecked: todo.checked };
+      if (chipMoved) next = { ...next, noteDue: chip };
+      await tx
+        .updateTable('node')
+        .set({ props: json(next), deleted_at: null, updated_at: now, ...(chipMoved ? { occurred_at: chip ? new Date(`${chip}T00:00:00Z`) : null } : {}) })
+        .where('id', '=', row.id)
+        .execute();
       continue;
     }
     const id = newId();
@@ -211,6 +237,7 @@ export async function syncTodos(tx: Tx, actor: Actor, nodeId: string, all: NoteT
           userEdited: true,
           ...(todo.assigneeName ? { assigneeName: todo.assigneeName } : {}),
           ...(todo.at !== undefined ? { at: todo.at } : {}),
+          ...(todo.chipDue ? { noteDue: todo.chipDue } : {}),
           ...extraProps,
         }),
       })
@@ -220,9 +247,12 @@ export async function syncTodos(tx: Tx, actor: Actor, nodeId: string, all: NoteT
       .values({ id: newId(), tenant_id: actor.tenantId, src: id, dst: nodeId, kind: 'due_for', origin: 'user', confidence: 1, review: 'confirmed', evidence: json([{ source: 'page', reason: 'To-do in der Notiz' }]), extraction_id: null })
       .execute();
     if (todo.assigneeId) {
+      const picked = todo.assigneePicked
+        ? { origin: 'user', confidence: 1, review: 'confirmed', evidence: json([{ source: 'page', reason: 'Person im To-do erwähnt' }]) }
+        : { origin: 'heuristic', confidence: 0.9, review: 'unreviewed', evidence: json([{ quote: todo.text, reason: `@${todo.assigneeName ?? ''}` }]) };
       await tx
         .insertInto('edge')
-        .values({ id: newId(), tenant_id: actor.tenantId, src: id, dst: todo.assigneeId, kind: 'assigned_to', origin: 'heuristic', confidence: 0.9, review: 'unreviewed', evidence: json([{ quote: todo.text, reason: `@${todo.assigneeName ?? ''}` }]), extraction_id: null })
+        .values({ id: newId(), tenant_id: actor.tenantId, src: id, dst: todo.assigneeId, kind: 'assigned_to', ...picked, extraction_id: null })
         .execute();
     }
   }
@@ -231,27 +261,46 @@ export async function syncTodos(tx: Tx, actor: Actor, nodeId: string, all: NoteT
   if (gone.length) await tx.updateTable('node').set({ deleted_at: now }).where('id', 'in', gone).execute();
 }
 
-/** `@`/`[[` mentions → confirmed user `mentions` edges; a removed mention removes its edge. */
+/**
+ * `@`/`[[` mentions and embedded cards → confirmed user `mentions` edges, marked with the page
+ * evidence. A link that already existed for its own reason (drawn by hand, a confirmed machine
+ * guess) only gains the page marker; removing the mention or the card takes back only what the
+ * page added: a page-only edge is deleted, any other edge keeps its origin, review and evidence.
+ */
 async function syncMentions(tx: Tx, actor: Actor, nodeId: string, ids: string[]): Promise<void> {
   const wanted = ids.filter((id) => UUID.test(id) && id !== nodeId);
   const live = wanted.length
     ? (await tx.selectFrom('node').select('id').where('id', 'in', wanted).where('deleted_at', 'is', null).execute()).map((r) => r.id)
     : [];
+  const marker = json([PAGE_EVIDENCE]);
   for (const dst of live) {
     // An explicit mention is the user's statement — it also confirms a machine guess for the same pair.
-    const values = { origin: 'user', review: 'confirmed', confidence: 1, evidence: json([PAGE_EVIDENCE]) };
     await tx
       .insertInto('edge')
-      .values({ id: newId(), tenant_id: actor.tenantId, src: nodeId, dst, kind: 'mentions', ...values })
-      .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doUpdateSet({ ...values, updated_at: new Date() }))
+      .values({ id: newId(), tenant_id: actor.tenantId, src: nodeId, dst, kind: 'mentions', origin: 'user', review: 'confirmed', confidence: 1, evidence: marker })
+      .onConflict((oc) =>
+        oc.columns(['src', 'dst', 'kind']).doUpdateSet({
+          origin: 'user',
+          review: 'confirmed',
+          confidence: 1,
+          evidence: sql`case when edge.evidence @> ${json([{ source: 'page' }])}::jsonb then edge.evidence else coalesce(edge.evidence, '[]'::jsonb) || ${marker}::jsonb end`,
+          updated_at: new Date(),
+        }),
+      )
       .execute();
   }
-  let gone = tx
-    .deleteFrom('edge')
-    .where('src', '=', nodeId)
-    .where('kind', '=', 'mentions')
-    .where('origin', '=', 'user')
-    .where(sql<boolean>`evidence @> ${json([{ source: 'page' }])}::jsonb`);
+  const pageEdges = () => {
+    let q = tx.updateTable('edge').where('src', '=', nodeId).where('kind', '=', 'mentions').where(sql<boolean>`evidence @> ${json([{ source: 'page' }])}::jsonb`);
+    if (live.length) q = q.where('dst', 'not in', live);
+    return q;
+  };
+  const otherEvidence = sql<boolean>`exists (select 1 from jsonb_array_elements(edge.evidence) x where x->>'source' is distinct from 'page')`;
+  // Edges with a reason of their own stay; they only lose the page marker.
+  await pageEdges()
+    .set({ evidence: sql`(select coalesce(jsonb_agg(x), '[]'::jsonb) from jsonb_array_elements(edge.evidence) x where x->>'source' is distinct from 'page')`, updated_at: new Date() })
+    .where(otherEvidence)
+    .execute();
+  let gone = tx.deleteFrom('edge').where('src', '=', nodeId).where('kind', '=', 'mentions').where(sql<boolean>`evidence @> ${json([{ source: 'page' }])}::jsonb`);
   if (live.length) gone = gone.where('dst', 'not in', live);
   await gone.execute();
 }
