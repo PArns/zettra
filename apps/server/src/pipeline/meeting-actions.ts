@@ -3,9 +3,11 @@ import {
   ACTION_ITEMS_PROMPT_VERSION,
   actionKey,
   buildActionItemsPrompt,
+  DEFAULT_TIMEZONE,
   DEFAULT_TOPICS,
   dedupeActionItems,
   heuristicActionItems,
+  localDay,
   matchHints,
   parseActionItems,
   parseDuePhrase,
@@ -39,9 +41,52 @@ export function resolveIn(name: string, people: Array<{ id: string; name: string
   return resolveAssignee(name, people.filter((p) => participants.has(p.id))) ?? resolveAssignee(name, people);
 }
 
-/** The meeting date (YYYY-MM-DD) due phrases are resolved against: the recording start, else the note. */
-export function meetingDay(startedAt: string | undefined, fallback: Date): string {
-  return startedAt && /^\d{4}-\d{2}-\d{2}/.test(startedAt) ? startedAt.slice(0, 10) : fallback.toISOString().slice(0, 10);
+/** What the Prüfen queue counts of action items — the same definition for its list and the badge. */
+export const reviewActionWhere = sql<boolean>`a.review = 'unreviewed' and exists (select 1 from node m where m.id = a.meeting_id and m.deleted_at is null)`;
+
+/**
+ * Open suggestions (one meeting's, or all of them for the Prüfen queue). A self-commitment's
+ * assignee and the speaker's name follow the speaker assignment, so later answers fill them in.
+ */
+export async function actionSuggestions(tx: Tx, opts: { meetingId?: string; limit?: number }) {
+  const rows = await sql<{
+    id: string; title: string; due: string | null; due_phrase: string | null; at: number; utterance_id: string | null; speaker: string | null; quote: string;
+    origin: string; confidence: number; assignee_id: string | null; assignee: string | null; assignee_name: string | null; meeting_id: string; meeting_title: string | null;
+  }>`
+    select a.id, a.title, a.due::text as due, a.due_phrase, a.at, a.utterance_id, coalesce(sp.title, a.speaker) as speaker, a.quote, a.origin, a.confidence,
+           p.id as assignee_id, p.title as assignee, a.assignee_name, a.meeting_id, m.title as meeting_title
+    from action_item a
+    join node m on m.id = a.meeting_id
+    left join utterance u on u.id = a.utterance_id
+    left join node sp on sp.id = u.person_id and sp.deleted_at is null
+    left join node p on p.id = coalesce(a.assignee_id, case when a.assignee_self then u.person_id end) and p.deleted_at is null
+    where ${reviewActionWhere} and ${opts.meetingId ? sql<boolean>`a.meeting_id = ${opts.meetingId}` : sql<boolean>`true`}
+    order by ${opts.meetingId ? sql`a.at` : sql`a.confidence asc, a.created_at desc`}
+    limit ${opts.limit ?? 500}`.execute(tx);
+  return rows.rows.map((r) => ({
+    id: r.id,
+    title: r.title,
+    due: r.due,
+    duePhrase: r.due_phrase,
+    at: r.at,
+    utteranceId: r.utterance_id,
+    speaker: r.speaker,
+    quote: r.quote,
+    origin: r.origin,
+    confidence: r.confidence,
+    assigneeId: r.assignee_id,
+    assigneeName: r.assignee ?? r.assignee_name,
+    meetingId: r.meeting_id,
+    meetingTitle: r.meeting_title,
+  }));
+}
+
+/** The zone a person counts days in: theirs, else the tenant's (Europe/Berlin by default). */
+export async function timezoneOf(tx: Tx, actor: Actor): Promise<string> {
+  const r = await sql<{ tz: string }>`
+    select coalesce((select u.timezone from app_user u where u.id = ${actor.userId || null}::uuid), t.timezone) as tz
+    from tenant t where t.id = ${actor.tenantId}`.execute(tx);
+  return r.rows[0]?.tz ?? DEFAULT_TIMEZONE;
 }
 
 /**
@@ -65,7 +110,7 @@ export async function meetingActionsStep(
       select u.id, u.start_s, u.text, u.speaker_label as label, p.title as name
       from utterance u left join node p on p.id = u.person_id and p.deleted_at is null
       where u.recording_id = ${recording.id} order by u.ord`.execute(tx);
-    return { note, rows: rows.rows };
+    return { note, rows: rows.rows, tz: await timezoneOf(tx, actor) };
   });
   if (!data.note || data.rows.length === 0) return { note: 'no transcript', reused: false };
   const labels = [...new Set(data.rows.map((r) => r.label).filter(Boolean))];
@@ -135,7 +180,8 @@ export async function meetingActionsStep(
     }
   }
 
-  const ref = meetingDay(recording.startedAt, data.note.occurred_at ?? data.note.created_at);
+  const started = recording.startedAt ? new Date(recording.startedAt) : undefined;
+  const ref = localDay(started && !Number.isNaN(started.getTime()) ? started : (data.note.occurred_at ?? data.note.created_at), data.tz);
   const byId = new Map(lines.map((l) => [l.id, l]));
   const added = await withTenant(ctx.db, tenantId, async (tx) => {
     const known = await tx.selectFrom('action_item').select(['id', 'title', 'at', 'review']).where('meeting_id', '=', recording.noteId).execute();

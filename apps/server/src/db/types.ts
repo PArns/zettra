@@ -16,6 +16,7 @@ export interface TenantTable {
   name: string;
   plan: Generated<string>;
   settings: JsonDefault;
+  timezone: Generated<string>;
   created_at: DefaultTimestamp;
 }
 
@@ -28,6 +29,7 @@ export interface AppUserTable {
   created_at: DefaultTimestamp;
   last_login_at: Timestamp | null;
   locale: string | null;
+  timezone: string | null;
   dashboard: JsonNullable;
   onboarded_at: Timestamp | null;
   onboarding_step: string | null;

@@ -83,7 +83,7 @@ export const meetingApi = {
   },
   addMarks: (noteId: string, marks: Array<Omit<Mark, 'utteranceId'>>) => request<{ stored: number }>(`/api/meetings/${noteId}/marks`, { method: 'POST', ...jsonBody({ marks }) }),
   deleteMarks: (noteId: string, ids: string[]) => request<{ deleted: number }>(`/api/meetings/${noteId}/marks`, { method: 'DELETE', ...jsonBody({ ids }) }),
-  reviewAction: (id: string, review: { accept: true; title?: string; due?: string | null } | { accept: false }) =>
+  reviewAction: (id: string, review: { accept: true; title?: string; due?: string | null; assigneeId?: string | null } | { accept: false }) =>
     request<{ taskId?: string }>(`/api/action-items/${id}/review`, { method: 'POST', ...jsonBody(review) }),
   questions: () => request<SpeakerQuestionView[]>('/api/speaker-questions'),
   answer: (id: string, answer: { personId: string } | { newPerson: { name: string } } | { skip: true }) =>

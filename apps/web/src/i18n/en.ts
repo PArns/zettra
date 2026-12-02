@@ -1412,6 +1412,11 @@ export const en: Messages = {
       rejected: 'Rejected – it will not be suggested again',
       said: '{speaker} at {time}',
       forMeeting: 'From the meeting',
+      assigneeLabel: 'Who',
+      nobody: 'Nobody',
+      unassign: 'Assign to nobody',
+      pickAssignee: 'Assign “{title}” to …',
+      fromMeeting: 'Task from the meeting',
     },
     question: {
       title: 'Who is speaking?',

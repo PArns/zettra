@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { parseDuePhrase } from '@zettra/core';
+import { localDay, parseDuePhrase } from '@zettra/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../src/api/app.js';
 import type { Actor, AppContext } from '../src/context.js';
@@ -155,7 +155,7 @@ describe('meeting action items', () => {
     );
     expect(r.status).toBe(201);
     const m = await meeting(note);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDay(new Date(), 'Europe/Berlin');
     expect(m.actions.tasks).toEqual([
       expect.objectContaining({ title: 'Raum buchen', due: null, done: false, assigneeId: null, fromRecording: false, at: 3 }),
       expect.objectContaining({ title: '@Anna Angebot schicken bis Freitag', due: parseDuePhrase('Freitag', today), assigneeId: anna, assigneeName: 'Anna Berger', at: 40 }),
@@ -247,5 +247,73 @@ describe('meeting action items', () => {
     expect(m.actions.suggestions).toEqual([
       expect.objectContaining({ title: "I'll update the slides tomorrow.", due: '2026-12-02', origin: 'heuristic' }),
     ]);
+  });
+
+  it('the Prüfen queue lists open suggestions and counts them in the badge', async () => {
+    const n3 = await newMeeting('Planung');
+    await record(n3, 'ACT1B');
+    const q = (await (await api.request('/api/review')).json()) as { actions: Array<{ id: string; title: string; meetingId: string; meetingTitle: string }>; counts: { actions: number } };
+    const mine = q.actions.filter((a) => a.meetingId === n3);
+    expect(mine.map((a) => a.title).sort()).toEqual(['Angebot schicken', 'Vertrag prüfen']);
+    expect(mine[0]!.meetingTitle).toBe('Planung');
+    expect(q.counts.actions).toBe(q.actions.length);
+    const dash = (await (await api.request('/api/dashboard')).json()) as { reviewPending: number };
+    expect(dash.reviewPending).toBeGreaterThanOrEqual(q.counts.actions);
+
+    // Accepting there with another assignee: typed column + confirmed assigned_to edge.
+    const offer = mine.find((a) => a.title === 'Angebot schicken')!;
+    const r = await api.request(`/api/action-items/${offer.id}/review`, jsonReq('POST', { accept: true, assigneeId: bob }));
+    const { taskId } = (await r.json()) as { taskId: string };
+    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+      expect((await tx.selectFrom('action_item').select('assignee_id').where('id', '=', offer.id).executeTakeFirstOrThrow()).assignee_id).toBe(bob);
+      const e = await tx.selectFrom('edge').select(['dst', 'review']).where('src', '=', taskId).where('kind', '=', 'assigned_to').execute();
+      expect(e).toEqual([{ dst: bob, review: 'confirmed' }]);
+    });
+    const after = (await (await api.request('/api/review')).json()) as { counts: { actions: number } };
+    expect(after.counts.actions).toBe(q.counts.actions - 1);
+
+    // A deleted meeting takes its open to-dos and its suggestions along; undo brings them back.
+    const marks = await api.request(`/api/meetings/${n3}/marks`, jsonReq('POST', { marks: [{ kind: 'text', t: 1, payload: { text: '[ ] Agenda schreiben' } }] }));
+    expect(marks.status).toBe(201);
+    const handMade = ((await (await api.request('/api/tasks', jsonReq('POST', { title: 'Eigene Aufgabe', forNode: n3 }))).json()) as { id: string }).id;
+    const openIds = async () => ((await (await api.request('/api/tasks')).json()) as Array<{ id: string; docId: string | null; title: string }>).filter((t) => t.docId === n3 || t.id === handMade).map((t) => t.title).sort();
+    expect(await openIds()).toEqual(['Agenda schreiben', 'Angebot schicken', 'Eigene Aufgabe']);
+    expect((await api.request(`/api/nodes/${n3}`, { method: 'DELETE' })).status).toBe(200);
+    const tasks = ((await (await api.request('/api/tasks')).json()) as Array<{ id: string; title: string }>);
+    expect(tasks.map((t) => t.title)).not.toContain('Agenda schreiben');
+    expect(tasks.map((t) => t.title)).not.toContain('Angebot schicken');
+    expect(tasks.map((t) => t.id)).toContain(handMade); // created by hand elsewhere: stays
+    expect(((await (await api.request('/api/review')).json()) as { counts: { actions: number } }).counts.actions).toBe(after.counts.actions - 1);
+    expect((await api.request(`/api/nodes/${n3}/restore`, { method: 'POST' })).status).toBe(200);
+    expect(await openIds()).toEqual(['Agenda schreiben', 'Angebot schicken', 'Eigene Aufgabe']);
+  });
+
+  it('dates count in the local zone: a meeting at 00:30 in Berlin is that day', async () => {
+    const n4 = await newMeeting('Nachtschicht');
+    await withTenant(ctx.db, actor.tenantId, (tx) => tx.updateTable('node').set({ occurred_at: new Date('2026-12-03T23:30:00Z') }).where('id', '=', n4).execute());
+    await api.request(`/api/meetings/${n4}/marks`, jsonReq('POST', { marks: [{ kind: 'text', t: 1, payload: { text: 'TODO: Bericht bis morgen' } }] }));
+    expect((await meeting(n4)).actions.tasks[0]).toMatchObject({ title: 'Bericht bis morgen', due: '2026-12-05' }); // Fri 4 Dec in Berlin → Sat
+    await ctx.db.updateTable('tenant').set({ timezone: 'America/New_York' }).where('id', '=', actor.tenantId).execute();
+    await api.request(`/api/meetings/${n4}/marks`, jsonReq('POST', { marks: [{ kind: 'text', t: 2, payload: { text: 'TODO: Folien bis morgen' } }] }));
+    expect((await meeting(n4)).actions.tasks[1]).toMatchObject({ title: 'Folien bis morgen', due: '2026-12-04' }); // still Thu 3 Dec in New York
+    await ctx.db.updateTable('tenant').set({ timezone: 'Europe/Berlin' }).where('id', '=', actor.tenantId).execute();
+  });
+
+  it('a to-do in an ordinary note gets its due date from the phrase', async () => {
+    const todo = (text: string) => ({ type: 'taskList', content: [{ type: 'taskItem', attrs: { checked: false }, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] }] });
+    const r = await api.request('/api/notes', jsonReq('POST', { title: 'Umzug', doc: { type: 'doc', content: [todo('Zähler ablesen bis Freitag'), todo('Kartons kaufen')] } }));
+    const { nodeId: id } = (await r.json()) as { nodeId: string };
+    const open = ((await (await api.request('/api/tasks')).json()) as Array<{ title: string; docId: string | null; due: string | null }>).filter((t) => t.docId === id);
+    const today = localDay(new Date(), 'Europe/Berlin');
+    expect(open.map((t) => [t.title, t.due])).toEqual([
+      ['Zähler ablesen bis Freitag', parseDuePhrase('Freitag', today)],
+      ['Kartons kaufen', null],
+    ]);
+    // Counted from the note's date in the local zone: 00:30 on Fri 4 Dec in Berlin → "morgen" is Sat.
+    await withTenant(ctx.db, actor.tenantId, (tx) => tx.updateTable('node').set({ occurred_at: new Date('2026-12-03T23:30:00Z') }).where('id', '=', id).execute());
+    const put = await api.request(`/api/nodes/${id}/page`, jsonReq('PUT', { baseVersion: 1, doc: { type: 'doc', content: [todo('Zähler ablesen bis Freitag'), todo('Kartons kaufen'), todo('Bericht bis morgen')] } }));
+    expect(put.status).toBe(200);
+    const later = ((await (await api.request('/api/tasks')).json()) as Array<{ title: string; docId: string | null; due: string | null }>).filter((t) => t.docId === id);
+    expect(later.find((t) => t.title === 'Bericht bis morgen')?.due).toBe('2026-12-05');
   });
 });

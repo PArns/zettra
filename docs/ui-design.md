@@ -323,6 +323,10 @@ Dokumente · Rundgang.
     tags, topic, area and kind stay unreviewed but out of the queue. The badge and the page count
     the same rows (one server definition);
   - grouped by entry, with "Alle bestätigen" per group;
+  - a meeting's suggested to-dos are grouped under the meeting (the title links to the meeting
+    page): ✓ takes one over as a task, ✗ discards it, the pencil opens the same edit form as on
+    the meeting page (title, due date, "Wer" through the link picker limited to people) and sends
+    at once;
   - a sticky progress bar ("12 / 136 geprüft");
   - every decision waits six seconds before it is sent, so "Rückgängig" in the toast simply
     cancels it.

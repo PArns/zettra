@@ -1,8 +1,8 @@
-import { alignMarks, matchVoice, noteActionItems, parseDuePhrase, updateVoiceprint } from '@zettra/core';
+import { alignMarks, localDay, matchVoice, noteActionItems, parseDuePhrase, updateVoiceprint } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
-import { meetingDay, peopleFor, resolveIn } from '../pipeline/meeting-actions.js';
+import { actionSuggestions, peopleFor, resolveIn, timezoneOf } from '../pipeline/meeting-actions.js';
 import { attributeLabel, loadVoiceprints } from '../pipeline/speakers.js';
 import { ingest } from './ingest.js';
 import { syncTodos, type NoteTodo } from './pages.js';
@@ -129,8 +129,7 @@ async function syncMeetingTodos(tx: Tx, actor: Actor, noteId: string): Promise<v
   const named = items.some((i) => i.assignee);
   const people = named ? await peopleFor(tx, noteId) : [];
   const participants = named ? new Set((await tx.selectFrom('edge').select('dst').where('src', '=', noteId).where('kind', '=', 'participant').where('review', '<>', 'rejected').execute()).map((e) => e.dst)) : new Set<string>();
-  // shortcut: the UTC day of the note; a meeting just after local midnight resolves one day early.
-  const ref = meetingDay(undefined, note.occurred_at ?? note.created_at);
+  const ref = localDay(note.occurred_at ?? note.created_at, await timezoneOf(tx, actor));
   const seen = new Set<string>();
   const todos: NoteTodo[] = [];
   for (const i of items) {
@@ -268,18 +267,6 @@ async function meetingActions(tx: Tx, noteId: string) {
     left join node p on p.id = a.dst and p.deleted_at is null
     where e.dst = ${noteId} and e.kind = 'due_for' and coalesce((t.props->>'dismissed')::boolean, false) = false
     order by (t.props->>'at')::real nulls last, t.created_at`.execute(tx);
-  const suggestions = await sql<{
-    id: string; title: string; due: string | null; due_phrase: string | null; at: number; utterance_id: string | null; speaker: string | null; quote: string;
-    origin: string; confidence: number; assignee_id: string | null; assignee: string | null; assignee_name: string | null;
-  }>`
-    select a.id, a.title, a.due::text as due, a.due_phrase, a.at, a.utterance_id, coalesce(sp.title, a.speaker) as speaker, a.quote, a.origin, a.confidence,
-           p.id as assignee_id, p.title as assignee, a.assignee_name
-    from action_item a
-    left join utterance u on u.id = a.utterance_id
-    left join node sp on sp.id = u.person_id and sp.deleted_at is null
-    left join node p on p.id = coalesce(a.assignee_id, case when a.assignee_self then u.person_id end) and p.deleted_at is null
-    where a.meeting_id = ${noteId} and a.review = 'unreviewed'
-    order by a.at`.execute(tx);
   return {
     tasks: tasks.rows.map((r) => ({
       id: r.id,
@@ -292,20 +279,7 @@ async function meetingActions(tx: Tx, noteId: string) {
       utteranceId: typeof r.props.utteranceId === 'string' ? r.props.utteranceId : null,
       at: typeof r.props.at === 'number' ? r.props.at : null,
     })),
-    suggestions: suggestions.rows.map((r) => ({
-      id: r.id,
-      title: r.title,
-      due: r.due,
-      duePhrase: r.due_phrase,
-      at: r.at,
-      utteranceId: r.utterance_id,
-      speaker: r.speaker,
-      quote: r.quote,
-      origin: r.origin,
-      confidence: r.confidence,
-      assigneeId: r.assignee_id,
-      assigneeName: r.assignee ?? r.assignee_name,
-    })),
+    suggestions: await actionSuggestions(tx, { meetingId: noteId }),
   };
 }
 

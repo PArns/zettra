@@ -1,4 +1,5 @@
-import { pageMentions, pageText, pageTodos, type PageDoc } from '@zettra/core';
+import { findDuePhrase, localDay, pageMentions, pageText, pageTodos, parseDuePhrase, type PageDoc } from '@zettra/core';
+import { timezoneOf } from '../pipeline/meeting-actions.js';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
@@ -33,7 +34,7 @@ export interface SaveInput {
 }
 
 async function liveNode(tx: Tx, id: string) {
-  return tx.selectFrom('node').select(['id', 'type']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
+  return tx.selectFrom('node').select(['id', 'type', 'occurred_at', 'created_at']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
 }
 
 async function stateInTx(tx: Tx, nodeId: string): Promise<PageState> {
@@ -96,7 +97,7 @@ async function savePageInTx(ctx: AppContext, tx: Tx, actor: Actor, nodeId: strin
     })
     .execute();
   await syncMentions(tx, actor, nodeId, pageMentions(input.doc));
-  if (node.type === 'note') await syncNoteTodos(tx, actor, nodeId, input.doc);
+  if (node.type === 'note') await syncNoteTodos(tx, actor, nodeId, input.doc, node.occurred_at ?? node.created_at);
   await tx.updateTable('node').set({ updated_at: new Date() }).where('id', '=', nodeId).execute();
   await ctx.queue.enqueuePageIndex(tx, { tenantId: actor.tenantId, nodeId });
   return { status: 'saved', version };
@@ -119,11 +120,20 @@ export interface NoteTodo {
  * the task done (and back); finishing the task elsewhere is kept until the box itself changes.
  * A to-do removed from the note leaves the list. A resolved `@name` is the machine's reading of
  * the user's text, so its `assigned_to` edge is unreviewed.
- * SPEC-GAP: in a page note a date in the to-do text ("bis Freitag") does not become the due date yet
- * (meeting notes do it, against the meeting date).
+ * A due phrase in the to-do ("bis Freitag") becomes the due date when the to-do is first written,
+ * counted from the note's date in the person's zone.
  */
-async function syncNoteTodos(tx: Tx, actor: Actor, nodeId: string, doc: PageDoc): Promise<void> {
-  await syncTodos(tx, actor, nodeId, pageTodos(doc));
+async function syncNoteTodos(tx: Tx, actor: Actor, nodeId: string, doc: PageDoc, noteDate: Date): Promise<void> {
+  const ref = localDay(noteDate, await timezoneOf(tx, actor));
+  await syncTodos(
+    tx,
+    actor,
+    nodeId,
+    pageTodos(doc).map((x) => {
+      const phrase = findDuePhrase(x.text);
+      return { ...x, due: phrase ? parseDuePhrase(phrase, ref) : undefined };
+    }),
+  );
 }
 
 export async function syncTodos(tx: Tx, actor: Actor, nodeId: string, all: NoteTodo[], extraProps: Record<string, unknown> = {}): Promise<void> {

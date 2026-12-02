@@ -1460,6 +1460,8 @@ a.action-who:hover { color: var(--blue-ink); }
 .action-edit { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .action-edit .field:first-child { flex: 1 1 220px; }
 .action-edit .field[type='date'] { width: 160px; }
+.action-assignee { display: inline-flex; align-items: center; gap: 2px; }
+.review-edit .action-edit { padding: 4px 0; }
 @media (max-width: 640px) {
   .action-meta { margin-left: 30px; }
   .action-row.suggestion .action-meta { margin-left: 23px; }

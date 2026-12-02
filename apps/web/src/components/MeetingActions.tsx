@@ -1,11 +1,12 @@
 import { useMutation } from '@tanstack/react-query';
-import { Check, Pencil, Sparkles, X } from 'lucide-react';
+import { Check, Pencil, Sparkles, UserRound, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { DueChip } from '../dash/due';
 import { useT } from '../i18n';
 import { fmtClock, meetingApi, type ActionSuggestion, type MeetingTask } from '../lib/meeting';
+import { LinkPicker } from './LinkPicker';
 import { useToast } from './ui';
 
 /**
@@ -99,7 +100,7 @@ function Jump({ at, onClick }: { at: number; onClick: () => void }) {
 function Suggestion({ s, onSeek, onChanged }: { s: ActionSuggestion; onSeek: (seconds: number, utteranceId: string | null) => void; onChanged: () => void }) {
   const t = useT();
   const toast = useToast();
-  const [edit, setEdit] = useState<{ title: string; due: string } | null>(null);
+  const [edit, setEdit] = useState(false);
   const review = useMutation({
     mutationFn: (r: Parameters<typeof meetingApi.reviewAction>[1]) => meetingApi.reviewAction(s.id, r),
     onSuccess: (_r, r) => {
@@ -108,7 +109,6 @@ function Suggestion({ s, onSeek, onChanged }: { s: ActionSuggestion; onSeek: (se
     },
     onError: (e) => toast(t('common.error', { message: (e as Error).message })),
   });
-  const save = () => edit && review.mutate({ accept: true, title: edit.title.trim() || s.title, due: edit.due || null });
   const time = fmtClock(s.at);
   return (
     <li className="action-row suggestion">
@@ -116,22 +116,7 @@ function Suggestion({ s, onSeek, onChanged }: { s: ActionSuggestion; onSeek: (se
         <Sparkles size={15} />
       </span>
       {edit ? (
-        <form
-          className="action-edit"
-          onSubmit={(e) => {
-            e.preventDefault();
-            save();
-          }}
-        >
-          <input className="field" value={edit.title} maxLength={300} aria-label={t('meeting.actions.titleLabel')} autoFocus onChange={(e) => setEdit({ ...edit, title: e.target.value })} />
-          <input className="field" type="date" value={edit.due} aria-label={t('meeting.actions.dueLabel')} onChange={(e) => setEdit({ ...edit, due: e.target.value })} />
-          <button type="submit" className="btn sm primary" disabled={review.isPending}>
-            <Check /> {t('meeting.actions.accept')}
-          </button>
-          <button type="button" className="btn sm ghost" onClick={() => setEdit(null)}>
-            {t('common.cancel')}
-          </button>
-        </form>
+        <ActionEditForm s={s} pending={review.isPending} onSave={(r) => review.mutate({ accept: true, ...r })} onCancel={() => setEdit(false)} />
       ) : (
         <>
           <span className="action-body">
@@ -150,7 +135,7 @@ function Suggestion({ s, onSeek, onChanged }: { s: ActionSuggestion; onSeek: (se
             <button type="button" className="icon-btn ok" disabled={review.isPending} title={t('meeting.actions.accept')} aria-label={t('meeting.actions.accept')} onClick={() => review.mutate({ accept: true })}>
               <Check />
             </button>
-            <button type="button" className="icon-btn" disabled={review.isPending} title={t('meeting.actions.edit')} aria-label={t('meeting.actions.edit')} onClick={() => setEdit({ title: s.title, due: s.due ?? '' })}>
+            <button type="button" className="icon-btn" disabled={review.isPending} title={t('meeting.actions.edit')} aria-label={t('meeting.actions.edit')} onClick={() => setEdit(true)}>
               <Pencil />
             </button>
             <button type="button" className="icon-btn no" disabled={review.isPending} title={t('meeting.actions.reject')} aria-label={t('meeting.actions.reject')} onClick={() => review.mutate({ accept: false })}>
@@ -160,5 +145,67 @@ function Suggestion({ s, onSeek, onChanged }: { s: ActionSuggestion; onSeek: (se
         </>
       )}
     </li>
+  );
+}
+
+/**
+ * Accept a suggestion with corrections: its title, due date and who does it (a person picked
+ * through the link picker's search, stored as the task's `assigned_to`).
+ */
+export function ActionEditForm({
+  s,
+  pending,
+  onSave,
+  onCancel,
+}: {
+  s: ActionSuggestion;
+  pending: boolean;
+  onSave: (r: { title: string; due: string | null; assigneeId?: string | null }) => void;
+  onCancel: () => void;
+}) {
+  const t = useT();
+  const [title, setTitle] = useState(s.title);
+  const [due, setDue] = useState(s.due ?? '');
+  // undefined = unchanged; null = nobody.
+  const [who, setWho] = useState<{ id: string; title: string } | null | undefined>(undefined);
+  const [picking, setPicking] = useState(false);
+  const name = who === undefined ? s.assigneeName : who?.title;
+  return (
+    <form
+      className="action-edit"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave({ title: title.trim() || s.title, due: due || null, ...(who !== undefined ? { assigneeId: who?.id ?? null } : {}) });
+      }}
+    >
+      <input className="field" value={title} maxLength={300} aria-label={t('meeting.actions.titleLabel')} autoFocus onChange={(e) => setTitle(e.target.value)} />
+      <input className="field" type="date" value={due} aria-label={t('meeting.actions.dueLabel')} onChange={(e) => setDue(e.target.value)} />
+      <span className="action-assignee">
+        <button type="button" className="btn sm ghost" title={t('meeting.actions.assigneeLabel')} aria-label={`${t('meeting.actions.assigneeLabel')}: ${name ?? t('meeting.actions.nobody')}`} onClick={() => setPicking(true)}>
+          <UserRound /> {name ?? t('meeting.actions.nobody')}
+        </button>
+        {name && (
+          <button type="button" className="icon-btn" title={t('meeting.actions.unassign')} aria-label={t('meeting.actions.unassign')} onClick={() => setWho(null)}>
+            <X />
+          </button>
+        )}
+      </span>
+      <button type="submit" className="btn sm primary" disabled={pending}>
+        <Check /> {t('meeting.actions.accept')}
+      </button>
+      <button type="button" className="btn sm ghost" onClick={onCancel}>
+        {t('common.cancel')}
+      </button>
+      {picking && (
+        <LinkPicker
+          source={{ id: s.id, type: 'task', title: title }}
+          types={['person']}
+          placeholder={t('meeting.actions.pickAssignee', { title })}
+          confirmLabel={t('linker.add')}
+          onClose={() => setPicking(false)}
+          onPick={(p) => setWho({ id: p.id, title: p.title })}
+        />
+      )}
+    </form>
   );
 }

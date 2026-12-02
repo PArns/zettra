@@ -39,7 +39,7 @@ import {
   setupRequired,
   type SessionUser,
 } from '../services/auth.js';
-import { builtinTitle, EDGE_KINDS, FIELD_TYPES, KEY_RE, fmtDay, guessMemoryKind, MAIL_CLASSES, resolveLocale, type Locale } from '@zettra/core';
+import { builtinTitle, EDGE_KINDS, FIELD_TYPES, KEY_RE, fmtDay, guessMemoryKind, MAIL_CLASSES, resolveLocale, validTimeZone, type Locale } from '@zettra/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { getConnInfo } from '@hono/node-server/conninfo';
@@ -220,7 +220,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({
       authEnabled: authOn,
       setupRequired: authOn ? await setupRequired(ctx) : false,
-      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin, locale: user.locale, onboardedAt: user.onboardedAt, onboardingStep: user.onboardingStep } : null,
+      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin, locale: user.locale, timezone: user.timezone, onboardedAt: user.onboardedAt, onboardingStep: user.onboardingStep } : null,
     });
   });
 
@@ -265,6 +265,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       z.object({
         displayName: z.string().max(80).optional(),
         locale: z.enum(['de', 'en']).nullable().optional(),
+        timezone: z.string().max(64).refine(validTimeZone, 'unknown time zone').optional(),
         onboardingStep: z.string().regex(/^[a-z]{2,20}$/).nullable().optional(),
         onboarded: z.boolean().optional(),
       }),
@@ -273,6 +274,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     await updateProfile(ctx, user.actor, {
       ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
       ...(input.locale !== undefined ? { locale: input.locale } : {}),
+      ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
       ...(input.onboardingStep !== undefined ? { onboardingStep: input.onboardingStep } : {}),
       ...(input.onboarded !== undefined ? { onboarded: input.onboarded } : {}),
     });

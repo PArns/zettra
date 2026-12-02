@@ -1416,6 +1416,11 @@ export const de = {
       rejected: 'Verworfen – wird nicht wieder vorgeschlagen',
       said: '{speaker} bei {time}',
       forMeeting: 'Aus dem Meeting',
+      assigneeLabel: 'Wer',
+      nobody: 'Niemand',
+      unassign: 'Niemandem zuweisen',
+      pickAssignee: '„{title}“ zuweisen an …',
+      fromMeeting: 'Aufgabe aus dem Meeting',
     },
     question: {
       title: 'Wer spricht hier?',

@@ -1,16 +1,20 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Check, ChevronDown, ListChecks, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, ListChecks, Pencil, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
+import { ActionEditForm } from '../components/MeetingActions';
 import { NodeIcon, PageHeader, useLeaving, useToast } from '../components/ui';
+import { DueChip } from '../dash/due';
 import { useT } from '../i18n';
 import { nodeDragProps } from '../lib/dnd';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, originLabel } from '../lib/format';
+import { meetingApi, type ActionSuggestion } from '../lib/meeting';
 
 type Item =
   | { kind: 'edge'; id: string; confidence: number; nodeId: string; nodeTitle: string; nodeType: string; label: string; value: string; targetId: string; origin: string }
-  | { kind: 'field'; id: string; confidence: number; nodeId: string; nodeTitle: string; nodeType: string; label: string; value: string; quote?: string; origin: string };
+  | { kind: 'field'; id: string; confidence: number; nodeId: string; nodeTitle: string; nodeType: string; label: string; value: string; quote?: string; origin: string }
+  | { kind: 'action'; id: string; confidence: number; nodeId: string; nodeTitle: string; nodeType: string; label: string; value: string; quote?: string; origin: string; s: ActionSuggestion };
 
 type Group = { nodeId: string; nodeTitle: string; nodeType: string; items: Item[] };
 
@@ -27,7 +31,8 @@ function sendLater(items: Item[], ok: boolean, done: () => void, fail: (item: It
     const timer = window.setTimeout(() => {
       pending.delete(item.id);
       const verdict = ok ? 'confirmed' : 'rejected';
-      (item.kind === 'edge' ? api.reviewEdge(item.id, verdict) : api.reviewField(item.id, verdict)).then(done, (e: Error) => fail(item, e));
+      const send = item.kind === 'edge' ? api.reviewEdge(item.id, verdict) : item.kind === 'field' ? api.reviewField(item.id, verdict) : meetingApi.reviewAction(item.id, { accept: ok });
+      send.then(done, (e: Error) => fail(item, e));
     }, UNDO_MS);
     pending.set(item.id, timer);
   }
@@ -81,7 +86,21 @@ export function Review() {
       ...(f.evidence?.[0]?.quote ? { quote: f.evidence[0].quote } : {}),
       origin: f.origin,
     }));
-    return [...edges, ...fields].sort((a, b) => a.confidence - b.confidence);
+    // A meeting's suggested to-dos, grouped under the meeting (accepting one creates the task).
+    const actions: Item[] = (d.actions ?? []).map((a) => ({
+      kind: 'action',
+      id: a.id,
+      confidence: a.confidence,
+      nodeId: a.meetingId,
+      nodeTitle: a.meetingTitle ?? t('common.untitled'),
+      nodeType: 'note',
+      label: t('meeting.actions.fromMeeting'),
+      value: a.title,
+      ...(a.quote ? { quote: a.speaker ? `${a.speaker}: ${a.quote}` : a.quote } : {}),
+      origin: a.origin,
+      s: a,
+    }));
+    return [...edges, ...fields, ...actions].sort((a, b) => a.confidence - b.confidence);
   }, [q.data, t]);
   // Items still waiting to be sent (e.g. decided before leaving the page) stay hidden; fresh ones animate out.
   const open = all.filter((i) => !gone.has(i.id) && (!pending.has(i.id) || leaving.has(i.id)));
@@ -100,7 +119,27 @@ export function Review() {
   const flat = groups.flatMap((g) => (collapsed.has(g.nodeId) ? [] : g.items));
   const total = useRef(0);
   // The real pending total (the queue only loads its first page), the number the sidebar badge shows.
-  if (q.data && total.current === 0) total.current = Math.max(all.length, q.data.counts.edges + q.data.counts.fields);
+  if (q.data && total.current === 0) total.current = Math.max(all.length, q.data.counts.edges + q.data.counts.fields + (q.data.counts.actions ?? 0));
+
+  const [editing, setEditing] = useState<string | null>(null);
+  // An edited suggestion is an explicit correction: sent at once, like accepting it on the meeting page.
+  const saveEdit = (item: Item, r: { title: string; due: string | null; assigneeId?: string | null }) => {
+    remove(item.id);
+    setEditing(null);
+    setDecided((n) => n + 1);
+    meetingApi.reviewAction(item.id, { accept: true, ...r }).then(
+      () => {
+        toast(t('meeting.actions.accepted'));
+        void qc.invalidateQueries({ queryKey: ['review'] });
+        void qc.invalidateQueries({ queryKey: ['dashboard'] });
+      },
+      (e: Error) => {
+        restore(item.id);
+        setDecided((n) => n - 1);
+        toast(t('common.error', { message: e.message }));
+      },
+    );
+  };
 
   const decide = (items: Item[], ok: boolean) => {
     if (!items.length) return;
@@ -132,7 +171,7 @@ export function Review() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (editing || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const item = flat[sel];
       if (e.key === 'j' || e.key === 'ArrowDown') setSel((s) => Math.min(s + 1, flat.length - 1));
       else if (e.key === 'k' || e.key === 'ArrowUp') setSel((s) => Math.max(s - 1, 0));
@@ -184,7 +223,7 @@ export function Review() {
                   <ChevronDown className={isCollapsed ? 'rot' : ''} />
                 </button>
                 <NodeIcon type={g.nodeType} />
-                <Link to={`/n/${g.nodeId}`} className="review-group-title" {...nodeDragProps({ id: g.nodeId, type: g.nodeType, title: g.nodeTitle })}>
+                <Link to={g.items[0]?.kind === 'action' ? `/meeting/${g.nodeId}` : `/n/${g.nodeId}`} className="review-group-title" {...nodeDragProps({ id: g.nodeId, type: g.nodeType, title: g.nodeTitle })}>
                   {g.nodeTitle}
                 </Link>
                 <span className="faint review-group-count">{t('review.groupCount', { count: g.items.length })}</span>
@@ -196,11 +235,17 @@ export function Review() {
                 <div className="rows review-list">
                   {g.items.map((item) => {
                     const i = flat.indexOf(item);
+                    if (item.kind === 'action' && editing === item.id)
+                      return (
+                        <div key={`${item.kind}-${item.id}`} className="row selected review-edit">
+                          <ActionEditForm s={item.s} pending={false} onSave={(r) => saveEdit(item, r)} onCancel={() => setEditing(null)} />
+                        </div>
+                      );
                     return (
                       <div key={`${item.kind}-${item.id}`} className={`row ${i === sel ? 'selected' : ''} ${leaving.has(item.id) ? 'leaving' : ''}`} onMouseEnter={() => setSel(i)}>
                         <span className="muted review-label">{item.label}</span>
                         <ArrowRight size={14} className="faint review-arrow" />
-                        <span className="row-title review-value" title={item.kind === 'field' ? item.quote : undefined}>
+                        <span className="row-title review-value" title={item.kind !== 'edge' ? item.quote : undefined}>
                           {item.kind === 'edge' ? (
                             <Link to={`/n/${item.targetId}`}>
                               <b>{item.value}</b>
@@ -208,11 +253,23 @@ export function Review() {
                           ) : (
                             <b>{item.value}</b>
                           )}
-                          {item.kind === 'field' && item.quote && <span className="faint review-quote">{t('common.quote', { text: item.quote })}</span>}
+                          {item.kind === 'action' && (item.s.assigneeName || item.s.due) && (
+                            <span className="faint review-quote">
+                              {item.s.assigneeName}
+                              {item.s.assigneeName && item.s.due ? ' · ' : ''}
+                              {item.s.due && <DueChip iso={item.s.due} kind="other" />}
+                            </span>
+                          )}
+                          {item.kind !== 'edge' && item.quote && <span className="faint review-quote">{t('common.quote', { text: item.quote })}</span>}
                         </span>
                         <span className="row-meta" title={confidenceLabel(item.confidence)}>
                           {originLabel(item.origin)}
                         </span>
+                        {item.kind === 'action' && (
+                          <button className="icon-btn" title={t('meeting.actions.edit')} aria-label={t('meeting.actions.edit')} onClick={() => setEditing(item.id)}>
+                            <Pencil />
+                          </button>
+                        )}
                         <button className="icon-btn ok" title={t('review.confirmKey')} aria-label={t('review.confirmKey')} onClick={() => decide([item], true)}>
                           <Check />
                         </button>

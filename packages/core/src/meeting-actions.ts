@@ -51,6 +51,24 @@ const plus = (ref: string, days: number) => {
 /** Monday-based weekday offset: Monday 0 … Sunday 6. */
 const mondayIndex = (ref: string) => (day(ref).getUTCDay() + 6) % 7;
 
+/** Fallback zone when neither the person nor the tenant has one. */
+export const DEFAULT_TIMEZONE = 'Europe/Berlin';
+
+export function validTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The calendar day (YYYY-MM-DD) an instant falls on in a time zone: 00:30 in Berlin is still that day. */
+export function localDay(at: Date, timeZone: string = DEFAULT_TIMEZONE): string {
+  const tz = validTimeZone(timeZone) ? timeZone : DEFAULT_TIMEZONE;
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+}
+
 /** The first due phrase in a text ("bis Freitag" → "Freitag"), or undefined. */
 export function findDuePhrase(text: string): string | undefined {
   let best: { index: number; raw: string } | undefined;

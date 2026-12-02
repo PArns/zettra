@@ -41,6 +41,8 @@ export interface SessionUser {
   superadmin: boolean;
   /** The person's language (null = follow the browser). */
   locale: 'de' | 'en' | null;
+  /** IANA zone for "bis Freitag" and "morgen" (null = the tenant's). */
+  timezone: string | null;
   /** When the person finished or put aside the setup assistant (null = show it). */
   onboardedAt: Date | null;
   /** The assistant step to resume at (null once finished). */
@@ -167,7 +169,7 @@ export async function sessionUser(ctx: AppContext, token: string | undefined): P
     return undefined;
   }
   const user = await withTenant(ctx.db, s.tenant_id, async (tx) => {
-    const u = await tx.selectFrom('app_user').select(['id', 'email', 'display_name', 'role', 'locale', 'onboarded_at', 'onboarding_step']).where('id', '=', s.user_id).executeTakeFirst();
+    const u = await tx.selectFrom('app_user').select(['id', 'email', 'display_name', 'role', 'locale', 'timezone', 'onboarded_at', 'onboarding_step']).where('id', '=', s.user_id).executeTakeFirst();
     const space = await tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirst();
     return u && space ? { u, spaceId: space.id } : undefined;
   });
@@ -187,6 +189,7 @@ export async function sessionUser(ctx: AppContext, token: string | undefined): P
     role: user.u.role,
     superadmin: s.is_superadmin === true,
     locale: user.u.locale === 'de' || user.u.locale === 'en' ? user.u.locale : null,
+    timezone: user.u.timezone,
     onboardedAt: user.u.onboarded_at,
     onboardingStep: user.u.onboarding_step,
   };
@@ -330,7 +333,7 @@ export async function setSuperadmin(ctx: AppContext, email: string, on: boolean)
 export async function updateProfile(
   ctx: AppContext,
   actor: Actor,
-  patch: { displayName?: string; locale?: 'de' | 'en' | null; onboardingStep?: string | null; onboarded?: boolean },
+  patch: { displayName?: string; locale?: 'de' | 'en' | null; timezone?: string; onboardingStep?: string | null; onboarded?: boolean },
 ): Promise<void> {
   await withTenant(ctx.db, actor.tenantId, (tx) =>
     tx
@@ -338,6 +341,7 @@ export async function updateProfile(
       .set({
         ...(patch.displayName !== undefined ? { display_name: patch.displayName } : {}),
         ...(patch.locale !== undefined ? { locale: patch.locale } : {}),
+        ...(patch.timezone !== undefined ? { timezone: patch.timezone } : {}),
         ...(patch.onboardingStep !== undefined ? { onboarding_step: patch.onboardingStep } : {}),
         ...(patch.onboarded !== undefined ? { onboarded_at: patch.onboarded ? new Date() : null } : {}),
       })

@@ -4,6 +4,8 @@ import {
   buildActionItemsPrompt,
   dedupeActionItems,
   findDuePhrase,
+  localDay,
+  validTimeZone,
   heuristicActionItems,
   noteActionItems,
   parseActionItems,
@@ -143,5 +145,17 @@ describe('dedupe and assignees', () => {
     expect(resolveAssignee('Bob', people)).toBeUndefined();
     expect(resolveAssignee('Bob Meyer', people)).toBe('b2');
     expect(resolveAssignee('Carla', people)).toBeUndefined();
+  });
+});
+
+describe('local day', () => {
+  it('counts the day in the zone, not in UTC', () => {
+    const justAfterMidnightBerlin = new Date('2026-12-03T23:30:00Z'); // 00:30 on 4 Dec in Berlin
+    expect(localDay(justAfterMidnightBerlin, 'Europe/Berlin')).toBe('2026-12-04');
+    expect(localDay(justAfterMidnightBerlin, 'America/New_York')).toBe('2026-12-03');
+    expect(localDay(justAfterMidnightBerlin)).toBe('2026-12-04'); // default Europe/Berlin
+    expect(localDay(justAfterMidnightBerlin, 'Mars/Base')).toBe('2026-12-04'); // unknown → default
+    expect(validTimeZone('Europe/Berlin')).toBe(true);
+    expect(validTimeZone('nope')).toBe(false);
   });
 });
