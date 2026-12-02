@@ -79,6 +79,16 @@ export interface AppUserTable {
   daily_brief: Generated<boolean>;
 }
 
+/** A task's Kanban column and place (migration 0031). */
+export interface TaskBoardTable {
+  node_id: string;
+  tenant_id: string;
+  status: 'backlog' | 'todo' | 'doing';
+  rank: string;
+  origin: Generated<'user' | 'agent'>;
+  updated_at: DefaultTimestamp;
+}
+
 export interface NodeUserStateTable {
   tenant_id: string;
   user_id: string;
@@ -439,4 +449,5 @@ export interface DB {
   user_usage: UserUsageTable;
   mcp_token: McpTokenTable;
   action_item: ActionItemTable;
+  task_board: TaskBoardTable;
 }

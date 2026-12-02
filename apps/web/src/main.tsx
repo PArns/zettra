@@ -18,6 +18,7 @@ import { DebugPage } from './pages/DebugPage';
 import { Inbox } from './pages/Inbox';
 import { Insights } from './pages/Insights';
 import { CalendarPage } from './pages/CalendarPage';
+import { BoardPage } from './pages/BoardPage';
 import { MapPage } from './pages/MapPage';
 import { CasesPage } from './pages/CasesPage';
 import { CasePage } from './pages/CasePage';
@@ -102,6 +103,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/debug" element={<DebugPage />} />
               <Route path="/insights" element={<Insights />} />
               <Route path="/calendar" element={<CalendarPage />} />
+              <Route path="/board" element={<BoardPage />} />
               <Route path="/map" element={<FeatureGate feature="map"><MapPage /></FeatureGate>} />
               <Route path="/cases" element={<FeatureGate feature="cases"><CasesPage /></FeatureGate>} />
               <Route path="/case/:id" element={<FeatureGate feature="cases"><CasePage /></FeatureGate>} />

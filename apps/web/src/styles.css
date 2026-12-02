@@ -2975,6 +2975,66 @@ textarea.title-input { min-height: max(36px, 1.15em); }
   .q-count { margin-left: 0; flex-basis: 100%; min-height: 0; }
 }
 
+/* ===================================================================== Board (Kanban)
+   Four glass columns, cards as raised rows inside. A drag highlights the column under the pointer
+   (.drop-over, blue like every drop target) and shows a thin line where the card will land; the
+   line has no height, so nothing below it jumps. Phones scroll the columns sideways with snap. */
+.page.kb-page { max-width: 1440px; }
+.kb-mine { --kc: var(--blue); }
+.kb-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 18px; }
+.kb-search { flex: 1 1 220px; max-width: 340px; }
+.kb-toolbar select.field { max-width: 220px; }
+.kb-board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.kb-col { --kc: var(--ink-3); display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 10px 10px; }
+.kb-col.s-todo { --kc: var(--blue); }
+.kb-col.s-doing { --kc: var(--amber); }
+.kb-col.s-done { --kc: var(--green); }
+.kb-col-head { display: flex; align-items: center; gap: 8px; margin: 0; padding: 2px 6px 4px; font-size: 13px; font-weight: 650; letter-spacing: 0; text-transform: none; color: var(--ink); }
+.kb-col-head i { width: 9px; height: 9px; border-radius: 50%; background: var(--kc); box-shadow: 0 0 6px var(--kc); }
+.kb-col-head b { font-weight: 650; opacity: 0.55; font-variant-numeric: tabular-nums; }
+.kb-list { display: flex; flex-direction: column; gap: 8px; min-height: 44px; }
+.kb-slot { position: relative; }
+.kb-card {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 6px 10px 12px; border-radius: var(--r-lg); cursor: grab;
+  background: var(--glass-hi); box-shadow: inset 0 0 0 1px var(--line-soft), 0 1px 2px oklch(0.3 0.05 245 / 0.06);
+  transition: box-shadow 0.15s, opacity 0.15s, transform 0.15s;
+}
+.kb-card:hover { box-shadow: inset 0 0 0 1px var(--blue-line), var(--shadow-1); }
+.kb-card:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.kb-card.is-dragging { opacity: 0.4; }
+.kb-card.is-pending { opacity: 0.65; cursor: default; }
+.kb-card.is-done .kb-title { color: var(--ink-3); text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--ink-3) 50%, transparent); }
+.kb-card-head { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+.kb-title { flex: 1; min-width: 0; padding-top: 5px; font-size: 14px; font-weight: 560; line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; }
+a.kb-title:hover { color: var(--blue-ink); }
+.kb-card-head .icon-btn { width: 30px; height: 30px; min-width: 30px; opacity: 0.55; transition: opacity 0.15s; }
+.kb-card:hover .kb-card-head .icon-btn, .kb-card:focus-within .kb-card-head .icon-btn, .kb-card-head .icon-btn[aria-expanded='true'] { opacity: 1; }
+.kb-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+/* Labels, not buttons: small chips that clip long names instead of widening the card. */
+.kb-meta .chip-tone { display: inline-block; min-height: 0; height: 22px; line-height: 20px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.kb-meta .due { padding: 0 9px; height: 22px; }
+.kb-person { background: color-mix(in oklab, var(--rose) 13%, transparent); color: var(--rose); }
+.kb-machine { border: 1px dashed var(--aqua-ink) !important; background: var(--aqua-soft); color: var(--aqua-ink); }
+.kb-insert { position: absolute; left: 4px; right: 4px; top: -5px; height: 0; border-top: 2px solid var(--blue); border-radius: 2px; box-shadow: 0 0 6px var(--blue); pointer-events: none; }
+.kb-insert.after { top: auto; bottom: -5px; }
+.kb-empty { padding: 12px 6px; font-size: 13px; color: var(--ink-3); text-align: center; border: 1.5px dashed var(--line-soft); border-radius: var(--r-lg); }
+.kb-add { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-md); background: none; color: var(--ink-3); font: inherit; font-size: 13px; font-weight: 580; cursor: pointer; transition: color 0.15s, background-color 0.15s; }
+.kb-add:hover { color: var(--ink); background: var(--hover); }
+.kb-add svg { width: 15px; height: 15px; }
+.kb-new { width: 100%; }
+.kb-more { padding: 0 8px; font-size: 13px; color: var(--ink-3); }
+.kb-board.dragging .kb-col { outline: 1.5px dashed var(--blue-line); outline-offset: 2px; }
+@media (max-width: 860px) {
+  .kb-board {
+    grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: min(84vw, 340px);
+    overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
+    margin: 0 -16px; padding: 2px 16px 12px; scroll-padding: 0 16px;
+  }
+  .kb-col { scroll-snap-align: start; }
+  .kb-search { max-width: none; }
+  .kb-toolbar select.field { flex: 1 1 140px; max-width: none; }
+}
+
 /* ===================================================================== Surface glow
    Boxes and dialogs are not plain: one soft radial light sits in a fixed corner of each surface,
    stacked over the fill under the grain. Pure background-image: no DOM, no layout, no animation;

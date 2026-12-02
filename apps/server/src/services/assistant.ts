@@ -10,6 +10,7 @@ import { upcomingEvents } from '../connectors/calendar.js';
 import { importantMails } from './dashboard.js';
 import { checkMeetingTodo } from './meetings.js';
 import { checkPageTodo } from './pages.js';
+import { placeOnBoard, type BoardStatus, type OpenStatus } from './board.js';
 
 /**
  * Zia: the proactive layer on top of the graph — what needs attention, what it costs, what
@@ -122,7 +123,7 @@ export async function updateTask(
   ctx: AppContext,
   actor: Actor,
   id: string,
-  patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number; title?: string; due?: string | null },
+  input: { done?: boolean; dismissed?: boolean; snoozeDays?: number; title?: string; due?: string | null; status?: BoardStatus; rank?: string },
   opts: { agent?: boolean } = {},
 ): Promise<boolean> {
   return withTenant(ctx.db, actor, async (tx) => {
@@ -132,6 +133,14 @@ export async function updateTask(
     // Zia's tasks stay the person's decision (invariant 13: no shortcut past the review).
     if (opts.agent && (t.source !== 'agent' || t.owner_id !== (actor.userId || null))) return false;
     const props = { ...(t.props as Record<string, unknown>) };
+    // A board move: "Erledigt" is done; an open column re-opens a done task and places it.
+    const patch = { ...input };
+    if (input.status === 'done') {
+      if (!props.done) patch.done = true;
+    } else if (input.status) {
+      if (!(await placeOnBoard(tx, actor, id, input.status as OpenStatus, input.rank, opts.agent ? 'agent' : 'user'))) return false;
+      if (props.done) patch.done = false;
+    }
     if (patch.done !== undefined) {
       props.done = patch.done;
       props.doneAt = patch.done ? new Date().toISOString() : null;
@@ -192,7 +201,11 @@ export async function updateTask(
 export async function createTask(
   ctx: AppContext,
   actor: Actor,
-  input: { title: string; due?: string | undefined; forNode?: string | undefined; kind?: string | undefined; origin: 'user' | 'agent'; agent?: string | undefined },
+  input: {
+    title: string; due?: string | undefined; forNode?: string | undefined; kind?: string | undefined; origin: 'user' | 'agent'; agent?: string | undefined;
+    /** Created straight into a board column (at `rank`). */
+    status?: OpenStatus | undefined; rank?: string | undefined;
+  },
 ): Promise<string | undefined> {
   return withTenant(ctx.db, actor, async (tx) => {
     if (input.forNode) {
@@ -231,6 +244,7 @@ export async function createTask(
         )
         .execute();
     }
+    if (input.status) await placeOnBoard(tx, actor, id, input.status, input.rank, input.origin);
     return id;
   });
 }

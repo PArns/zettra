@@ -39,7 +39,7 @@ import {
   setupRequired,
   type SessionUser,
 } from '../services/auth.js';
-import { builtinTitle, EDGE_KINDS, noteTitle, FIELD_TYPES, KEY_RE, fmtDay, guessMemoryKind, MAIL_CLASSES, resolveLocale, validTimeZone, type Locale, type PageDoc } from '@zettra/core';
+import { builtinTitle, EDGE_KINDS, noteTitle, FIELD_TYPES, KEY_RE, fmtDay, guessMemoryKind, MAIL_CLASSES, RANK_RE, resolveLocale, validTimeZone, type Locale, type PageDoc } from '@zettra/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { getConnInfo } from '@hono/node-server/conninfo';
@@ -114,9 +114,12 @@ import {
   setDomain,
   updateDomainRules,
 } from '../services/domains.js';
+import { boardTasks, BOARD_STATUSES } from '../services/board.js';
 import { attention, brief, reminderPrefs, setReminderPrefs, cancellationDraft, contracts, createTask, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../services/assistant.js';
 
 const uuid = z.string().uuid();
+/** A board position key (packages/core rank.ts). */
+const rank = z.string().regex(RANK_RE);
 const OAUTH_COOKIE = 'zettra_oauth';
 
 /** Routes behind a group feature (services/groups.ts); one table instead of a check per handler. */
@@ -469,8 +472,18 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
   /** A task the user creates by hand, e.g. from a mail on the dashboard. */
   app.post('/api/tasks', async (c) => {
-    const input = parse(z.object({ title: z.string().trim().min(1).max(300), due: z.iso.date().optional(), forNode: uuid.optional() }), await c.req.json());
-    const id = await createTask(ctx, actor, { title: input.title, due: input.due, forNode: input.forNode, origin: 'user' });
+    const input = parse(
+      z.object({
+        title: z.string().trim().min(1).max(300),
+        due: z.iso.date().optional(),
+        forNode: uuid.optional(),
+        // Created straight into a board column.
+        status: z.enum(['backlog', 'todo', 'doing']).optional(),
+        rank: rank.optional(),
+      }),
+      await c.req.json(),
+    );
+    const id = await createTask(ctx, actor, { title: input.title, due: input.due, forNode: input.forNode, origin: 'user', status: input.status, rank: input.rank });
     if (!id) throw new HttpError(404, 'node not found');
     return c.json({ id }, 201);
   });
@@ -480,6 +493,10 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const about = q.for ? { nodeId: q.for, linked: q.scope === 'linked' } : undefined;
     return c.json(await openTasks(ctx, actor, undefined, await domainOf(c.req.query('domain')), loc(c), undefined, about));
   });
+  /** The Kanban board: open tasks by column and place, plus the recently done (`done=all`: every done one). */
+  app.get('/api/board', async (c) =>
+    c.json(await boardTasks(ctx, actor, { doneDays: c.req.query('done') === 'all' ? null : 14, domainId: await domainOf(c.req.query('domain')), locale: loc(c) })),
+  );
   app.patch('/api/tasks/:id', async (c) => {
     const id = parse(uuid, c.req.param('id'));
     const patch = parse(
@@ -489,10 +506,14 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
         snoozeDays: z.number().int().min(1).max(365).optional(),
         title: z.string().max(300).optional(),
         due: z.iso.date().nullable().optional(),
+        status: z.enum(BOARD_STATUSES).optional(),
+        rank: rank.optional(),
       }),
       await c.req.json(),
     );
     const clean = {
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.rank !== undefined ? { rank: patch.rank } : {}),
       ...(patch.done !== undefined ? { done: patch.done } : {}),
       ...(patch.dismissed !== undefined ? { dismissed: patch.dismissed } : {}),
       ...(patch.snoozeDays !== undefined ? { snoozeDays: patch.snoozeDays } : {}),

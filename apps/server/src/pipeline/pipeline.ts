@@ -243,7 +243,8 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
         .where('kind', 'in', ['about_topic', 'tagged_with', 'mentions', 'related', 'in_domain', 'same_entity', 'invoice_for', 'follows_up', 'notes_of', 'has_supertag'])
         .execute();
       await sql`delete from node t where t.type = 'task' and t.source = 'action' and t.source_ref like ${`${nodeId}:%`}
-                and coalesce((t.props->>'done')::boolean, false) = false and coalesce((t.props->>'userEdited')::boolean, false) = false`.execute(tx);
+                and coalesce((t.props->>'done')::boolean, false) = false and coalesce((t.props->>'userEdited')::boolean, false) = false
+                and not exists (select 1 from task_board b where b.node_id = t.id)`.execute(tx);
       // Spam still gets its subject and date, so it can be recognised in the spam folder.
       const out = mailOutput ?? {};
       await tx

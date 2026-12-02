@@ -627,6 +627,23 @@ export interface CalendarRange {
   documents: CalDocument[];
 }
 
+export type BoardStatus = 'backlog' | 'todo' | 'doing' | 'done';
+/** A Kanban card: a task node in its column (GET /api/board). */
+export interface BoardCard {
+  id: string;
+  title: string;
+  kind: string;
+  status: BoardStatus;
+  /** Fractional position key within the column (@zettra/core/rank). */
+  rank: string;
+  due: string | null;
+  doneAt: string | null;
+  assignee: { id: string | null; title: string } | null;
+  case: { id: string; title: string | null } | null;
+  machine: 'zia' | 'agent' | null;
+  mine: boolean;
+}
+
 export type CaseStatus = 'open' | 'waiting' | 'closed';
 export interface CaseSummary {
   id: string;
@@ -735,9 +752,12 @@ export const api = {
   brief: (domain?: string) => request<{ text: string; lines: string[] }>(`/api/brief?${dq(domain)}`),
   ask: (question: string, domain?: string) =>
     request<AskResult>('/api/ask', { method: 'POST', ...jsonBody({ question, ...(domain && domain !== 'all' ? { domain } : {}) }) }),
-  updateTask: (id: string, patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number; due?: string | null }) =>
+  updateTask: (id: string, patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number; due?: string | null; status?: BoardStatus; rank?: string }) =>
     request<{ ok: true }>(`/api/tasks/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
-  createTask: (input: { title: string; due?: string; forNode?: string }) => request<{ id: string }>('/api/tasks', { method: 'POST', ...jsonBody(input) }),
+  createTask: (input: { title: string; due?: string; forNode?: string; status?: Exclude<BoardStatus, 'done'>; rank?: string }) =>
+    request<{ id: string }>('/api/tasks', { method: 'POST', ...jsonBody(input) }),
+  board: (allDone: boolean, domain?: string) =>
+    request<{ cards: BoardCard[]; hiddenDone: number }>(`/api/board?${allDone ? 'done=all&' : ''}${dq(domain)}`),
   notes: (domain?: string) => request<RecentItem[]>(`/api/notes${domain && domain !== 'all' ? `?domain=${encodeURIComponent(domain)}` : ''}`),
   recent: (domain?: string) => request<RecentItem[]>(`/api/recent${domain && domain !== 'all' ? `?domain=${encodeURIComponent(domain)}` : ''}`),
   setNodeState: (id: string, patch: { seen?: boolean; done?: boolean; pinned?: boolean }) => request<{ ok: true }>(`/api/nodes/${id}/state`, { method: 'PUT', ...jsonBody(patch) }),

@@ -512,11 +512,12 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
         due: z.iso.date().optional().describe('YYYY-MM-DD'),
         forNode: z.string().uuid().optional(),
         kind: z.enum(['todo', 'pay', 'reply', 'appointment', 'cancel']).optional(),
+        status: z.enum(['backlog', 'todo', 'doing']).optional().describe('Board column (default todo)'),
         agent: z.string().max(60).optional(),
       },
     },
-    async ({ title, due, forNode, kind, agent }) => {
-      const result = await createTask(ctx, actor, { title, due, forNode, kind, origin: 'agent', agent });
+    async ({ title, due, forNode, kind, status, agent }) => {
+      const result = await createTask(ctx, actor, { title, due, forNode, kind, origin: 'agent', agent, status });
       return result ? text({ taskId: result }) : { ...text('forNode not found'), isError: true };
     },
   );
@@ -525,17 +526,20 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
     'update_task',
     {
       title: 'Update a task',
-      description: 'Mark done / re-open, dismiss as not needed, snooze by N days, or rename a task. Only tasks an agent created (create_task); the user decides on their own tasks and on Zia’s.',
+      description:
+        'Mark done / re-open, move to a board column (status), dismiss as not needed, snooze by N days, or rename a task. ' +
+        'Only tasks an agent created (create_task); a board column the user chose is never overridden, and the user decides on their own tasks and on Zia’s.',
       inputSchema: {
         id: z.string().uuid(),
         done: z.boolean().optional(),
+        status: z.enum(['backlog', 'todo', 'doing', 'done']).optional(),
         dismissed: z.literal(true).optional(),
         snoozeDays: z.number().int().min(1).max(365).optional(),
         title: z.string().min(2).max(300).optional(),
       },
     },
-    async ({ id, done, dismissed, snoozeDays, title }) => {
-      const patch = { ...(done !== undefined ? { done } : {}), ...(dismissed ? { dismissed } : {}), ...(snoozeDays ? { snoozeDays } : {}), ...(title ? { title } : {}) };
+    async ({ id, done, status, dismissed, snoozeDays, title }) => {
+      const patch = { ...(done !== undefined ? { done } : {}), ...(status ? { status } : {}), ...(dismissed ? { dismissed } : {}), ...(snoozeDays ? { snoozeDays } : {}), ...(title ? { title } : {}) };
       if (!Object.keys(patch).length) return { ...text('nothing to change'), isError: true };
       return (await updateTask(ctx, actor, id, patch, { agent: true })) ? text('ok') : { ...text('task not found or not created by an agent'), isError: true };
     },
