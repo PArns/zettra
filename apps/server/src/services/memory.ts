@@ -131,7 +131,7 @@ export async function remember(
  * The memories that matter for a question: relevant ones (full text + trigram + vector, fused)
  * plus pinned ones, best first, within `budget` characters. Rejected memories never come back.
  */
-export async function recall(ctx: AppContext, actor: Actor, query: string, opts: { limit?: number; budget?: number; subjectId?: string } = {}): Promise<Memory[]> {
+export async function recall(ctx: AppContext, actor: Actor, query: string, opts: { limit?: number; budget?: number; subjectId?: string; confirmedOnly?: boolean } = {}): Promise<Memory[]> {
   const limit = opts.limit ?? 8;
   const budget = opts.budget ?? 1500;
   // Key terms joined with OR — a question rarely repeats a memory's exact words.
@@ -139,7 +139,12 @@ export async function recall(ctx: AppContext, actor: Actor, query: string, opts:
   const q = terms.length ? terms.join(' or ') : query.trim();
   const vector = query.trim() ? await embedOne(ctx, query.trim()) : null;
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
-    const base = (tx: Tx) => tx.selectFrom('zia_memory').select([...COLUMNS]).where('review', '<>', 'rejected').where(visibleTo(actor));
+    const base = (tx: Tx) =>
+      tx
+        .selectFrom('zia_memory')
+        .select([...COLUMNS])
+        .where('review', opts.confirmedOnly ? '=' : '<>', opts.confirmedOnly ? 'confirmed' : 'rejected')
+        .where(visibleTo(actor));
     const lists: Record<string, Array<{ id: string }>> = {};
     if (q) {
       lists.fts = await base(tx)

@@ -71,7 +71,7 @@ export async function nodeMeta(tx: Tx, ids: string[]): Promise<Map<string, NodeM
         case: r.case_id ? { id: r.case_id, title: r.case_title } : null,
         thumb:
           !!r.blob_sha256 &&
-          (r.security === 'clean' || r.security === 'unscanned') &&
+          r.security === 'clean' &&
           (THUMB_KINDS.has(r.content_kind ?? '') || /^(application\/pdf|image\/)/.test(r.mime ?? '')),
       },
     ]),

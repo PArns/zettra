@@ -1108,6 +1108,7 @@ export const en: Messages = {
     domains: {
       say: 'I keep the areas of your life apart, so you can filter everything by area later.',
       title: 'Which areas do you have?',
+      ownerOnly: 'An owner of the account sets up the areas. You can skip this step.',
     },
     about: {
       say: 'A few basics help me file letters correctly. I only remember what you enter here.',

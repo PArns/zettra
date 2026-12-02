@@ -48,7 +48,7 @@ export async function getNode(ctx: AppContext, actor: Actor, id: string) {
 
     // What a chip for the other end needs: its kind, security state and whether a thumbnail exists.
     const otherMeta = sql`n.content_kind as other_kind, n.security as other_security,
-      coalesce(n.blob_sha256 is not null and n.security in ('clean', 'unscanned')
+      coalesce(n.blob_sha256 is not null and n.security = 'clean'
        and (n.content_kind in ('pdf', 'image', 'scan') or n.mime like 'image/%' or n.mime = 'application/pdf'), false) as other_thumb`;
     const edges = await sql<{
       id: string;

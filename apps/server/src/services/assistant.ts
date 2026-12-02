@@ -99,10 +99,14 @@ export async function updateTask(
   actor: Actor,
   id: string,
   patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number; title?: string; due?: string | null },
+  opts: { agent?: boolean } = {},
 ): Promise<boolean> {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
-    const t = await tx.selectFrom('node').select(['props', 'title', 'source', 'source_ref']).where('id', '=', id).where('type', '=', 'task').executeTakeFirst();
+    const t = await tx.selectFrom('node').select(['props', 'title', 'source', 'source_ref', 'owner_id']).where('id', '=', id).where('type', '=', 'task').executeTakeFirst();
     if (!t) return false;
+    // An agent (MCP) only changes tasks an agent created for this person; the person's own and
+    // Zia's tasks stay the person's decision (invariant 13: no shortcut past the review).
+    if (opts.agent && (t.source !== 'agent' || t.owner_id !== (actor.userId || null))) return false;
     const props = { ...(t.props as Record<string, unknown>) };
     if (patch.done !== undefined) {
       props.done = patch.done;

@@ -136,7 +136,7 @@ const loc = (c: { req: { header: (name: string) => string | undefined }; get?: (
 
 class HttpError extends Error {
   constructor(
-    readonly status: 400 | 403 | 404 | 413,
+    readonly status: 400 | 403 | 404 | 409 | 413,
     message: string,
   ) {
     super(message);
@@ -639,18 +639,24 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
   app.get('/api/domains/suggestions', async (c) => c.json(await learningSuggestions(ctx, actor)));
   app.post('/api/domains/choose', async (c) => {
+    admin(c);
     const input = parse(z.object({ keys: z.array(z.string().max(60)).max(20), newTitles: z.array(z.string().min(1).max(40)).max(10).default([]) }), await c.req.json());
     return c.json(await chooseDomains(ctx, actor, input.keys, input.newTitles));
   });
   app.post('/api/domains/learn', async (c) => {
+    admin(c);
     const input = parse(
       z.object({ assignments: z.array(z.object({ kind: z.enum(['email_domain', 'org', 'person', 'tag']), ref: z.string().max(200), domain: z.string().max(60) })).max(500) }),
       await c.req.json(),
     );
     return c.json(await applyLearning(ctx, actor, input.assignments));
   });
-  app.post('/api/domains/reclassify', async (c) => c.json(await reclassifyAll(ctx, actor)));
+  app.post('/api/domains/reclassify', async (c) => {
+    admin(c);
+    return c.json(await reclassifyAll(ctx, actor));
+  });
   app.patch('/api/domains/:key/rules', async (c) => {
+    admin(c);
     const rules = parse(
       z.object({ emailDomains: z.array(z.string().max(200)).max(200).optional(), keywords: z.array(z.string().max(100)).max(200).optional(), entities: z.array(uuid).max(500).optional() }),
       await c.req.json(),
@@ -681,6 +687,19 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   const operator = (c: { get: (k: 'user') => SessionUser | undefined }) => {
     if (authOn && !c.get('user')?.superadmin) throw new HttpError(403, 'only a super admin can change this');
   };
+  /** Tenant-wide settings and other people's files: owners (and super admins); everyone without login. */
+  const isAdmin = (c: { get: (k: 'user') => SessionUser | undefined }) => !authOn || c.get('user')?.role === 'owner' || !!c.get('user')?.superadmin;
+  const admin = (c: { get: (k: 'user') => SessionUser | undefined }) => {
+    if (!isAdmin(c)) throw new HttpError(403, 'only an owner can change this');
+  };
+  /** A file's own person or an owner may change its processing; the node must exist. */
+  const ownFileOrAdmin = async (c: { get: (k: 'user') => SessionUser | undefined }, id: string) => {
+    const node = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['owner_id', 'security']).where('id', '=', id).executeTakeFirst());
+    if (!node) throw new HttpError(404, 'node not found');
+    if (node.owner_id && node.owner_id !== actor.userId && !isAdmin(c)) throw new HttpError(403, 'only its owner or an owner of the account can change this file');
+    return node;
+  };
+
   /** Where Zia's language model runs and the tenant's privacy policy (read-only for everyone). */
   app.get('/api/ai', (c) =>
     c.json({
@@ -872,6 +891,8 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
 
   app.post('/api/nodes/:id/reprocess', async (c) => {
     const id = parse(uuid, c.req.param('id'));
+    // A blocked file is re-checked through the quarantine (rescan), with its rules — never here.
+    if ((await ownFileOrAdmin(c, id)).security === 'quarantined') throw new HttpError(409, 'file is quarantined — use the quarantine rescan');
     await reprocess(ctx, actor, id);
     return c.json({ ok: true }, 202);
   });
@@ -935,6 +956,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   app.post('/api/nodes/:id/security', async (c) => {
     const id = parse(uuid, c.req.param('id'));
     const input = parse(z.object({ action: z.enum(['release', 'quarantine']) }), await c.req.json());
+    await ownFileOrAdmin(c, id);
     const ok = await withTenant(ctx.db, actor.tenantId, async (tx) => {
       const node = await tx.selectFrom('node').select(['security', 'blob_sha256', 'props']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
       if (!node?.blob_sha256) return false;
@@ -1033,7 +1055,10 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const input = parse(z.object({ title: z.string().min(1).max(200), nodeIds: z.array(uuid).max(200).default([]) }), await c.req.json());
     return c.json({ id: await createCase(ctx, actor, input.title, input.nodeIds) }, 201);
   });
-  app.post('/api/cases/rebuild', async (c) => c.json({ cases: await rebuildCases(ctx, actor) }));
+  app.post('/api/cases/rebuild', async (c) => {
+    admin(c);
+    return c.json({ cases: await rebuildCases(ctx, actor) });
+  });
   // Suggestions (nothing is written until the user accepts).
   app.get('/api/cases/suggest', async (c) => {
     const q = parse(z.object({ title: z.string().min(2).max(200) }), c.req.query());
@@ -1101,6 +1126,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({ ok: true });
   });
   app.delete('/api/supertags/:id', async (c) => {
+    admin(c);
     await deleteSupertag(ctx, actor, parse(uuid, c.req.param('id')));
     return c.json({ ok: true });
   });
@@ -1328,21 +1354,23 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   app.delete('/api/people/:id/voiceprint', async (c) => c.json({ deleted: await deleteVoiceprint(ctx, actor, parse(uuid, c.req.param('id'))) }));
   app.get('/api/settings/meetings', async (c) => c.json(await meetingSettings(ctx, actor)));
   app.put('/api/settings/meetings', async (c) => {
+    admin(c);
     const input = parse(z.object({ speakerRecognition: z.boolean() }), await c.req.json());
     await setSpeakerRecognition(ctx, actor, input.speakerRecognition);
     return c.json(await meetingSettings(ctx, actor));
   });
 
   // ---- Debug -----------------------------------------------------------------------------
-  app.get('/api/debug/jobs', async (c) => c.json(await recentJobs(ctx, actor)));
+  // Debug views list the whole tenant's jobs and model runs: owners only.
+  app.get('/api/debug/jobs', async (c) => {
+    admin(c);
+    return c.json(await recentJobs(ctx, actor));
+  });
 
-  app.get('/api/debug/model-runs', async (c) =>
-    c.json(
-      await withTenant(ctx.db, actor.tenantId, (tx) =>
-        tx.selectFrom('model_run').selectAll().orderBy('created_at', 'desc').limit(100).execute(),
-      ),
-    ),
-  );
+  app.get('/api/debug/model-runs', async (c) => {
+    admin(c);
+    return c.json(await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('model_run').selectAll().orderBy('created_at', 'desc').limit(100).execute()));
+  });
 
   return app;
 }

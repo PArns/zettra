@@ -183,12 +183,12 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
     'complete_task',
     {
       title: 'Complete a task',
-      description: 'Mark a task as done (or not needed).',
+      description: 'Mark a task as done (or not needed). Only tasks an agent created (create_task) can be changed; the user decides on their own tasks and on Zia’s.',
       inputSchema: { id: z.string().uuid(), notNeeded: z.boolean().optional() },
     },
     async ({ id, notNeeded }) => {
-      const ok = await updateTask(ctx, actor, id, notNeeded ? { dismissed: true } : { done: true });
-      return ok ? text('ok') : { ...text('task not found'), isError: true };
+      const ok = await updateTask(ctx, actor, id, notNeeded ? { dismissed: true } : { done: true }, { agent: true });
+      return ok ? text('ok') : { ...text('task not found or not created by an agent'), isError: true };
     },
   );
 
@@ -525,7 +525,7 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
     'update_task',
     {
       title: 'Update a task',
-      description: 'Mark done / re-open, dismiss as not needed, snooze by N days, or rename a task.',
+      description: 'Mark done / re-open, dismiss as not needed, snooze by N days, or rename a task. Only tasks an agent created (create_task); the user decides on their own tasks and on Zia’s.',
       inputSchema: {
         id: z.string().uuid(),
         done: z.boolean().optional(),
@@ -537,7 +537,7 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
     async ({ id, done, dismissed, snoozeDays, title }) => {
       const patch = { ...(done !== undefined ? { done } : {}), ...(dismissed ? { dismissed } : {}), ...(snoozeDays ? { snoozeDays } : {}), ...(title ? { title } : {}) };
       if (!Object.keys(patch).length) return { ...text('nothing to change'), isError: true };
-      return (await updateTask(ctx, actor, id, patch)) ? text('ok') : { ...text('task not found'), isError: true };
+      return (await updateTask(ctx, actor, id, patch, { agent: true })) ? text('ok') : { ...text('task not found or not created by an agent'), isError: true };
     },
   );
 

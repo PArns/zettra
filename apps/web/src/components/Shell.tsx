@@ -181,6 +181,8 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [location.pathname, topics.isPending]);
   const isZia = location.pathname === '/';
   const isOperator = !auth.data?.authEnabled || !!auth.data?.user?.superadmin || new URLSearchParams(location.search).has('debug');
+  /** Tenant-wide settings (life domains) are an owner's: the server refuses them to members. */
+  const isOwner = !auth.data?.authEnabled || auth.data?.user?.role === 'owner' || !!auth.data?.user?.superadmin;
   const settingsActive = ['/connections', '/debug', '/admin'].includes(location.pathname);
   const [settingsOpen, setSettingsOpen] = useState(settingsActive);
   const quarantined = useQuery({ queryKey: ['quarantine-count'], queryFn: api.quarantineCount, staleTime: 60_000, refetchInterval: 120_000 }).data?.count ?? 0;
@@ -321,9 +323,11 @@ export function Shell({ children }: { children: ReactNode }) {
                     <Plug /> <span className="label">{t('nav.connections')}</span>
                   </NavLink>
                 )}
-                <button type="button" className="nav-item" onClick={() => { setDrawer(false); setShowOnboarding(true); }}>
-                  <Layers /> <span className="label">{t('nav.domainsSetup')}</span>
-                </button>
+                {isOwner && (
+                  <button type="button" className="nav-item" onClick={() => { setDrawer(false); setShowOnboarding(true); }}>
+                    <Layers /> <span className="label">{t('nav.domainsSetup')}</span>
+                  </button>
+                )}
                 {/* Also the way back into the assistant when login is off (no account dialog then). */}
                 <button type="button" className="nav-item" onClick={() => { setDrawer(false); openSetupAssistant(); }}>
                   <WandSparkles /> <span className="label">{t('nav.setupAssistant')}</span>

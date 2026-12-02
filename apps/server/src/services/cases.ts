@@ -362,7 +362,7 @@ export async function getCase(ctx: AppContext, actor: Actor, id: string, locale:
     const timeline = (
       await sql<{ id: string; type: string; title: string | null; summary: string | null; occurred_at: Date | null; edge_id: string; review: string; origin: string; mail_class: string | null; thumb: boolean }>`
         select m.id, m.type, m.title, m.summary, m.occurred_at, e.id as edge_id, e.review, e.origin, m.mail_class,
-               (m.blob_sha256 is not null and m.security in ('clean', 'unscanned')
+               (m.blob_sha256 is not null and m.security = 'clean'
                 and (m.content_kind in ('pdf', 'image', 'scan') or m.mime like 'image/%' or m.mime = 'application/pdf')) as thumb
         from edge e join node m on m.id = e.src and m.deleted_at is null
         where e.dst = ${id} and e.kind = 'in_case' and e.review <> 'rejected'

@@ -1112,6 +1112,7 @@ export const de = {
     domains: {
       say: 'Ich halte deine Lebensbereiche auseinander. So kannst du später alles pro Bereich filtern.',
       title: 'Welche Bereiche hast du?',
+      ownerOnly: 'Die Lebensbereiche legt ein Owner des Kontos fest. Du kannst diesen Schritt überspringen.',
     },
     about: {
       say: 'Ein paar Eckdaten helfen mir, Briefe richtig zuzuordnen. Ich merke mir nur, was du hier einträgst.',
