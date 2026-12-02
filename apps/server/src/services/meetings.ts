@@ -1,4 +1,4 @@
-import { alignMarks, localDay, matchVoice, noteActionItems, parseDuePhrase, updateVoiceprint } from '@zettra/core';
+import { alignMarks, localDay, matchVoice, noteActionItems, parseDuePhrase, setNoteTodo, updateVoiceprint } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
@@ -108,6 +108,24 @@ export async function deleteMarks(ctx: AppContext, actor: Actor, noteId: string,
     }
     return r.length;
   });
+}
+
+/**
+ * A meeting to-do finished or reopened elsewhere ticks its box in the typed paragraph it came from
+ * (only that line changes; the paragraph row is locked while it is rewritten).
+ */
+export async function checkMeetingTodo(ctx: AppContext, tx: Tx, actor: Actor, noteId: string, key: string, checked: boolean): Promise<boolean> {
+  const marks = await tx.selectFrom('note_mark').select(['id', 'payload']).where('note_id', '=', noteId).where('kind', '=', 'text').orderBy('t').orderBy('created_at').forUpdate().execute();
+  for (const m of marks) {
+    const payload = m.payload as { text?: string };
+    const text = setNoteTodo(String(payload.text ?? ''), key, checked);
+    if (text === undefined) continue;
+    await tx.updateTable('note_mark').set({ payload: json({ ...payload, text }) }).where('id', '=', m.id).execute();
+    await syncMeetingTodos(tx, actor, noteId);
+    await ctx.queue.enqueuePipeline(tx, { tenantId: actor.tenantId, nodeId: noteId });
+    return true;
+  }
+  return false;
 }
 
 /** The typed paragraphs of a meeting note, in time order — its searchable text. */

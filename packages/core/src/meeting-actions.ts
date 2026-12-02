@@ -175,6 +175,28 @@ export function noteActionItems(text: string): NoteActionItem[] {
   return [...out.values()];
 }
 
+/**
+ * Ticks or unticks the to-do `key` (its text, lower-cased — the key a task keeps of it) in a typed
+ * paragraph; only that line's box changes. Undefined when no checkbox line has that text or the
+ * box is already so (a "TODO:" line has no box to tick).
+ */
+export function setNoteTodo(text: string, key: string, checked: boolean): string | undefined {
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!;
+    const line = raw.trim();
+    const box = CHECKBOX.exec(line);
+    const glyph = box ? undefined : BOX_GLYPH.exec(line);
+    const m = box ?? glyph;
+    if (!m || m[2]!.replace(/\s+/g, ' ').trim().slice(0, 300).toLowerCase() !== key) continue;
+    const was = box ? !!m[1]?.trim() : m[1] !== '☐';
+    if (was === checked) return undefined;
+    lines[i] = box ? raw.replace(/\[[ xX✓✔]?\]/u, checked ? '[x]' : '[ ]') : raw.replace(/[☐☑☒✓✔]/u, checked ? '☑' : '☐');
+    return lines.join('\n');
+  }
+  return undefined;
+}
+
 // ---- transcript -------------------------------------------------------------------------------
 
 export interface TranscriptLine {

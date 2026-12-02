@@ -7,6 +7,8 @@ import { json, newId, withTenant } from '../db/db.js';
 import { inDomainSql } from './domains.js';
 import { upcomingEvents } from '../connectors/calendar.js';
 import { importantMails } from './dashboard.js';
+import { checkMeetingTodo } from './meetings.js';
+import { checkPageTodo } from './pages.js';
 
 /**
  * Zia: the proactive layer on top of the graph — what needs attention, what it costs, what
@@ -99,7 +101,7 @@ export async function updateTask(
   patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number; title?: string; due?: string | null },
 ): Promise<boolean> {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
-    const t = await tx.selectFrom('node').select(['props', 'title']).where('id', '=', id).where('type', '=', 'task').executeTakeFirst();
+    const t = await tx.selectFrom('node').select(['props', 'title', 'source', 'source_ref']).where('id', '=', id).where('type', '=', 'task').executeTakeFirst();
     if (!t) return false;
     const props = { ...(t.props as Record<string, unknown>) };
     if (patch.done !== undefined) {
@@ -125,6 +127,14 @@ export async function updateTask(
       })
       .where('id', '=', id)
       .execute();
+    // A to-do written in a note (or a meeting's notes): its box there follows (two-way). The source
+    // ref is "<note id>:<text key>"; the note's resync then records the box state on the task.
+    if (patch.done !== undefined && t.source === 'note' && t.source_ref) {
+      const noteId = t.source_ref.slice(0, 36);
+      const key = t.source_ref.slice(37);
+      if (props.meetingId) await checkMeetingTodo(ctx, tx, actor, noteId, key, patch.done);
+      else await checkPageTodo(ctx, tx, actor, noteId, key, patch.done);
+    }
     // "Not needed" is a judgement on the machine's suggestion → learning signal.
     if (patch.dismissed || patch.done) {
       await tx

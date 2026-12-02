@@ -1,4 +1,4 @@
-import { findDuePhrase, localDay, pageMentions, pageText, pageTodos, parseDuePhrase, type PageDoc } from '@zettra/core';
+import { findDuePhrase, localDay, pageMentions, pageText, pageTodos, parseDuePhrase, setPageTodo, type PageDoc } from '@zettra/core';
 import { timezoneOf } from '../pipeline/meeting-actions.js';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
@@ -116,6 +116,20 @@ async function savePageInTx(ctx: AppContext, tx: Tx, actor: Actor, nodeId: strin
   await tx.updateTable('node').set({ updated_at: new Date() }).where('id', '=', nodeId).execute();
   await ctx.queue.enqueuePageIndex(tx, { tenantId: actor.tenantId, nodeId });
   return { status: 'saved', version };
+}
+
+/**
+ * A note's to-do finished or reopened elsewhere (dashboard, MCP) ticks its box in the note: a new
+ * page version on top of the newest one, with only that item changed (found by the text key the
+ * task keeps). Saved under the page lock, so it never overwrites a concurrent save; an editor that
+ * is still open on the older version gets the usual conflict instead of losing anything.
+ */
+export async function checkPageTodo(ctx: AppContext, tx: Tx, actor: Actor, noteId: string, key: string, checked: boolean): Promise<boolean> {
+  await sql`select pg_advisory_xact_lock(hashtext(${noteId}::text))`.execute(tx);
+  const current = await stateInTx(tx, noteId);
+  const doc = current.doc ? setPageTodo(current.doc, key, checked) : undefined;
+  if (!doc) return false;
+  return (await savePageInTx(ctx, tx, actor, noteId, { doc, baseVersion: current.version })).status === 'saved';
 }
 
 /** A to-do the user wrote, with what the note says about it (meeting notes: "@Anna … bis Freitag"). */

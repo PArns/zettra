@@ -11,6 +11,7 @@ import {
   parseActionItems,
   parseDuePhrase,
   resolveAssignee,
+  setNoteTodo,
   type TranscriptLine,
 } from './meeting-actions.js';
 
@@ -157,5 +158,19 @@ describe('local day', () => {
     expect(localDay(justAfterMidnightBerlin, 'Mars/Base')).toBe('2026-12-04'); // unknown → default
     expect(validTimeZone('Europe/Berlin')).toBe(true);
     expect(validTimeZone('nope')).toBe(false);
+  });
+});
+
+describe('setNoteTodo (a task done elsewhere ticks its line)', () => {
+  const text = 'Budget besprochen.\n  - [ ] Raum  buchen\n☐ Agenda schreiben\nTODO: Protokoll';
+  it('changes only the matching line, keeping indentation and list marker', () => {
+    expect(setNoteTodo(text, 'raum buchen', true)).toBe('Budget besprochen.\n  - [x] Raum  buchen\n☐ Agenda schreiben\nTODO: Protokoll');
+    expect(setNoteTodo(text, 'agenda schreiben', true)).toBe('Budget besprochen.\n  - [ ] Raum  buchen\n☑ Agenda schreiben\nTODO: Protokoll');
+    expect(setNoteTodo(setNoteTodo(text, 'raum buchen', true)!, 'raum buchen', false)).toBe(text);
+  });
+  it('is undefined without a box to tick or when nothing changes', () => {
+    expect(setNoteTodo(text, 'protokoll', true)).toBeUndefined();
+    expect(setNoteTodo(text, 'raum buchen', false)).toBeUndefined();
+    expect(setNoteTodo(text, 'fehlt', true)).toBeUndefined();
   });
 });
