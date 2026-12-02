@@ -6,6 +6,9 @@ import { suggestSupertags } from '../services/supertags.js';
 
 type Origin = 'model' | 'heuristic';
 
+/** Letter-head facts that make no sense on a note the user wrote. */
+const NOT_FOR_NOTES = new Set(['issuer', 'sender', 'recipient']);
+
 interface FieldProposal {
   identity: string;
   slot: string;
@@ -85,6 +88,8 @@ export async function applyEnrichment(
     proposals.push({ identity: fieldIdentity('document_date', { date: e.documentDate! }), slot: 'document_date', key: 'document_date', valueDate: e.documentDate!, confidence: 0.7 });
   }
   for (const f of e.fields) {
+    // The user wrote a note themselves: there is no issuer or sender to extract from it.
+    if (node.type === 'note' && NOT_FOR_NOTES.has(f.key)) continue;
     const hasText = f.valueText !== undefined && f.valueText !== '';
     const hasNum = f.valueNum !== undefined && Number.isFinite(f.valueNum);
     const hasDate = isIsoDate(f.valueDate);

@@ -51,8 +51,9 @@ export async function applyGraph(tx: Tx, actor: Actor, nodeId: string, origin: '
   const proposals: Array<{ identity: string; slot: string; dst: string; confidence: number; evidence: unknown[] }> = [];
 
   // ---- organisation ---------------------------------------------------------------------
+  // A note is written by the user: a name in it is a mention, never its sender (no org from it).
   const issuer = first('issuer')?.value_text;
-  if (issuer && node.type !== 'email') {
+  if (issuer && node.type !== 'email' && node.type !== 'note') {
     const orgId = await upsertOrg(tx, actor, issuer);
     proposals.push({ identity: `sender:${orgId}`, slot: 'sender', dst: orgId, confidence: 0.75, evidence: [{ reason: 'Briefkopf', quote: issuer }] });
   }
