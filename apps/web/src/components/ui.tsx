@@ -280,7 +280,17 @@ export function useDialog(ref: React.RefObject<HTMLElement | null>, onClose: () 
     const el = ref.current;
     const trigger = opener;
     const token = pushLayer();
-    if (el && !el.contains(document.activeElement)) (el.querySelector<HTMLElement>('[autofocus], input, textarea, select') ?? el.querySelector<HTMLElement>(FOCUSABLE) ?? el).focus();
+    if (el && !el.contains(document.activeElement)) {
+      // A field takes the focus; without one the dialog itself does, never its first button (a
+      // close button would open with a focus ring and its tooltip). Tab then reaches the buttons.
+      const field = el.querySelector<HTMLElement>('[autofocus], input, textarea, select');
+      if (field) field.focus();
+      else {
+        if (!el.hasAttribute('tabindex')) el.tabIndex = -1;
+        el.dataset.focusHost = '';
+        el.focus({ preventScroll: true });
+      }
+    }
     const onKey = (e: KeyboardEvent) => {
       // Only the topmost dialog handles keys (a dialog opened from a side panel closes alone).
       if (!el || !isTopLayer(token)) return;
@@ -293,7 +303,7 @@ export function useDialog(ref: React.RefObject<HTMLElement | null>, onClose: () 
         if (!items.length) return;
         const first = items[0]!;
         const last = items[items.length - 1]!;
-        if (e.shiftKey && document.activeElement === first) {
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === el)) {
           e.preventDefault();
           last.focus();
         } else if (!e.shiftKey && document.activeElement === last) {
