@@ -1420,7 +1420,7 @@ export const de = {
       nobody: 'Niemand',
       unassign: 'Niemandem zuweisen',
       pickAssignee: '„{title}“ zuweisen an …',
-      fromMeeting: 'Aufgabe aus dem Meeting',
+      fromMeeting: 'Aufgabe',
     },
     question: {
       title: 'Wer spricht hier?',

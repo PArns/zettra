@@ -776,7 +776,7 @@ input[type='radio'], input[type='range'] { accent-color: var(--blue); }
   .review-node { flex: 1 1 auto !important; max-width: calc(100% - 30px); }
   .review-arrow { display: none; }
   .review-label { width: auto; }
-  .review-value { flex-basis: 100%; order: 5; white-space: normal !important; }
+  .review-list .row .review-value { flex: 1 1 100%; order: 5; white-space: normal; }
   .review-list .row .row-meta { order: 6; }
   .review-list .row .icon-btn { order: 7; }
 }

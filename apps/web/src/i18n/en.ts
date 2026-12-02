@@ -1416,7 +1416,7 @@ export const en: Messages = {
       nobody: 'Nobody',
       unassign: 'Assign to nobody',
       pickAssignee: 'Assign “{title}” to …',
-      fromMeeting: 'Task from the meeting',
+      fromMeeting: 'Task',
     },
     question: {
       title: 'Who is speaking?',
