@@ -144,6 +144,13 @@ It opens a frosted sheet:
 - **Schnelle Notiz:** a textarea. ⌘/Ctrl+Enter saves via `POST /api/inbox/note`, and a toast
   offers "Öffnen"; the same text again says "Gibt es schon". "Im Editor öffnen" moves the text into
   a real note. The key hint is hidden on touch screens.
+  Files come along: drop them on the sheet, paste a screenshot, use the paperclip, or (on touch
+  screens) the camera button (`accept="image/*" capture`). Each file uploads right away with its
+  own row (progress, "In Quarantäne", error); a failed row must be removed before saving, and ⌘↵
+  waits for running uploads. Saving links the files to the note as `attachment_of`; files without
+  text are just uploads. The note page lists its files as thumbnail chips (open, × detaches), and
+  each file shows "aus Notiz …". Files dropped or pasted into a note's text attach the same way and
+  leave an `@` link in their own paragraph.
 - **Datei hochladen:** a file picker, or drop files on the sheet (`/api/inbox`). Progress shows
   while uploading, then the live status of each file.
 - **Meeting aufnehmen:** links to `/meeting/new`. The row has a slot (`.fab-item-aside`,

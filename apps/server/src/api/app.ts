@@ -54,6 +54,8 @@ import { dashboard, getLayout, importantMails, recentJobs, setLayout, setNodeSta
 import { ingest, reprocess } from '../services/ingest.js';
 import {
   addEdge,
+  allExist,
+  attachToNote,
   deleteNode,
   restoreNode,
   getNode,
@@ -653,8 +655,13 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({ results }, 201);
   });
 
+  /** A quick note, optionally with files uploaded beforehand (`attachments`): one capture. */
   app.post('/api/inbox/note', async (c) => {
-    const input = parse(z.object({ text: z.string().min(1).max(1_000_000), title: z.string().max(300).optional() }), await c.req.json());
+    const input = parse(
+      z.object({ text: z.string().min(1).max(1_000_000), title: z.string().max(300).optional(), attachments: z.array(uuid).max(50).optional() }),
+      await c.req.json(),
+    );
+    if (input.attachments && !(await allExist(ctx, actor, input.attachments))) throw new HttpError(404, 'attachment not found');
     const bytes = new TextEncoder().encode(input.text);
     const r = await ingest(ctx, actor, {
       bytes,
@@ -664,6 +671,8 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       type: 'note',
       ...(input.title ? { title: input.title } : {}),
     });
+    // The same text again is the existing note (dedupe); the files join that one.
+    if (input.attachments) await attachToNote(ctx, actor, r.nodeId, input.attachments);
     return c.json(r, 201);
   });
 

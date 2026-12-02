@@ -7,7 +7,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useT } from '../../i18n';
 import { relativeTime } from '../../lib/format';
-import { Portal, useDialog } from '../ui';
+import { api } from '../../api';
+import { Portal, useDialog, useToast } from '../ui';
 import { groupSessions } from './sessions';
 import { pasteMarkdown, pageExtensions } from './extensions';
 import { PageConflict, pageApi, type PageState } from './pageApi';
@@ -57,6 +58,7 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
   const t = useT();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const toast = useToast();
   const id = page.nodeId;
   const version = useRef(page.version);
   const [status, setStatus] = useState<Status>('saved');
@@ -108,6 +110,19 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
     [id, qc],
   );
 
+  // A note's files hang on it (`attachment_of`); the text gets a link to each one.
+  const attach = (files: File[], at?: number) =>
+    void api.uploadTo(files, { linkTo: id, linkKind: 'attachment_of' }).then(
+      ({ results }) => {
+        // Own paragraph: the links never glue onto a sentence (or onto a title taken from line one).
+        const links = { type: 'paragraph', content: results.flatMap((r, i) => [...(i ? [{ type: 'text', text: ' ' }] : []), { type: 'mention', attrs: { id: r.nodeId, label: r.filename } }]) };
+        const chain = editorRef.current?.chain().focus();
+        void (at === undefined ? chain?.insertContent(links) : chain?.insertContentAt(at, links))?.run();
+        void qc.invalidateQueries({ queryKey: ['node', id] });
+      },
+      (e: Error) => toast(t('upload.failed', { message: e.message })),
+    );
+
   const extensions = useMemo(() => pageExtensions(t), [t]);
   const editor = useEditor({
     extensions,
@@ -119,7 +134,21 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
     autofocus: autofocus ? 'end' : false,
     editorProps: {
       attributes: { class: 'ed-content', 'aria-label': t('editor.page') },
-      handlePaste: (_view, event) => (editorRef.current ? pasteMarkdown(editorRef.current, event) : false),
+      handlePaste: (_view, event) => {
+        const files = [...(event.clipboardData?.files ?? [])];
+        if (mode === 'note' && files.length) {
+          attach(files);
+          return true;
+        }
+        return editorRef.current ? pasteMarkdown(editorRef.current, event) : false;
+      },
+      // Files dropped into a note's text are attached and linked where they land.
+      handleDrop: (view, event, _slice, moved) => {
+        const files = [...(event.dataTransfer?.files ?? [])];
+        if (mode !== 'note' || moved || files.length === 0) return false;
+        attach(files, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos);
+        return true;
+      },
     },
     onUpdate: () => {
       dirty.current = true;

@@ -44,6 +44,10 @@ export async function getNode(ctx: AppContext, actor: Actor, id: string) {
       .orderBy('key')
       .execute();
 
+    // What a chip for the other end needs: its kind, security state and whether a thumbnail exists.
+    const otherMeta = sql`n.content_kind as other_kind, n.security as other_security,
+      coalesce(n.blob_sha256 is not null and n.security in ('clean', 'unscanned')
+       and (n.content_kind in ('pdf', 'image', 'scan') or n.mime like 'image/%' or n.mime = 'application/pdf'), false) as other_thumb`;
     const edges = await sql<{
       id: string;
       kind: string;
@@ -55,14 +59,17 @@ export async function getNode(ctx: AppContext, actor: Actor, id: string) {
       other_id: string;
       other_type: string;
       other_title: string | null;
+      other_kind: string | null;
+      other_security: string | null;
+      other_thumb: boolean;
     }>`
       select e.id, e.kind, 'out' as direction, e.origin, e.confidence, e.review, e.evidence,
-             n.id as other_id, n.type as other_type, n.title as other_title
+             n.id as other_id, n.type as other_type, n.title as other_title, ${otherMeta}
       from edge e join node n on n.id = e.dst and n.deleted_at is null
       where e.src = ${id}
       union all
       select e.id, e.kind, 'in' as direction, e.origin, e.confidence, e.review, e.evidence,
-             n.id as other_id, n.type as other_type, n.title as other_title
+             n.id as other_id, n.type as other_type, n.title as other_title, ${otherMeta}
       from edge e join node n on n.id = e.src and n.deleted_at is null
       where e.dst = ${id}
       order by kind, other_title
@@ -293,6 +300,31 @@ export async function addEdge(ctx: AppContext, actor: Actor, src: string, dst: s
       .execute();
     return id;
   });
+}
+
+/** True when every id is a live node of this tenant (RLS) — checked before a capture is written. */
+export async function allExist(ctx: AppContext, actor: Actor, ids: string[]): Promise<boolean> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return true;
+  const rows = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('id', 'in', unique).where('deleted_at', 'is', null).execute());
+  return rows.length === unique.length;
+}
+
+/**
+ * Files captured together with a note hang on it as `attachment_of` (file → note), like mail
+ * attachments. The user picked them, so the edges are user-made and confirmed; attaching a file
+ * again after removing it is an explicit act and confirms the edge again.
+ */
+export async function attachToNote(ctx: AppContext, actor: Actor, noteId: string, fileIds: string[]) {
+  const ids = [...new Set(fileIds)].filter((f) => f !== noteId);
+  if (ids.length === 0) return;
+  await withTenant(ctx.db, actor.tenantId, (tx) =>
+    tx
+      .insertInto('edge')
+      .values(ids.map((src) => ({ id: newId(), tenant_id: actor.tenantId, src, dst: noteId, kind: 'attachment_of', origin: 'user', confidence: 1, review: 'confirmed' })))
+      .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doUpdateSet({ review: 'confirmed', origin: 'user', updated_at: new Date() }))
+      .execute(),
+  );
 }
 
 /** Tags a node by tag name (created if new) — an explicit user action, so confirmed. */

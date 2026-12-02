@@ -4,6 +4,7 @@ import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
 import { domainIdForKey } from '../services/domains.js';
+import { allExist, attachToNote } from '../services/nodes.js';
 import { withTenant } from '../db/db.js';
 import { createNote, recentNodes, getPage, getPageVersion, listPageVersions, MAX_PAGE_BYTES, restorePageVersion, savePage, type SaveResult } from '../services/pages.js';
 
@@ -71,8 +72,10 @@ export function registerPageRoutes(app: Hono<any>, ctx: AppContext, actor: Actor
   });
 
   app.post('/api/notes', async (c) => {
-    const input = parse(z.object({ title: z.string().max(300).optional(), doc: pageDoc.optional() }), await body(c));
+    const input = parse(z.object({ title: z.string().max(300).optional(), doc: pageDoc.optional(), attachments: z.array(uuid).max(50).optional() }), await body(c));
+    if (input.attachments && !(await allExist(ctx, actor, input.attachments))) return c.json({ error: 'attachment not found' }, 404);
     const nodeId = await createNote(ctx, actor, { ...(input.title ? { title: input.title } : {}), ...(input.doc ? { doc: input.doc as PageDoc } : {}) });
+    if (input.attachments) await attachToNote(ctx, actor, nodeId, input.attachments);
     return c.json({ nodeId }, 201);
   });
 

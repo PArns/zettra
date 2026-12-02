@@ -60,6 +60,10 @@ export interface EdgeView {
   other_id: string;
   other_type: string;
   other_title: string | null;
+  /** The other end's content kind, security state and whether it has a thumbnail (attachment chips). */
+  other_kind?: string | null;
+  other_security?: NodeSummary['security'];
+  other_thumb?: boolean;
   evidence?: Array<{ reason?: string; quote?: string; agent?: string } & Partial<VersionDiff>>;
 }
 
@@ -687,8 +691,9 @@ export const api = {
   setSecurity: (id: string, action: 'release' | 'quarantine') => request<{ ok: true }>(`/api/nodes/${id}/security`, { method: 'POST', ...jsonBody({ action }) }),
   tagNode: (id: string, name: string) => request<{ tagId: string }>(`/api/nodes/${id}/tags`, { method: 'POST', ...jsonBody({ name }) }),
   addEdge: (src: string, dst: string, kind: string) => request<{ id: string }>('/api/edges', { method: 'POST', ...jsonBody({ src, dst, kind }) }),
-  note: (text: string, title?: string) =>
-    request<{ nodeId: string; duplicate: boolean }>('/api/inbox/note', { method: 'POST', ...jsonBody({ text, ...(title ? { title } : {}) }) }),
+  /** A quick note; `attachments` are files uploaded beforehand that hang on it (`attachment_of`). */
+  note: (text: string, attachments: string[] = []) =>
+    request<{ nodeId: string; duplicate: boolean }>('/api/inbox/note', { method: 'POST', ...jsonBody({ text, ...(attachments.length ? { attachments } : {}) }) }),
   search: (q: string, type?: string, domain?: string) =>
     request<{ hits: SearchHit[]; signals: string[]; tookMs: number; timings: Record<string, number> }>(
       `/api/search?q=${encodeURIComponent(q)}${type ? `&type=${type}` : ''}${dq(domain) ? `&${dq(domain)}` : ''}`,

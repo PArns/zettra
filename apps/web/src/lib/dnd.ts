@@ -153,6 +153,13 @@ export function useDropTarget(spec: DropSpec | null) {
       setDropHint(null);
     },
     onDrop: (e: DragEvent) => {
+      // Something inside already took the drop (files dropped into a note's text).
+      if (e.defaultPrevented) {
+        e.stopPropagation();
+        setOver(false);
+        setDragMode(null);
+        return;
+      }
       const s = specRef.current;
       if (!s || !preview(e)) return;
       e.preventDefault();
