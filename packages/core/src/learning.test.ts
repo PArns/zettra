@@ -3,10 +3,10 @@
  * it must resist. Each test states the scenario and the expectation.
  */
 import { describe, expect, it } from 'vitest';
-import { decideDomain, emailDomains, evidenceVotes, isFreemail } from './domain.js';
+import { decideDomain, decisionWeight, DOMAIN_LEARNING, emailDomains, evidenceVotes, isFreemail, isGenericSignal } from './domain.js';
 import { planMerge } from './merge.js';
-import { cosine, matchVoice, updateVoiceprint } from './speakers.js';
-import { memoryKey } from './zia.js';
+import { cosine, matchVoice, updateVoiceprint, VOICE_LEARNING } from './speakers.js';
+import { MEMORY_LEARNING, memoryKey, strengthenedConfidence } from './zia.js';
 
 const unit = (v: number[]) => {
   const n = Math.sqrt(v.reduce((s, x) => s + x * x, 0));
@@ -17,7 +17,7 @@ describe('domain evidence (feedback → votes)', () => {
   it('one wrong user decision does not flip a well-established sender (feedback poisoning)', () => {
     const v = evidenceVotes([
       { domain: 'arbeit', confirmed: 9, unreviewed: 0 },
-      { domain: 'privat', confirmed: 1, unreviewed: 0, latest: '2026-12-01' },
+      { domain: 'privat', confirmed: 1, unreviewed: 0, decidedAt: [new Date()] },
     ]);
     expect(v.get('arbeit')!).toBeGreaterThan(v.get('privat')! * 3);
   });
@@ -46,10 +46,32 @@ describe('domain evidence (feedback → votes)', () => {
 
   it('drift: on an even split the newest user decision wins; old decisions alone still count', () => {
     const tie = evidenceVotes([
-      { domain: 'arbeit', confirmed: 3, unreviewed: 0, latest: '2026-01-01' },
-      { domain: 'verein', confirmed: 3, unreviewed: 0, latest: '2026-06-01' },
-    ]);
+      { domain: 'arbeit', confirmed: 3, unreviewed: 0, decidedAt: ['2026-06-01T10:00:00Z', '2026-06-01T10:00:00Z', '2026-06-01T10:00:00Z'] },
+      { domain: 'verein', confirmed: 3, unreviewed: 0, decidedAt: ['2026-06-01T10:00:00Z', '2026-06-01T10:00:00Z', '2026-06-01T10:01:00Z'] },
+    ], 1, 3, Date.parse('2026-06-02'));
     expect(decideDomain([...tie].map(([domain, weight]) => ({ domain, weight, source: 'email_domain', reason: '' }))).domain).toBe('verein');
+  });
+
+  it('drift with recency: a year-old majority yields to three new decisions, but not to one new outlier', () => {
+    const now = Date.parse('2026-12-01');
+    const old = Array.from({ length: 8 }, () => '2025-12-01');
+    const fresh = (n: number) => Array.from({ length: n }, () => '2026-11-30');
+    const pick = (v: Map<string, number>) => decideDomain([...v].map(([domain, weight]) => ({ domain, weight, source: 'email_domain' as const, reason: '' }))).domain;
+    expect(pick(evidenceVotes([{ domain: 'arbeit', confirmed: 8, unreviewed: 0, decidedAt: old }, { domain: 'verein', confirmed: 3, unreviewed: 0, decidedAt: fresh(3) }], 1, 3, now))).toBe('verein');
+    expect(pick(evidenceVotes([{ domain: 'arbeit', confirmed: 8, unreviewed: 0, decidedAt: old }, { domain: 'verein', confirmed: 1, unreviewed: 0, decidedAt: fresh(1) }], 1, 3, now))).toBe('arbeit');
+    // Without age (all recent) the established majority holds against three outliers.
+    expect(pick(evidenceVotes([{ domain: 'arbeit', confirmed: 8, unreviewed: 0, decidedAt: fresh(8) }, { domain: 'verein', confirmed: 3, unreviewed: 0, decidedAt: fresh(3) }], 1, 3, now))).toBe('arbeit');
+  });
+
+  it('pins the domain learning constants: half-life 180 d, floor 0.25, generic below ¾, guess 0.3', () => {
+    expect(DOMAIN_LEARNING).toEqual({ DECISION_HALF_LIFE_DAYS: 180, DECISION_MIN_WEIGHT: 0.25, GENERIC_SIGNAL_SHARE: 0.75, GUESS_WEIGHT: 0.3 });
+    const now = Date.parse('2026-12-01');
+    expect(decisionWeight('2026-12-01', now)).toBe(1);
+    expect(decisionWeight(new Date(now - 180 * 86_400_000), now)).toBeCloseTo(0.5);
+    expect(decisionWeight('2023-01-01', now)).toBe(0.25);
+    expect(isGenericSignal(2, 4)).toBe(true); // 50 %
+    expect(isGenericSignal(3, 4)).toBe(false); // exactly ¾ is a clear majority
+    expect(isGenericSignal(1, 2)).toBe(false); // too few entries to judge
   });
 
   it('conflicting equal votes resolve deterministically (alphabetical), never randomly', () => {
@@ -99,6 +121,14 @@ describe('merge plan (user decisions survive re-runs)', () => {
 });
 
 describe('memory keys (dedup without merging different meanings)', () => {
+  it('pins the memory constants: Zia/agent repetition climbs 0.1 per mention to 0.9, never to 1', () => {
+    expect(MEMORY_LEARNING).toEqual({ MACHINE_CONFIDENCE_CAP: 0.9, STRENGTHEN_STEP: 0.1, FORGET_TRIGRAM_MIN: 0.6 });
+    expect(strengthenedConfidence(0.6)).toBeCloseTo(0.7);
+    expect(strengthenedConfidence(0.85)).toBe(0.9);
+    expect(strengthenedConfidence(0.9)).toBe(0.9);
+    expect(strengthenedConfidence(1)).toBe(1); // a user-confirmed memory is not lowered
+  });
+
   it('case, punctuation, articles and whitespace collapse to one meaning', () => {
     expect(memoryKey('Die Miete wird am Ersten bezahlt.')).toBe(memoryKey('miete  wird am ersten bezahlt'));
   });
@@ -135,6 +165,16 @@ describe('voices', () => {
     expect(cosine(after, ben)).toBeLessThan(0.5);
     expect(matchVoice(anna, [{ personId: 'anna', embedding: after, samples: 2 }]).decision).toBe('match');
     expect(matchVoice(ben, [{ personId: 'anna', embedding: after, samples: 2 }]).decision).not.toBe('match');
+  });
+
+  it('pins the voice cap: one sample counts at most half the history, at least 30 s', () => {
+    expect(VOICE_LEARNING).toEqual({ MAX_SHARE_OF_HISTORY: 0.5, MIN_CAP_SECONDS: 30 });
+    const anna = axis(0);
+    const ben = axis(1);
+    // 120 s history: a 600 s sample counts 60 s → cos to Anna = 2/√5.
+    expect(cosine(updateVoiceprint(anna, 120, ben, 600), anna)).toBeCloseTo(2 / Math.sqrt(5), 5);
+    // 10 s history: a 100 s sample counts 30 s → cos to Anna = 1/√10.
+    expect(cosine(updateVoiceprint(anna, 10, ben, 100), anna)).toBeCloseTo(1 / Math.sqrt(10), 5);
   });
 
   it('a young print still learns fast, and consistent samples win over one wrong one', () => {

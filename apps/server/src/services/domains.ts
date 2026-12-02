@@ -1,5 +1,5 @@
 import { accountDomains } from '../connectors/accounts.js';
-import { DEFAULT_DOMAINS, decideDomain, emailDomains, evidenceVotes, hintVotes, isFreemail, planMerge, type DomainVote, type ReviewState } from '@zettra/core';
+import { DEFAULT_DOMAINS, decideDomain, emailDomains, evidenceVotes, hintVotes, isFreemail, isGenericSignal, planMerge, type DomainVote, type ReviewState } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
@@ -102,7 +102,7 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
   const votes: DomainVote[] = [];
 
   // 1) Neighbourhood: documents connected through the same entity (org, person, tag …) or directly.
-  const neighbor = await sql<{ entity_id: string; entity_title: string | null; entity_type: string; domain_id: string; direct: boolean; confirmed: number; unreviewed: number; latest: Date | null }>`
+  const neighbor = await sql<{ entity_id: string; entity_title: string | null; entity_type: string; domain_id: string; direct: boolean; confirmed: number; unreviewed: number; decided: Date[] | null }>`
     with ent as (
       select case when e.src = ${nodeId} then e.dst else e.src end as id, e.kind
       from edge e
@@ -123,7 +123,7 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
     select d.entity_id, x.title as entity_title, x.type as entity_type, de.dst as domain_id, bool_or(d.direct) as direct,
            count(*) filter (where de.review in ('confirmed','corrected') or de.origin = 'user')::int as confirmed,
            count(*) filter (where de.review = 'unreviewed' and de.origin <> 'user')::int as unreviewed,
-           max(de.updated_at) filter (where de.review in ('confirmed','corrected') or de.origin = 'user') as latest
+           array_agg(de.updated_at) filter (where de.review in ('confirmed','corrected') or de.origin = 'user') as decided
     from docs d
     join node x on x.id = d.entity_id
     join edge de on de.src = d.doc_id and de.kind = 'in_domain' and de.review <> 'rejected'
@@ -137,7 +137,7 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
     if (!domain || self.has(r.entity_id)) continue;
     const group = byEntity.get(r.entity_id)!;
     const base = group.some((g) => g.direct) ? 1.5 : 1;
-    const weight = evidenceVotes(group.map((g) => ({ domain: g.domain_id, confirmed: g.confirmed, unreviewed: g.unreviewed, latest: g.latest })), base).get(r.domain_id) ?? 0;
+    const weight = evidenceVotes(group.map((g) => ({ domain: g.domain_id, confirmed: g.confirmed, unreviewed: g.unreviewed, decidedAt: g.decided })), base).get(r.domain_id) ?? 0;
     if (weight <= 0) continue;
     const n = r.confirmed + r.unreviewed;
     votes.push({
@@ -163,15 +163,15 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
         votes.push({ domain: d.key, weight: 4, source: 'rule', reason: `Regel: @${md} → ${d.title}` });
       }
     }
-    const learned = await sql<{ domain_id: string; n: number; latest: Date | null }>`
-      select de.dst as domain_id, count(distinct m.id)::int as n, max(de.updated_at) as latest
+    const learned = await sql<{ domain_id: string; n: number; decided: Date[] }>`
+      select de.dst as domain_id, count(distinct m.id)::int as n, array_agg(de.updated_at) as decided
       from node p
       join edge pe on pe.dst = p.id and pe.kind in ('sender','recipient')
       join node m on m.id = pe.src and m.id <> ${nodeId} and m.deleted_at is null
       join edge de on de.src = m.id and de.kind = 'in_domain' and (de.review in ('confirmed','corrected') or de.origin = 'user')
       where p.type = 'person' and exists (select 1 from jsonb_array_elements_text(coalesce(p.props->'emails','[]'::jsonb)) x where x like ${'%@' + md})
       group by de.dst`.execute(tx);
-    const learnedWeights = evidenceVotes(learned.rows.map((l) => ({ domain: l.domain_id, confirmed: l.n, unreviewed: 0, latest: l.latest })));
+    const learnedWeights = evidenceVotes(learned.rows.map((l) => ({ domain: l.domain_id, confirmed: l.n, unreviewed: 0, decidedAt: l.decided })));
     for (const l of learned.rows) {
       const d = byId.get(l.domain_id);
       if (d) votes.push({ domain: d.key, weight: learnedWeights.get(l.domain_id) ?? 0, source: 'email_domain', reason: `@${md}: ${l.n} bestätigte ${d.title}-Mails` });
@@ -494,7 +494,7 @@ export async function learningSuggestions(ctx: AppContext, actor: Actor): Promis
         count: e.count,
         guess: e.guess ? (keyOf.get(e.guess) ?? null) : null,
         ruleFor: ruleForEntity(e.id),
-        generic: (e.judged ?? 0) >= 3 && (e.top ?? 0) / (e.judged ?? 1) < 0.75,
+        generic: isGenericSignal(e.top ?? 0, e.judged ?? 0),
       });
     }
     return out;

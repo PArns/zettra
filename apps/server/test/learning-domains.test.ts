@@ -147,6 +147,30 @@ describe('anti-patterns', () => {
     for (const id of [...old, ...newer]) expect((await domainOf(id))!).toMatchObject({ key: 'verein', origin: 'user', review: 'confirmed' });
   });
 
+  it('drift over time: newer mails filed under Verein move a sender with a year-old Arbeit history — one new outlier does not, and no rule appears', async () => {
+    const age = async (ids: string[], days: number) =>
+      withTenant(ctx.db, actor.tenantId, (tx) =>
+        sql`update edge set updated_at = now() - make_interval(days => ${days}) where src = any(${ids}::uuid[]) and kind = 'in_domain' and origin = 'user'`.execute(tx),
+      );
+    const history = async (from: string) => {
+      const ids = [];
+      for (let i = 0; i < 8; i++) ids.push(await mail(from));
+      for (const id of ids) await setDomain(ctx, actor, id, 'arbeit');
+      await age(ids, 365);
+      return ids;
+    };
+
+    await history('Verband <info@moved.de>');
+    for (let i = 0; i < 3; i++) await setDomain(ctx, actor, await mail('Verband <info@moved.de>'), 'verein');
+    expect((await domainOf(await mail('Verband <info@moved.de>')))!.key).toBe('verein');
+
+    await history('Firma <info@steady.de>');
+    await setDomain(ctx, actor, await mail('Firma <info@steady.de>'), 'privat');
+    expect((await domainOf(await mail('Firma <info@steady.de>')))!.key).toBe('arbeit');
+    expect(await allRules()).not.toEqual(expect.arrayContaining(['moved.de']));
+    expect(await allRules()).not.toEqual(expect.arrayContaining(['steady.de']));
+  });
+
   it('an MCP agent flooding set_domain stays unreviewed, creates no feedback or rule, never overrides the user and does not teach', async () => {
     const call = async (name: string, args: Record<string, unknown>) =>
       (await (

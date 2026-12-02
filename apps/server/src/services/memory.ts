@@ -1,4 +1,4 @@
-import { memoryKey, questionTerms, reciprocalRankFusion, type MemoryKind } from '@zettra/core';
+import { MEMORY_LEARNING, memoryKey, questionTerms, reciprocalRankFusion, strengthenedConfidence, type MemoryKind } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, vectorLiteral, withTenant, type Tx } from '../db/db.js';
@@ -97,7 +97,7 @@ export async function remember(
         .updateTable('zia_memory')
         .set({
           // Repetition by Zia or an agent raises confidence, but never to the user's certainty.
-          ...(confirm ? { review: 'confirmed', origin: 'user', confidence: 1, text } : { confidence: sql`greatest(confidence, least(0.9, confidence + 0.1))` }),
+          ...(confirm ? { review: 'confirmed', origin: 'user', confidence: 1, text } : { confidence: strengthenedConfidence(existing.confidence) }),
           updated_at: new Date(),
         })
         .where('id', '=', existing.id)
@@ -193,7 +193,7 @@ export async function forgetByText(ctx: AppContext, actor: Actor, text: string):
   const matches = await withTenant(ctx.db, actor.tenantId, async (tx) => {
     const base = () => tx.selectFrom('zia_memory').select([...COLUMNS]).where('review', '<>', 'rejected').where(visibleTo(actor)).limit(5);
     const all = await base().where(sql<boolean>`tsv @@ (websearch_to_tsquery('german', ${q}) || websearch_to_tsquery('simple', ${q}))`).execute();
-    return all.length ? all : base().where(sql<boolean>`word_similarity(${q}, text) >= 0.6`).orderBy(sql`word_similarity(${q}, text)`, 'desc').execute();
+    return all.length ? all : base().where(sql<boolean>`word_similarity(${q}, text) >= ${MEMORY_LEARNING.FORGET_TRIGRAM_MIN}`).orderBy(sql`word_similarity(${q}, text)`, 'desc').execute();
   });
   if (matches.length > 1) return { ambiguous: matches.map(toMemory) };
   const best = matches[0];

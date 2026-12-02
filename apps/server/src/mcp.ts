@@ -260,13 +260,15 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
   server.registerTool(
     'review_link',
     {
-      title: 'Confirm or reject a connection',
-      description: 'Only when the user explicitly asked you to decide. Rejected connections are never re-created.',
+      title: 'Give an opinion on a suggested connection',
+      description:
+        "Record your opinion (confirmed / rejected) on an open machine suggestion. It does not decide: the suggestion stays unreviewed and the user decides in the review queue. Connections the user made or already decided are refused.",
       inputSchema: { id: z.string().uuid(), verdict: z.enum(['confirmed', 'rejected']) },
     },
     async ({ id, verdict }) => {
       const r = await reviewEdge(ctx, actor, id, verdict, 'via MCP', 'agent');
-      return r === true ? text('ok') : { ...text(r === 'decided' ? 'the user decided this connection — not changed' : 'not found'), isError: true };
+      if (r === 'noted') return text('opinion noted — the user decides in the review queue');
+      return { ...text(r === 'decided' ? 'the user decided this connection — not changed' : 'not found'), isError: true };
     },
   );
 

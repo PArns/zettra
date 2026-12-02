@@ -74,27 +74,60 @@ export function hintVotes(text: string, topicKeys: string[], domains: Array<Pick
   return votes;
 }
 
+/**
+ * Learning constants for life domains — the one place to tune them (pinned by learning.test.ts).
+ * - DECISION_HALF_LIFE_DAYS: a user decision counts half after this many days, so a sender whose
+ *   newer mails the user files elsewhere moves over without re-filing the old ones (drift).
+ * - DECISION_MIN_WEIGHT: an old decision never counts less than this, so a long-established
+ *   majority (8 decisions ≥ a year old = 2.0) still outweighs one new outlier (1.0).
+ * - GENERIC_SIGNAL_SHARE: a signal whose linked entries have no domain with at least this share is
+ *   "generic" (a tag like "rechnung"): a rule from it would overfit, the UI warns.
+ * - GUESS_WEIGHT: one machine guess counts this much of a user decision (only when none exists).
+ */
+export const DOMAIN_LEARNING = {
+  DECISION_HALF_LIFE_DAYS: 180,
+  DECISION_MIN_WEIGHT: 0.25,
+  GENERIC_SIGNAL_SHARE: 0.75,
+  GUESS_WEIGHT: 0.3,
+} as const;
+
+/** Weight of one user decision of the given age. */
+export function decisionWeight(decidedAt: string | Date, now = Date.now()): number {
+  const days = Math.max(0, (now - new Date(decidedAt).getTime()) / 86_400_000);
+  return Math.max(DOMAIN_LEARNING.DECISION_MIN_WEIGHT, 0.5 ** (days / DOMAIN_LEARNING.DECISION_HALF_LIFE_DAYS));
+}
+
+/** A signal spread over several domains (top domain below the generic share of ≥ 3 entries). */
+export function isGenericSignal(topCount: number, total: number): boolean {
+  return total >= 3 && topCount / total < DOMAIN_LEARNING.GENERIC_SIGNAL_SHARE;
+}
+
 export interface DomainEvidence {
   domain: string;
   /** Linked entries the user decided (or confirmed) for this domain. */
   confirmed: number;
   /** Linked entries that only carry a machine guess. */
   unreviewed: number;
-  /** Newest user decision for this domain (ISO / Date), for drift. */
-  latest?: string | Date | null;
+  /** When each user decision was made; when given, decisions are weighted by age (drift). */
+  decidedAt?: Array<string | Date> | null;
 }
 
 /**
  * Turns the domains of entries sharing one signal (a sender, an org, an e-mail domain) into votes.
  * - User decisions outrank guesses: once the user decided any linked entry, guesses are ignored,
  *   so machine output never outvotes the user or reinforces itself into a "rule" (invariant 14).
+ * - Decisions fade with age (half-life, with a floor), so newer decisions move a drifting sender.
  * - The strength (capped) is split by share, so 100 confirmations against 3 outliers stay ~97/3
  *   instead of tying at the cap.
  * - The domain of the newest user decision gets a small bonus: on a tie the latest decision wins.
  */
-export function evidenceVotes(rows: DomainEvidence[], base = 1, cap = 3): Map<string, number> {
+export function evidenceVotes(rows: DomainEvidence[], base = 1, cap = 3, now = Date.now()): Map<string, number> {
   const decided = rows.some((r) => r.confirmed > 0);
-  const eff = rows.map((r) => ({ domain: r.domain, n: decided ? r.confirmed : 0.3 * r.unreviewed, latest: r.latest ? new Date(r.latest).getTime() : 0 }));
+  const eff = rows.map((r) => {
+    const dates = (r.decidedAt ?? []).filter(Boolean);
+    const n = !decided ? DOMAIN_LEARNING.GUESS_WEIGHT * r.unreviewed : dates.length ? dates.reduce((s: number, d) => s + decisionWeight(d, now), 0) : r.confirmed;
+    return { domain: r.domain, n, latest: dates.length ? Math.max(...dates.map((d) => new Date(d).getTime())) : 0 };
+  });
   const total = eff.reduce((s, r) => s + r.n, 0);
   const out = new Map<string, number>();
   if (total <= 0) return out;

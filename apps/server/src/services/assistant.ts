@@ -363,7 +363,9 @@ export async function quality(ctx: AppContext, actor: Actor) {
       where origin in ('heuristic', 'model', 'agent') group by 1, 2, 3`.execute(tx);
     const fields = await sql<{ key: string; origin: string; review: string; n: number }>`
       select key, origin, review, count(*)::int as n from node_field
-      where origin in ('heuristic', 'model', 'agent') or review = 'corrected' group by 1, 2, 3`.execute(tx);
+      where (origin in ('heuristic', 'model', 'agent') or review = 'corrected')
+        and not evidence @> '[{"superseded":"correction"}]'::jsonb
+      group by 1, 2, 3`.execute(tx);
     const weekly = await sql<{ week: Date; correct: number; wrong: number }>`
       select date_trunc('week', created_at) as week,
              count(*) filter (where verdict = 'correct')::int as correct,

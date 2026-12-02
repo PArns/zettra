@@ -70,11 +70,17 @@ describe('corrections survive re-runs (invariants 4 + 5)', () => {
     expect(after.map((f) => [Number(f.value_num), f.review, f.origin])).toEqual([[41, 'corrected', 'user']]);
   });
 
-  it('a corrected IBAN (multi-valued slot) does not bring the wrong IBAN back on re-run', async () => {
+  it('a corrected IBAN (multi-valued slot) does not bring the wrong IBAN back on re-run, and counts once in precision', async () => {
     const id = await add(invoice(2), 'inv2.txt');
     const iban = (await getNode(ctx, actor, id))!.fields.find((f) => f.key === 'iban')!;
     expect(iban).toBeDefined();
+    const ibanRows = async () => (await quality(ctx, actor)).fields.filter((r) => r.task === 'iban');
+    const sum = (rows: Awaited<ReturnType<typeof ibanRows>>, k: 'corrected' | 'rejected' | 'confirmed') => rows.reduce((s, r) => s + r[k], 0);
+    const before = await ibanRows();
     await reviewField(ctx, actor, iban.id, 'corrected', { text: 'DE02120300000000202051' });
+    const after = await ibanRows();
+    expect(sum(after, 'corrected') - sum(before, 'corrected')).toBe(1);
+    expect(sum(after, 'rejected') - sum(before, 'rejected')).toBe(0);
     await runPipeline(ctx, actor.tenantId, id, true);
     const active = (await getNode(ctx, actor, id))!.fields.filter((f) => f.key === 'iban' && f.review !== 'rejected');
     expect(active.map((f) => f.value_text)).toEqual(['DE02120300000000202051']);
@@ -126,6 +132,25 @@ describe('agents (invariant 13)', () => {
     expect(r2.result.content[0]!.text).toMatch(/user/);
     const active = (await getNode(ctx, actor, id))!.fields.filter((f) => f.key === 'amount_gross' && f.review !== 'rejected');
     expect(active.map((f) => Number(f.value_num))).toEqual([41]);
+  });
+
+  it('an agent "confirming" or "rejecting" a machine suggestion only records an opinion: no state change, no feedback, no precision change', async () => {
+    const id = await add(invoice(6), 'inv6.txt');
+    const topic = (await getNode(ctx, actor, id))!.edges.find((e) => e.kind === 'about_topic' && e.review === 'unreviewed')!;
+    const q0 = await quality(ctx, actor);
+    for (const verdict of ['confirmed', 'rejected', 'confirmed']) {
+      const r = await mcp('review_link', { id: topic.id, verdict });
+      expect(r.result.isError).not.toBe(true);
+      expect(r.result.content[0]!.text).toMatch(/opinion/);
+    }
+    const edge = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('edge').select(['review', 'evidence']).where('id', '=', topic.id).executeTakeFirstOrThrow());
+    expect(edge.review).toBe('unreviewed');
+    expect((edge.evidence as Array<{ opinion?: string }>).filter((e) => e.opinion).map((e) => e.opinion)).toEqual(['confirmed', 'rejected', 'confirmed']);
+    expect(await feedbackFor(topic.id)).toBe(0);
+    expect(await quality(ctx, actor)).toEqual(q0);
+    // A re-run keeps the suggestion (it was not rejected) and the user still decides.
+    await runPipeline(ctx, actor.tenantId, id, true);
+    expect((await getNode(ctx, actor, id))!.edges.find((e) => e.id === topic.id)?.review).toBe('unreviewed');
   });
 
   it('agent proposals on open fields stay unreviewed, however often repeated', async () => {
