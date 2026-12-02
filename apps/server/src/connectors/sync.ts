@@ -2,7 +2,9 @@ import { parseIcs } from '@zettra/core';
 import { ImapFlow } from 'imapflow';
 import { createDAVClient } from 'tsdav';
 import type { Actor, AppContext } from '../context.js';
+import { tenantActor } from '../bootstrap.js';
 import { withTenant } from '../db/db.js';
+import { can } from '../services/groups.js';
 import { reclassifyAll } from '../services/domains.js';
 import { caldavConfig, icsConfig, imapConfig, loadAccount, saveSyncState } from './accounts.js';
 import { syncCalendar, syncWindow } from './calendar.js';
@@ -16,10 +18,19 @@ export interface SyncJob {
   accountId: string;
 }
 
-/** Runs one sync for an account; errors are stored on the account and re-thrown for the job. */
+/**
+ * Runs one sync for an account; errors are stored on the account and re-thrown for the job.
+ * `actor` decides visibility (a job passes a system actor). The sync itself runs as the account's
+ * owner — their quota, their group's features — or, for a tenant-shared account, as the tenant's
+ * first person (as before owners existed).
+ */
 export async function syncAccount(ctx: AppContext, actor: Actor, accountId: string) {
   const account = await loadAccount(ctx, actor, accountId);
   if (!account) throw new Error('account not found');
+  const base = await tenantActor(ctx.db, actor.tenantId);
+  if (!base) throw new Error(`tenant ${actor.tenantId} has no user or space`);
+  actor = account.owner_id ? { ...base, userId: account.owner_id } : base;
+  if (!(await can(ctx, actor, 'connectors'))) return { kind: account.kind, skipped: 'feature_disabled' as const };
   try {
     if (account.kind === 'imap') return { kind: 'imap', ...(await syncImap(ctx, actor, account)) };
     if (account.kind === 'google') return { kind: 'google', ...(await syncGoogle(ctx, actor, account)) };

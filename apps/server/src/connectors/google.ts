@@ -125,6 +125,7 @@ export async function completeGoogleAuth(ctx: AppContext, code: string, state: s
           enabled: true,
         }),
         secret_ref: ctx.secrets.encrypt(tok.refresh_token!),
+        owner_id: p.actor.userId || null,
         privacy: 'local_only',
       })
       .execute(),

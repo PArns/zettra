@@ -306,6 +306,8 @@ export interface AccountTable {
   last_sync_at: Timestamp | null;
   last_error: string | null;
   created_at: DefaultTimestamp;
+  /** null = tenant-shared account (migration 0023). */
+  owner_id: string | null;
 }
 
 export interface UtteranceTable {

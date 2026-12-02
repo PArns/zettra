@@ -117,6 +117,9 @@ function AccountCard({ a }: { a: Account }) {
           <b>{a.name}</b> <span className="faint">· {t(KIND_LABEL[a.kind])}</span>
           <div className="faint conn-sub">{subtitle}</div>
         </div>
+        <label className="toggle" title={t('connections.account.sharedTitle')}>
+          <input type="checkbox" checked={!!a.shared} onChange={(e) => update.mutate({ shared: e.target.checked })} /> {t('connections.account.shared')}
+        </label>
         <label className="toggle" title={a.enabled ? t('connections.account.active') : t('connections.account.paused')}>
           <input type="checkbox" checked={a.enabled} onChange={(e) => update.mutate({ enabled: e.target.checked })} />{' '}
           {a.enabled ? t('connections.account.activeShort') : t('connections.account.pausedShort')}

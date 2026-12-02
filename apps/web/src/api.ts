@@ -369,6 +369,8 @@ export interface Account {
   lastSyncAt: string | null;
   lastError: string | null;
   stats: Record<string, unknown>;
+  /** Tenant-shared (visible to everyone); otherwise the signed-in person's own account. */
+  shared?: boolean;
 }
 
 export interface ConnectionTest {

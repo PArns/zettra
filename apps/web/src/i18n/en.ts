@@ -782,6 +782,8 @@ export const en: Messages = {
       paused: 'Paused',
       activeShort: 'active',
       pausedShort: 'paused',
+      shared: 'Shared',
+      sharedTitle: 'Shared: everyone in this Zettra sees the account. Off: only you see it, imports count for you.',
       syncNow: 'Sync now',
       removeTitle: 'Remove connection (data stays)',
       removeConfirm: 'Disconnect “{name}”? Mails and appointments already imported are kept.',

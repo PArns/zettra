@@ -90,7 +90,7 @@ import {
 import { handleMcp } from '../mcp.js';
 import { addInk, deleteInk, listInk } from '../services/ink.js';
 import { createAdminApi } from './admin.js';
-import { accountInput, createAccount, deleteAccount, domainMode, listAccounts, updateAccount } from '../connectors/accounts.js';
+import { accountInput, createAccount, deleteAccount, domainMode, listAccounts, loadAccount, updateAccount } from '../connectors/accounts.js';
 import { upcomingEvents } from '../connectors/calendar.js';
 import { enqueueSync, reclassifyAfterAccountChange, syncAccount, testConnection } from '../connectors/sync.js';
 import { completeGoogleAuth, startGoogleAuth } from '../connectors/google.js';
@@ -543,10 +543,12 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
         enabled: z.boolean().optional(),
         password: z.string().min(1).max(500).optional(),
         folders: z.array(z.string().min(1).max(200)).max(20).optional(),
+        shared: z.boolean().optional(),
       }),
       await c.req.json(),
     );
     const ok = await updateAccount(ctx, actor, id, {
+      ...(patch.shared !== undefined ? { shared: patch.shared } : {}),
       ...(patch.name ? { name: patch.name } : {}),
       ...(patch.domain !== undefined ? { domain: patch.domain } : {}),
       ...(patch.domains !== undefined ? { domains: patch.domains } : {}),
@@ -573,6 +575,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
         throw new HttpError(400, (err as Error).message);
       }
     }
+    if (!(await loadAccount(ctx, actor, id))) throw new HttpError(404, 'account not found');
     await enqueueSync(ctx, actor, id);
     return c.json({ queued: true }, 202);
   });

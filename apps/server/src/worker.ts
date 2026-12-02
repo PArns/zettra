@@ -2,7 +2,6 @@ import { mkdir, readdir, readFile, rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Actor, AppContext } from './context.js';
 import { withTenant } from './db/db.js';
-import { tenantActor } from './bootstrap.js';
 import { backfillCases } from './services/cases.js';
 import { runPipeline } from './pipeline/pipeline.js';
 import { PIPELINE_QUEUE, type PipelineJob } from './queue.js';
@@ -17,10 +16,9 @@ export async function startWorker(ctx: AppContext, actor: Actor): Promise<() => 
   });
   await ctx.queue.boss.work<SyncJob>(SYNC_QUEUE, { batchSize: 1 }, async ([job]) => {
     if (!job) return;
-    // The job's own tenant: its mails and events belong to that tenant's user and space.
-    const jobActor = await tenantActor(ctx.db, job.data.tenantId);
-    if (!jobActor) throw new Error(`tenant ${job.data.tenantId} has no user or space`);
-    return syncAccount(ctx, jobActor, job.data.accountId);
+    // A system actor of the job's tenant: syncAccount runs as the account's owner (or, shared, as
+    // the tenant's first person).
+    return syncAccount(ctx, { tenantId: job.data.tenantId, userId: '', spaceId: '' }, job.data.accountId);
   });
   // Mail + calendar: periodic sync of all enabled accounts (pg-boss singleton per account).
   const minutes = ctx.config.SYNC_INTERVAL_MIN;
