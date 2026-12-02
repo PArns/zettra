@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, LogOut, UserPlus, UserRound, X } from 'lucide-react';
+import { KeyRound, LogOut, Sparkles, UserPlus, UserRound, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, api, type AuthStatus } from '../api';
 import { formatDate } from '../lib/format';
 import { browserLocale, useI18n, useT } from '../i18n';
+import { openSetupAssistant } from './onboarding/SetupAssistant';
+import { reopenMode } from './onboarding/steps';
 import { Ambient, Brand, LanguageSwitch, Portal, Track, useDialog, useToast } from './ui';
 
 /**
@@ -408,6 +410,14 @@ function AccountDialog({ user, onClose }: { user: NonNullable<AuthStatus['user']
                     English
                   </button>
                 </Track>
+              </div>
+            </div>
+            <div className="acct-row">
+              <span className="acct-label">{t('auth.assistant')}</span>
+              <div className="acct-control">
+                <button type="button" className="btn" onClick={() => { onClose(); openSetupAssistant(); }}>
+                  <Sparkles /> {reopenMode(user) === 'continue' ? t('auth.assistantContinue') : t('auth.assistantAgain')}
+                </button>
               </div>
             </div>
           </section>
