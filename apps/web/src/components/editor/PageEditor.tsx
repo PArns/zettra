@@ -1,4 +1,5 @@
 import { generateHTML, type Editor, type JSONContent } from '@tiptap/core';
+import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -274,7 +275,16 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
           </button>
         </div>
       )}
-      <BubbleMenu editor={editor} className="ed-bubble">
+      <BubbleMenu
+        editor={editor}
+        className="ed-bubble"
+        // Text only: a selected card, live list or drawing has its own controls.
+        shouldShow={({ view, state, from, to, element }) => {
+          const sel = state.selection;
+          const focused = view.hasFocus() || element.contains(document.activeElement);
+          return focused && editor.isEditable && sel instanceof TextSelection && !sel.empty && state.doc.textBetween(from, to).length > 0 && !editor.isActive('codeBlock');
+        }}
+      >
         <FormatButton on={editor.isActive('bold')} label={t('editor.format.bold')} run={() => editor.chain().focus().toggleBold().run()}>
           <Bold />
         </FormatButton>
