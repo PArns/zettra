@@ -13,7 +13,9 @@ import { reopenMode } from './onboarding/steps';
 import { ReminderFields } from './ReminderFields';
 import { TimeZoneField } from './TimeZoneField';
 import { browserZone } from '../lib/timezone';
-import { Ambient, Brand, LanguageSwitch, Portal, ThemeSwitch, Track, useDialog, useToast } from './ui';
+import { Portal, ThemeSwitch, Track, useDialog, useToast } from './ui';
+import { AuthShell, Field, FormMessage, PasswordField, SubmitButton } from './AuthShell';
+import { MIN_PASSWORD } from '../lib/password';
 import { currentTheme, setTheme, type Theme } from '../lib/theme';
 
 /** Switches the theme and saves it with the account (without login the server says 404: ignored). */
@@ -83,23 +85,6 @@ export function AuthGate({ children }: { children: ReactNode }) {
   return s.setupRequired ? <SetupScreen onDone={done} /> : <LoginScreen onDone={done} />;
 }
 
-function AuthCard({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
-  return (
-    <div className="onboarding-backdrop auth-backdrop">
-      <Ambient />
-      <div className="onboarding glass auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
-        <div className="ob-top">
-          <Brand />
-          <LanguageSwitch />
-        </div>
-        <h2 id="auth-title">{title}</h2>
-        <p className="ob-sub">{lead}</p>
-        {children}
-      </div>
-    </div>
-  );
-}
-
 /** Known server refusals in the UI language; anything else is shown as the server sent it. */
 function useAuthError() {
   const t = useT();
@@ -118,6 +103,7 @@ function useSubmit(run: () => Promise<unknown>, onDone: () => void, kind: 'login
   const describe = useAuthError();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState(0);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -126,47 +112,68 @@ function useSubmit(run: () => Promise<unknown>, onDone: () => void, kind: 'login
       await run();
       onDone();
     } catch (err) {
+      setStatus(err instanceof ApiError ? err.status : 0);
       setError(describe(err, kind));
     } finally {
       setBusy(false);
     }
   };
-  return { busy, error, submit };
+  return { busy, error, status, submit, tone: status === 429 ? ('wait' as const) : ('error' as const) };
 }
 
 function SetupScreen({ onDone }: { onDone: () => void }) {
   const t = useT();
+  const [step, setStep] = useState<0 | 1>(0);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const { busy, error, submit } = useSubmit(() => api.setup({ code, email, password, ...(name ? { displayName: name } : {}) }), onDone, 'setup');
+  const { busy, error, status, tone, submit } = useSubmit(() => api.setup({ code, email, password, ...(name ? { displayName: name } : {}) }), onDone, 'setup');
+  // A wrong code is only known at the end: go back to the code with the message.
+  useEffect(() => {
+    if (status === 403) setStep(0);
+  }, [status, error]);
+  const steps = [t('auth.stepCode'), t('auth.stepAccount')];
   return (
-    <AuthCard title={t('auth.setupTitle')} lead={t('auth.setupLead')}>
-      <form className="form-grid auth-form" onSubmit={submit}>
-        <label>
-          {t('auth.code')}
-          <input value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" spellCheck={false} required autoFocus />
-        </label>
-        <label>
-          {t('auth.name')}
-          <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
-        </label>
-        <label>
-          {t('auth.email')}
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required />
-        </label>
-        <label>
-          {t('auth.password')}
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={10} required />
-          <span className="faint">{t('auth.passwordHint')}</span>
-        </label>
-        {error && <div className="auth-error" role="alert">{error}</div>}
-        <button className="btn primary" type="submit" disabled={busy}>
-          {t('auth.create')}
-        </button>
-      </form>
-    </AuthCard>
+    <AuthShell title={t('auth.setupTitle')} lead={step === 0 ? t('auth.setupLead') : t('auth.setupAccountLead')}>
+      <ol className="auth-steps" aria-label={t('auth.setupStep', { n: step + 1, total: 2 })}>
+        {steps.map((label, i) => (
+          <li key={label} className={i === step ? 'on' : i < step ? 'done' : ''} aria-current={i === step ? 'step' : undefined}>
+            <span className="auth-step-n">{i + 1}</span>
+            {label}
+          </li>
+        ))}
+      </ol>
+      {step === 0 ? (
+        <form
+          key="code"
+          className="auth-form auth-setup"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (code.trim()) setStep(1);
+          }}
+        >
+          <Field label={t('auth.code')} value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" spellCheck={false} autoCapitalize="none" required autoFocus aria-invalid={status === 403 || undefined} />
+          <FormMessage error={status === 403 ? error : null} />
+          <div className="auth-actions single">
+            <SubmitButton busy={false}>{t('auth.next')}</SubmitButton>
+          </div>
+        </form>
+      ) : (
+        <form key="account" className="auth-form auth-setup" onSubmit={submit}>
+          <Field label={t('auth.name')} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" autoFocus />
+          <Field label={t('auth.email')} type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required />
+          <PasswordField label={t('auth.password')} value={password} onChange={setPassword} autoComplete="new-password" minLength={MIN_PASSWORD} required isNew />
+          <FormMessage error={status === 403 ? null : error} tone={tone} />
+          <div className="auth-actions">
+            <button type="button" className="btn ghost" onClick={() => setStep(0)}>
+              {t('auth.back')}
+            </button>
+            <SubmitButton busy={busy}>{t('auth.create')}</SubmitButton>
+          </div>
+        </form>
+      )}
+    </AuthShell>
   );
 }
 
@@ -174,24 +181,18 @@ function LoginScreen({ onDone }: { onDone: () => void }) {
   const t = useT();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const { busy, error, submit } = useSubmit(() => api.login(email, password), onDone, 'login');
+  const { busy, error, status, tone, submit } = useSubmit(() => api.login(email, password), onDone, 'login');
+  const wrong = status === 401 && !!error;
   return (
-    <AuthCard title={t('auth.loginTitle')} lead={t('auth.loginLead')}>
-      <form className="form-grid auth-form" onSubmit={submit}>
-        <label>
-          {t('auth.email')}
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required autoFocus />
-        </label>
-        <label>
-          {t('auth.password')}
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
-        </label>
-        {error && <div className="auth-error" role="alert">{error}</div>}
-        <button className="btn primary" type="submit" disabled={busy}>
-          {t('auth.login')}
-        </button>
+    <AuthShell title={t('auth.loginTitle')} lead={t('auth.loginLead')}>
+      <form className="auth-form" onSubmit={submit}>
+        <Field label={t('auth.email')} type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus aria-invalid={wrong || undefined} />
+        <PasswordField label={t('auth.password')} value={password} onChange={setPassword} autoComplete="current-password" required aria-invalid={wrong || undefined} />
+        <FormMessage error={error} tone={tone} />
+        <SubmitButton busy={busy}>{t('auth.login')}</SubmitButton>
+        <p className="auth-foot">{t('auth.forgot')}</p>
       </form>
-    </AuthCard>
+    </AuthShell>
   );
 }
 
@@ -200,41 +201,32 @@ function AcceptScreen({ token, onDone }: { token: string; onDone: () => void }) 
   const info = useQuery({ queryKey: ['link', token], queryFn: () => api.linkInfo(token), retry: false });
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
-  const { busy, error, submit } = useSubmit(() => api.acceptLink(token, password, name || undefined), onDone, 'login');
+  const { busy, error, tone, submit } = useSubmit(() => api.acceptLink(token, password, name || undefined), onDone, 'login');
   if (info.isPending) return <div className="auth-splash">{t('auth.checking')}</div>;
   if (!info.data)
     return (
-      <AuthCard title={t('auth.loginTitle')} lead={t('auth.linkInvalid')}>
-        <button className="btn primary" type="button" onClick={() => { window.history.replaceState(null, '', '/'); window.location.reload(); }}>
-          {t('auth.toLogin')}
-        </button>
-      </AuthCard>
+      <AuthShell title={t('auth.loginTitle')} lead={t('auth.linkInvalid')}>
+        <div className="auth-form">
+          <button className="btn primary auth-submit" type="button" onClick={() => { window.history.replaceState(null, '', '/'); window.location.reload(); }}>
+            {t('auth.toLogin')}
+          </button>
+        </div>
+      </AuthShell>
     );
   const invite = info.data.purpose === 'invite';
   return (
-    <AuthCard
+    <AuthShell
       title={invite ? t('auth.acceptInviteTitle') : t('auth.acceptResetTitle')}
       lead={invite ? t('auth.acceptInviteLead', { tenant: info.data.tenantName, email: info.data.email }) : t('auth.acceptResetLead', { email: info.data.email })}
     >
-      <form className="form-grid auth-form" onSubmit={submit}>
-        {invite && (
-          <label>
-            {t('auth.name')}
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder={info.data.displayName ?? ''} autoComplete="name" />
-          </label>
-        )}
+      <form className="auth-form" onSubmit={submit}>
+        {invite && <Field label={t('auth.name')} value={name} onChange={(e) => setName(e.target.value)} placeholder={info.data.displayName ?? ''} autoComplete="name" />}
         <input type="email" value={info.data.email} autoComplete="username" readOnly hidden />
-        <label>
-          {t('auth.newPassword')}
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={10} required autoFocus />
-          <span className="faint">{t('auth.passwordHint')}</span>
-        </label>
-        {error && <div className="auth-error" role="alert">{error}</div>}
-        <button className="btn primary" type="submit" disabled={busy}>
-          {t('auth.accept')}
-        </button>
+        <PasswordField label={t('auth.newPassword')} value={password} onChange={setPassword} autoComplete="new-password" minLength={MIN_PASSWORD} required autoFocus isNew />
+        <FormMessage error={error} tone={tone} />
+        <SubmitButton busy={busy}>{t('auth.accept')}</SubmitButton>
       </form>
-    </AuthCard>
+    </AuthShell>
   );
 }
 

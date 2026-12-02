@@ -133,7 +133,7 @@ a fixed corner. It is one shared rule at the end of `styles.css` ("Surface glow"
 
   | Tier | Surfaces | Corner | Light | Dark |
   | --- | --- | --- | --- | --- |
-  | Dialog | quick search, account, onboarding, setup, modals, confirm dialogs, history drawer | top left (behind the title) | `--glow-dialog` 40 % | 48 % |
+  | Dialog | quick search, account, onboarding, setup, the sign-in card, modals, confirm dialogs, history drawer | top left (behind the title) | `--glow-dialog` 40 % | 48 % |
   | Sheet | the "+" sheet | bottom right (where it grows from) | 40 % | 48 % |
   | Card | panels, `.glass` cards, case cards and banner, summary box, security banner | top right | `--glow-card` 30 % | 20 % |
   | Chrome | sidebar | bottom left | 30 % | 20 % |
@@ -329,6 +329,37 @@ The account dialog has four sections:
 - **Speicher:** two meters ("4,1 MB von 4,5 MB", "9 von 10 Dokumenten") on a fixed text track, blue,
   amber from 90 %, red at the limit (`GET /api/account/me`).
 - **Agenten (MCP):** personal tokens, shown once; only with the group feature `mcp`.
+
+## Sign-in, first-run setup and invitations
+
+`components/AuthShell.tsx` (+ `auth.css`) is the one frame for the sign-in, the first-run setup
+(super admin with the setup code) and `/accept` (invitation or password reset):
+- **Layout:** brand top left, language and Darstellung switches top right (fixed segment widths,
+  so the font swap cannot move them). Left the constellation and the value line, right one glass
+  card (dialog glow tier). Under 860 px one column: brand, the constellation as a 176 px header
+  (edges faded with a mask), value line, card, switches at the bottom. No horizontal scroll at 390.
+- **Constellation:** a hand-placed SVG (640 × 520, the same picture every time) of document, mail,
+  note, appointment and person slips in their type colours around Zia's orb, threaded together.
+  Motion is CSS only, no frame loop: the slips fade in, the threads draw in once (staggered
+  `stroke-dashoffset` on `pathLength=1`), then a bead of light runs along every third thread. It
+  pauses while the tab is hidden (`visibilitychange` → `.paused`) and stands drawn and still under
+  reduced motion. Decorative: `aria-hidden`.
+- **Value line:** "Deine Dokumente. / Verstanden." as two fixed lines (no font-dependent wrap),
+  then three proof points with icons: Lokal und privat, Fristen im Blick, Zia findet alles.
+- **Form:** the page's `h1` is the card title. E-mail is focused, Enter submits, autocomplete is
+  `username` / `current-password` / `new-password` / `one-time-code`. The password has an eye
+  toggle and an amber Caps Lock badge inside the field. New passwords show a four-step strength
+  meter on a fixed line (`lib/password.ts`, only a hint; the server's minimum of 10 is the gate).
+  Errors sit in a fixed two-line slot above the button (red; a 429 lockout reads amber), the
+  wrong fields get `aria-invalid`, and the button keeps its label and width while a spinner shows.
+  There is no self-service reset, so the card says "Passwort vergessen? Dein Admin kann dir einen
+  Link zum Zurücksetzen schicken."
+- **Setup:** two steps (Code · Konto) with a step bar; the form has a fixed minimum height, so the
+  card does not move between them. A wrong code is only known at the end and leads back to step 1
+  with the message.
+- **Checked** with Playwright (de-DE) at 1440 / 1024 / 390, dark and light, reduced motion and the
+  production CSP: layout shift 0, no console errors or CSP violations, every target ≥ 36 px, keyboard
+  order e-mail → password → eye → button → switches.
 
 ## User groups
 
