@@ -24,7 +24,7 @@ import { can } from '../services/groups.js';
 import { currentPageText } from '../services/pages.js';
 import { applyEnrichment } from './apply.js';
 import { applyGraph } from './graph.js';
-import { assignCases } from '../services/cases.js';
+import { assignCases, leaveCases } from '../services/cases.js';
 import { linkNotesForEvent } from './meetings.js';
 import { meetingActionsStep } from './meeting-actions.js';
 import { speakerStep, type MeetingRecordingProps } from './speakers.js';
@@ -114,9 +114,10 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
     // An e-mail's text stays readable (its attachments are gated as their own nodes); every other
     // quarantined file is never parsed.
     if (sec.verdict === 'quarantined' && !released && ident.kind !== 'email') {
-      await withTenant(ctx.db, tenantId, (tx) =>
-        tx.updateTable('node').set({ status: 'quarantined', content_kind: ident.kind, updated_at: new Date() }).where('id', '=', nodeId).execute(),
-      );
+      await withTenant(ctx.db, tenantId, async (tx) => {
+        await tx.updateTable('node').set({ status: 'quarantined', content_kind: ident.kind, updated_at: new Date() }).where('id', '=', nodeId).execute();
+        await leaveCases(tx, actor, nodeId);
+      });
       return;
     }
     const inputHash = hash(node.blob_sha256, ctx.router.describe('ocr').model ?? '', ctx.router.describe('asr').model ?? '');
@@ -180,7 +181,9 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
       const r = await speakerStep(ctx, actor, { id: nodeId, blob_sha256: node.blob_sha256, original_name: node.original_name, props: meeting }, { extractionId, segments: out.segments }, report, force);
       pages = r.pages;
       outcome.steps.push({ step: 'speakers', status: 'succeeded', note: r.note });
-      if (meeting.meeting.noteId) {
+      // Action items are part of the `meetings` feature of the owner's group.
+      if (meeting.meeting.noteId && !(await can(ctx, actor, 'meetings'))) outcome.steps.push({ step: 'meeting_actions', status: 'skipped', note: 'feature_disabled' });
+      else if (meeting.meeting.noteId) {
         const a = await meetingActionsStep(ctx, actor, { id: nodeId, noteId: meeting.meeting.noteId, startedAt: meeting.meeting.startedAt }, (r, id) => logModelRun(ctx, tenantId, r, id), force);
         outcome.steps.push({ step: 'meeting_actions', status: 'succeeded', note: a.note, ...(a.reused ? { reused: true } : {}) });
       }

@@ -124,6 +124,31 @@ describe('cases assemble themselves', () => {
     expect((await listCases(ctx, actor)).some((c) => c.id === id)).toBe(false);
   });
 
+  it('a security-blocked attachment is never a case member, nor its name', async () => {
+    const from = 'Unbekannt <rechnung@phish.example>';
+    const m1 = await add(makeEml({ subject: 'Ihre Rechnung', body: 'Anbei.', from, messageId: '<q-1@phish.example>', attachment: { name: 'eicar.pdf.js', content: 'var x = 1;' } }), 'q1.eml');
+    await settle();
+    const att = (await ctx.db.selectFrom('edge').select('src').where('dst', '=', m1).where('kind', '=', 'attachment_of').executeTakeFirstOrThrow()).src;
+    expect((await ctx.db.selectFrom('node').select('security').where('id', '=', att).executeTakeFirstOrThrow()).security).toBe('quarantined');
+    // mail + reply + blocked file would be three; without the file it is a plain reply pair.
+    const m2 = await add(makeEml({ subject: 'AW: Ihre Rechnung', body: 'Welche Rechnung?', from: 'Alex <alex@example.org>', messageId: '<q-2@example.org>', headers: { 'In-Reply-To': '<q-1@phish.example>' } }), 'q2.eml');
+    expect([await caseOf(att), await caseOf(m1), await caseOf(m2)]).toEqual([undefined, undefined, undefined]);
+    expect((await listCases(ctx, actor)).some((c) => /eicar/i.test(c.title ?? ''))).toBe(false);
+    const { caseCandidates } = await import('../src/services/case-suggest.js');
+    expect((await caseCandidates(ctx, actor, 50)).some((c) => c.nodeIds.includes(att))).toBe(false);
+  });
+
+  it('a file quarantined after the case formed leaves it, and the case is re-evaluated', async () => {
+    const from = 'Kanzlei Weber <post@weber.example>';
+    const m1 = await add(makeEml({ subject: 'Akte 17/2026', body: 'Anbei die Unterlagen.', from, messageId: '<w-1@weber.example>', attachment: { name: 'unterlagen.txt', content: 'Schriftsatz' } }), 'w1.eml');
+    await settle();
+    const att = (await ctx.db.selectFrom('edge').select('src').where('dst', '=', m1).where('kind', '=', 'attachment_of').executeTakeFirstOrThrow()).src;
+    const m2 = await add(makeEml({ subject: 'AW: Akte 17/2026', body: 'Danke.', from: 'Alex <alex@example.org>', messageId: '<w-2@example.org>', headers: { 'In-Reply-To': '<w-1@weber.example>' } }), 'w2.eml');
+    expect(await caseOf(att)).toBeTruthy();
+    expect((await api().request(`/api/nodes/${att}/security`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'quarantine' }) })).status).toBe(200);
+    expect([await caseOf(att), await caseOf(m1), await caseOf(m2)]).toEqual([undefined, undefined, undefined]);
+  });
+
   it('the startup backfill runs once per tenant', async () => {
     const { backfillCases } = await import('../src/services/cases.js');
     await backfillCases(ctx);

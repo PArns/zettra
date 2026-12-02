@@ -1,7 +1,7 @@
 import { calendarView } from '../services/calendar-view.js';
 import { caseCandidates, dismissCandidate, suggestForCase, suggestForTitle } from '../services/case-suggest.js';
 import { listMemories, recall, remember, setReview, updateMemory } from '../services/memory.js';
-import { assignCases, CASE_EDGES, createCase, getCase, listCases, rebuildCases, setCaseMember, updateCase } from '../services/cases.js';
+import { assignCases, leaveCases, CASE_EDGES, createCase, getCase, listCases, rebuildCases, setCaseMember, updateCase } from '../services/cases.js';
 import { messages } from '../i18n.js';
 import {
   addMarks,
@@ -116,7 +116,7 @@ const uuid = z.string().uuid();
 /** Routes behind a group feature (services/groups.ts); one table instead of a check per handler. */
 const FEATURE_GATES: Array<[RegExp, Feature]> = [
   [/^\/api\/ask(\/|$)/, 'ask'],
-  [/^\/api\/(meetings|speaker-questions|utterances|settings\/meetings)(\/|$)/, 'meetings'],
+  [/^\/api\/(meetings|speaker-questions|utterances|action-items|settings\/meetings)(\/|$)/, 'meetings'],
   [/^\/api\/people\/[^/]+\/(statements|voiceprint)$/, 'meetings'],
   [/^\/api\/(accounts|oauth\/google)(\/|$)/, 'connectors'],
   [/^\/api\/account\/mcp-tokens(\/|$)/, 'mcp'],
@@ -896,6 +896,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
         .insertInto('feedback')
         .values({ id: newId(), tenant_id: actor.tenantId, user_id: actor.userId || null, target_type: 'node', target_id: id, verdict: input.action === 'release' ? 'released' : 'quarantined', note: `security was ${node.security}` })
         .execute();
+      if (input.action === 'quarantine') await leaveCases(tx, actor, id);
       // Released: run the pipeline now (the stored scan is reused, the gate respects the release).
       if (input.action === 'release') await ctx.queue.enqueuePipeline(tx, { tenantId: actor.tenantId, nodeId: id });
       return true;

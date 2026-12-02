@@ -4,7 +4,7 @@
  */
 import { deflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createApi } from '../src/api/app.js';
+import { createApi, featureFor } from '../src/api/app.js';
 import { createTenant } from '../src/bootstrap.js';
 import type { Actor, AppContext } from '../src/context.js';
 import { newId, withTenant } from '../src/db/db.js';
@@ -217,6 +217,16 @@ describe('features', () => {
     const me = (await (await api.request('/api/account/me')).json()) as { features: string[] };
     expect(me.features).not.toContain('cases');
     expect(me.features).toContain('ask');
+  });
+
+  it('meeting action items (review route, Prüfen queue) belong to the meetings feature', async () => {
+    expect(featureFor(`/api/action-items/${newId()}/review`)).toBe('meetings');
+    const { actor: a } = await person({}, FEATURES.filter((f) => f !== 'meetings'));
+    const api = createApi(ctx, a);
+    const res = await api.request(`/api/action-items/${newId()}/review`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ accept: false }) });
+    expect(res.status).toBe(403);
+    const q = (await (await api.request('/api/review')).json()) as { actions: unknown[]; counts: { actions: number } };
+    expect([q.actions, q.counts.actions]).toEqual([[], 0]);
   });
 });
 

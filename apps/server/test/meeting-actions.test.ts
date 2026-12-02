@@ -288,6 +288,47 @@ describe('meeting action items', () => {
     expect(await openIds()).toEqual(['Agenda schreiben', 'Angebot schicken', 'Eigene Aufgabe']);
   });
 
+  it('a meeting to-do finished on the dashboard ticks its line in the notes (and back)', async () => {
+    const n = await newMeeting('Rückblick');
+    await api.request(`/api/meetings/${n}/marks`, jsonReq('POST', { marks: [{ kind: 'text', t: 5, payload: { text: 'Notizen\n- [ ] Folien teilen\n- [ ] Raum buchen' } }] }));
+    const task = (await meeting(n)).actions.tasks.find((x) => x.title === 'Folien teilen')!;
+    const text = async () => ((await (await api.request(`/api/meetings/${n}`)).json()) as { marks: Array<{ payload: { text: string } }> }).marks[0]!.payload.text;
+    expect((await api.request(`/api/tasks/${task.id}`, jsonReq('PATCH', { done: true }))).status).toBe(200);
+    expect(await text()).toBe('Notizen\n- [x] Folien teilen\n- [ ] Raum buchen');
+    expect((await meeting(n)).actions.tasks.map((x) => [x.title, x.done])).toEqual([['Folien teilen', true], ['Raum buchen', false]]);
+    expect((await api.request(`/api/tasks/${task.id}`, jsonReq('PATCH', { done: false }))).status).toBe(200);
+    expect(await text()).toBe('Notizen\n- [ ] Folien teilen\n- [ ] Raum buchen');
+  });
+
+  it("a deleted meeting's review items leave Prüfen and the badge, also those of parts it keeps; undo brings them back", async () => {
+    const n = await newMeeting('Abschluss');
+    await api.request(`/api/meetings/${n}/marks`, jsonReq('POST', { marks: [{ kind: 'text', t: 2, payload: { text: '[x] @Anna Protokoll verschicken' } }] }));
+    const rec = await record(n, 'ACT1C');
+    const done = (await meeting(n)).actions.tasks.find((x) => x.title.includes('Protokoll'))!;
+    expect(done.done).toBe(true); // a done to-do stays when its meeting is deleted
+    type Q = { edges: Array<{ src_id: string }>; actions: Array<{ meetingId: string }>; counts: { edges: number; fields: number; actions: number } };
+    const queue = async () => (await (await api.request('/api/review?limit=200')).json()) as Q;
+    const badge = async () => ((await (await api.request('/api/dashboard')).json()) as { reviewPending: number }).reviewPending;
+    const total = (q: Q) => q.counts.edges + q.counts.fields + q.counts.actions;
+    let q = await queue();
+    expect(q.edges.some((e) => e.src_id === done.id)).toBe(true); // "@Anna" is the machine's reading
+    expect(q.actions.some((a) => a.meetingId === n)).toBe(true);
+    const before = total(q);
+    expect(await badge()).toBe(before);
+
+    expect((await api.request(`/api/nodes/${n}`, { method: 'DELETE' })).status).toBe(200);
+    q = await queue();
+    expect(q.edges.some((e) => e.src_id === done.id)).toBe(false);
+    expect(q.actions.some((a) => a.meetingId === n)).toBe(false);
+    expect(total(q)).toBeLessThan(before);
+    expect(await badge()).toBe(total(q));
+    // The recording went to the trash with its meeting.
+    expect((await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('deleted_at').where('id', '=', rec).executeTakeFirstOrThrow())).deleted_at).not.toBeNull();
+
+    expect((await api.request(`/api/nodes/${n}/restore`, { method: 'POST' })).status).toBe(200);
+    expect(total(await queue())).toBe(before);
+  });
+
   it('dates count in the local zone: a meeting at 00:30 in Berlin is that day', async () => {
     const n4 = await newMeeting('Nachtschicht');
     await withTenant(ctx.db, actor.tenantId, (tx) => tx.updateTable('node').set({ occurred_at: new Date('2026-12-03T23:30:00Z') }).where('id', '=', n4).execute());
