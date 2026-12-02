@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, Check, FolderInput, Mail, Plug, Plus, RefreshCw, Trash, X } from 'lucide-react';
 import { useState } from 'react';
+import { markSetupResume } from '../components/onboarding/steps';
 import { api, type Account, type ConnectionTest, type DomainMode } from '../api';
 import { domainStyle, useDomain } from '../components/domain';
 import { PageHeader, useToast } from '../components/ui';
@@ -79,12 +80,17 @@ function AccountCard({ a }: { a: Account }) {
   const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
+  const auth = useQuery({ queryKey: ['auth'], queryFn: api.authStatus, staleTime: 60_000, retry: false });
+  const admin = !!auth.data && (!auth.data.authEnabled || auth.data.user?.role === 'owner' || !!auth.data.user?.superadmin);
+  // A shared account becomes personal again only by whoever shared it, or an admin (server checks too).
+  const lockedShared = !!a.shared && !a.sharedByYou && !admin;
   const update = useMutation({
     mutationFn: (patch: Record<string, unknown>) => api.updateAccount(a.id, patch),
     onSuccess: (r) => {
       toast(r.reclassified ? t('connections.toast.savedN', { count: r.reclassified }) : t('connections.toast.saved'));
       void qc.invalidateQueries();
     },
+    onError: (e) => toast((e as Error).message),
   });
   const sync = useMutation({
     mutationFn: () => api.syncAccount(a.id),
@@ -117,8 +123,8 @@ function AccountCard({ a }: { a: Account }) {
           <b>{a.name}</b> <span className="faint">· {t(KIND_LABEL[a.kind])}</span>
           <div className="faint conn-sub">{subtitle}</div>
         </div>
-        <label className="toggle" title={t('connections.account.sharedTitle')}>
-          <input type="checkbox" checked={!!a.shared} onChange={(e) => update.mutate({ shared: e.target.checked })} /> {t('connections.account.shared')}
+        <label className="toggle" title={t(lockedShared ? 'connections.account.sharedLocked' : 'connections.account.sharedTitle')}>
+          <input type="checkbox" checked={!!a.shared} disabled={lockedShared} onChange={(e) => update.mutate({ shared: e.target.checked })} /> {t('connections.account.shared')}
         </label>
         <label className="toggle" title={a.enabled ? t('connections.account.active') : t('connections.account.paused')}>
           <input type="checkbox" checked={a.enabled} onChange={(e) => update.mutate({ enabled: e.target.checked })} />{' '}
@@ -317,7 +323,8 @@ export function AddAccount({ onDone }: { onDone: () => void }) {
   );
 }
 
-export function GoogleConnect() {
+/** `fromSetup`: started inside the setup assistant, which reopens at this step after Google's redirect. */
+export function GoogleConnect({ fromSetup = false }: { fromSetup?: boolean }) {
   const t = useT();
   const status = useQuery({ queryKey: ['google-status'], queryFn: api.googleStatus });
   const [mail, setMail] = useState(true);
@@ -327,7 +334,10 @@ export function GoogleConnect() {
   const toast = useToast();
   const start = useMutation({
     mutationFn: () => api.googleStart({ mail, calendar, ...(domains.length ? { domains } : {}), domainMode: mode }),
-    onSuccess: (r) => window.location.assign(r.url),
+    onSuccess: (r) => {
+      if (fromSetup) markSetupResume();
+      window.location.assign(r.url);
+    },
     onError: (e) => toast((e as Error).message),
   });
   if (!status.data?.configured) {

@@ -109,8 +109,8 @@ a fixed corner. It is one shared rule at the end of `styles.css` ("Surface glow"
   | --- | --- | --- | --- | --- |
   | Dialog | quick search, account, onboarding, setup, modals, confirm dialogs, history drawer | top left (behind the title) | `--glow-dialog` 40 % | 48 % |
   | Sheet | the "+" sheet | bottom right (where it grows from) | 40 % | 48 % |
-  | Card | panels, `.glass` cards, case cards and banner, summary box, security banner | top right | `--glow-card` 30 % | 12 % |
-  | Chrome | sidebar | bottom left | 30 % | 12 % |
+  | Card | panels, `.glass` cards, case cards and banner, summary box, security banner | top right | `--glow-card` 30 % | 20 % |
+  | Chrome | sidebar | bottom left | 30 % | 20 % |
   | Pop | menus, map popovers, toasts, a note's file chips | top left, small | `--glow-pop` 16 % | 16 % |
   | None | table rows and list rows, search results, timeline items, tables in a `.table-wrap` (inbox, admin tenants and groups), document text, preview, the handwriting sheet, calendar grid, the peek panel, tooltips, fields | | | |
 
@@ -119,6 +119,12 @@ a fixed corner. It is one shared rule at the end of `styles.css` ("Surface glow"
   dialog `--ink` 13.1 / 12.9, `--ink-3` 5.4 / 5.4; card `--ink` 11.6 / 10.7, `--ink-3` 4.8 / 4.5;
   "+" sheet `--ink-3` 5.7 / 5.6; sidebar `--ink-3` 5.9 / 6.4. Dark cards are weakest because
   their translucent fill already shows the light field.
+- **Dark cards at 20 %** (was 12 %): `--ink-3` in dark mode went from `oklch(0.70 0.025 240)` to
+  `oklch(0.72 0.025 240)` (relative luminance 0.345 → 0.375) so cards and the sidebar carry a
+  visible glow. Measured on the dashboard at 1440 px, worst 6 × 6 px spot in the glow corner over
+  nine samples across the light field's 72 s drift: cards 4.67:1 (12 %, old ink) → 4.97:1 (20 %,
+  new ink); sidebar 5.98:1 → 6.33:1. At 20 % with the old ink the cards would have dropped to
+  4.62:1. Light mode is unchanged.
 - **Adding a surface:** put its class in the shared selector, and in the tier rule if it is not a
   card. Do not paint gradients per component.
 

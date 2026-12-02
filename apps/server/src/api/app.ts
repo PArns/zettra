@@ -52,7 +52,7 @@ import type { Actor, AppContext } from '../context.js';
 import { sql } from 'kysely';
 import { newId, withTenant } from '../db/db.js';
 import { accountUsage, quotaError } from '../services/quota.js';
-import { canRelease, listQuarantine, purge, quarantineCount, release, rescan, type QuarantineScope } from '../services/quarantine.js';
+import { canRelease, exportZip, listQuarantine, purge, quarantineCount, release, rescan, type QuarantineScope } from '../services/quarantine.js';
 import { FEATURES, FeatureDisabled, featuresOf, groupNames, requireFeature, type Feature } from '../services/groups.js';
 import { createMcpToken, listMcpTokens, revokeMcpToken } from '../services/mcp-tokens.js';
 import { dashboard, getLayout, importantMails, recentJobs, setLayout, setNodeState } from '../services/dashboard.js';
@@ -542,6 +542,12 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const input = parse(z.object({ kind: z.enum(['imap', 'ics', 'caldav']), config: z.record(z.string(), z.unknown()), password: z.string().max(500).optional() }), await c.req.json());
     return c.json(await testConnection({ kind: input.kind, config: input.config, ...(input.password ? { password: input.password } : {}) }));
   });
+  /** Admin rights of the signed-in person: tenant owner or super admin (everyone without login). */
+  const quarantineScope = (c: { get: (k: 'user') => SessionUser | undefined }): QuarantineScope => {
+    const user = c.get('user');
+    if (!authOn || !user) return { admin: true, superadmin: true }; // single user without login
+    return { admin: user.role === 'owner' || user.superadmin, superadmin: user.superadmin };
+  };
   app.patch('/api/accounts/:id', async (c) => {
     const id = parse(uuid, c.req.param('id'));
     const patch = parse(
@@ -566,8 +572,9 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
       ...(patch.password ? { password: patch.password } : {}),
       ...(patch.folders ? { config: { folders: patch.folders } } : {}),
-    });
+    }, quarantineScope(c).admin);
     if (!ok) throw new HttpError(404, 'account not found');
+    if (ok === 'forbidden') throw new HttpError(403, 'only whoever shared this account, or an admin, can make it personal');
     const reclassified = patch.domain !== undefined || patch.domains !== undefined || patch.domainMode ? (await reclassifyAfterAccountChange(ctx, actor)).reclassified : 0;
     return c.json({ ok: true, reclassified });
   });
@@ -749,11 +756,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   registerPageRoutes(app, ctx, actor);
 
   // ---- Quarantine: blocked files, why, and what to do with them ------------------------------
-  const quarantineScope = (c: { get: (k: 'user') => SessionUser | undefined }): QuarantineScope => {
-    const user = c.get('user');
-    if (!authOn || !user) return { admin: true, superadmin: true }; // single user without login
-    return { admin: user.role === 'owner' || user.superadmin, superadmin: user.superadmin };
-  };
+
   app.get('/api/quarantine', async (c) => {
     const scope = quarantineScope(c);
     return c.json({ admin: scope.admin, items: await listQuarantine(ctx, actor, scope) });
@@ -770,6 +773,20 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     if (r === 'not_found') throw new HttpError(404, 'not in quarantine');
     if (r === 'forbidden') throw new HttpError(403, 'only an admin (a virus signature: a super admin) can release this file');
     return c.json({ ok: true });
+  });
+  // Password ZIP for admins; the password travels in a header (shown once, never stored).
+  app.post('/api/quarantine/:id/zip', async (c) => {
+    const r = await exportZip(ctx, actor, quarantineScope(c), parse(uuid, c.req.param('id')));
+    if (r === 'not_found') throw new HttpError(404, 'not in quarantine');
+    if (r === 'forbidden') throw new HttpError(403, 'only an admin can download blocked files');
+    return new Response(new Uint8Array(r.zip), {
+      headers: {
+        'content-type': 'application/zip',
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.filename)}`,
+        'x-zip-password': r.password,
+        'cache-control': 'no-store',
+      },
+    });
   });
   app.delete('/api/quarantine/:id', async (c) => {
     parse(z.object({ confirm: z.literal(true) }), await c.req.json());

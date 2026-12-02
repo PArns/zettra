@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, RefreshCw, ShieldCheck, ShieldOff, Trash } from 'lucide-react';
+import { ChevronDown, Copy, FileArchive, RefreshCw, ShieldCheck, ShieldOff, Trash } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, type QuarantineItem } from '../api';
@@ -144,6 +144,21 @@ function QuarantineDetail({ item, showOwner }: { item: QuarantineItem; showOwner
   const rescan = useMutation({ mutationFn: () => api.rescanQuarantined(item.id), onSuccess: (r) => done(t(`quarantinePage.rescanned.${r.verdict}` as MessageKey), r.verdict !== 'quarantined'), onError: fail });
   const purge = useMutation({ mutationFn: () => api.purgeQuarantined(item.id), onSuccess: () => done(t('quarantinePage.deleted')), onError: fail });
   const release = useMutation({ mutationFn: () => api.releaseQuarantined(item.id), onSuccess: () => done(t('quarantinePage.released')), onError: fail });
+  // Password ZIP (admins): the browser saves the file, the password is shown here once.
+  const [zipPassword, setZipPassword] = useState('');
+  const zip = useMutation({
+    mutationFn: () => api.quarantineZip(item.id),
+    onSuccess: ({ blob, password, filename }) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setZipPassword(password);
+    },
+    onError: fail,
+  });
   const reasons = reasonsOf(item);
   const tag = intlLocale();
   const from = item.parent
@@ -212,7 +227,7 @@ function QuarantineDetail({ item, showOwner }: { item: QuarantineItem; showOwner
           </>
         )}
       </dl>
-      <p className="faint q-note">{t('quarantinePage.noPreview')}</p>
+      <p className="faint q-note">{t(showOwner ? 'quarantinePage.noPreviewAdmin' : 'quarantinePage.noPreview')}</p>
       <div className="q-actions">
         <button type="button" className="btn" disabled={rescan.isPending} onClick={() => rescan.mutate()}>
           <RefreshCw className={rescan.isPending ? 'spin' : ''} /> {t('quarantinePage.rescan')}
@@ -225,8 +240,26 @@ function QuarantineDetail({ item, showOwner }: { item: QuarantineItem; showOwner
             <ShieldCheck /> {t('quarantinePage.release')}
           </button>
         )}
+        {showOwner && (
+          <button type="button" className="btn ghost" disabled={zip.isPending} onClick={() => window.confirm(t('quarantinePage.zipConfirm', { name: item.name })) && zip.mutate()}>
+            <FileArchive /> {t('quarantinePage.zip')}
+          </button>
+        )}
         {!item.canRelease && item.av?.status === 'infected' && <span className="faint q-note">{t('quarantinePage.releaseSuperOnly')}</span>}
       </div>
+      {zipPassword && (
+        <div className="notice q-zip" role="status">
+          <span>{t('quarantinePage.zipPassword')}</span>
+          <code className="mono q-zip-pw">{zipPassword}</code>
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={() => void navigator.clipboard?.writeText(zipPassword).then(() => toast(t('auth.copied')), () => undefined)}
+          >
+            <Copy /> {t('quarantinePage.zipCopy')}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

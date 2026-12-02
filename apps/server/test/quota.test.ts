@@ -223,7 +223,8 @@ describe('folder inbox over the limit', () => {
     const warn = console.warn;
     const lines: string[] = [];
     console.warn = (...m: unknown[]) => void lines.push(m.join(' '));
-    const stop = startFolderWatcher(ctx, a, dir, 20);
+    // Back-off of a minute: only noticing the freed room can ingest the file within the test.
+    const stop = startFolderWatcher(ctx, a, dir, 20, 60_000);
     try {
       await until(async () => JSON.stringify(await status()) === JSON.stringify({ blocked: 'docs', waiting: 1, failing: 0 }));
       expect(await status()).toEqual({ blocked: 'docs', waiting: 1, failing: 0 });
@@ -235,8 +236,36 @@ describe('folder inbox over the limit', () => {
 
       await saveGroup(ctx, a.tenantId, { name: `room-${newId().slice(-6)}`, maxBytes: null, maxDocs: null, features: [...FEATURES] }, groupId);
       await until(async () => !(await readdir(dir)).includes('scan.txt'));
+      expect(await readdir(dir)).not.toContain('scan.txt');
       await until(async () => (await status() as { blocked: unknown }).blocked === null);
       expect(await status()).toEqual({ blocked: null, waiting: 0, failing: 0 });
+    } finally {
+      stop();
+      console.warn = warn;
+    }
+  });
+
+  it('a file waiting for room is tried again right away when something goes to the trash', async () => {
+    const { mkdtemp, writeFile, utimes, readdir } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { startFolderWatcher } = await import('../src/worker.js');
+    const { actor: a } = await person({ maxDocs: 1 });
+    const old = await ingest(ctx, a, { bytes: enc('Alte Rechnung, kann weg'), filename: 'alt.txt', source: 'upload' });
+    const dir = await mkdtemp(join(tmpdir(), 'zettra-inbox-'));
+    const file = join(dir, 'neu.txt');
+    await writeFile(file, 'Neuer Scan, wartet auf Platz');
+    await utimes(file, new Date(Date.now() - 10_000), new Date(Date.now() - 10_000));
+    const warn = console.warn;
+    console.warn = () => {};
+    const stop = startFolderWatcher(ctx, a, dir, 20, 60_000);
+    try {
+      await new Promise((r) => setTimeout(r, 300)); // failed once, next try in a minute
+      expect(await readdir(dir)).toContain('neu.txt');
+      await deleteNode(ctx, a, old.nodeId);
+      for (let i = 0; i < 50 && (await readdir(dir)).includes('neu.txt'); i++) await new Promise((r) => setTimeout(r, 30));
+      expect(await readdir(dir)).not.toContain('neu.txt');
+      expect((await usage(a)).usedDocs).toBe(1);
     } finally {
       stop();
       console.warn = warn;
