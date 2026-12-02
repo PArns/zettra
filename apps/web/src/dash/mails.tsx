@@ -65,7 +65,7 @@ export function MailsCard({ a }: { a: Attention }) {
 function MailRow({ m, leaving, onDone }: { m: ImportantMail; leaving: boolean; onDone: () => void }) {
   const t = useT();
   const actions = useDashActions();
-  const node = { id: m.id, type: 'email', title: m.title };
+  const node = { id: m.id, type: 'email', title: m.title, unread: m.unread };
   const open = () => actions.peek(node);
   const d = m.due ? daysUntil(m.due) : null;
   const dueCls = d === null ? '' : d <= 1 ? 'today' : d <= 7 ? 'soon' : '';

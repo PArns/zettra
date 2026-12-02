@@ -15,6 +15,8 @@ export interface ActionNode {
   id: string;
   type: string;
   title: string | null;
+  /** Mails: whether it is still unread for this person (opening it then marks it read). */
+  unread?: boolean;
 }
 
 interface DashActions {

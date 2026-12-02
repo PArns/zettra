@@ -31,8 +31,8 @@ export function Peek({ node, onClose }: { node: ActionNode; onClose: () => void 
   const [seen, setSeen] = useState(true);
   useEffect(() => {
     setSeen(true);
-    if (node.type === 'email') void actions.setState(node.id, { seen: true });
-  }, [node.id, node.type, actions]);
+    if (node.type === 'email' && node.unread !== false) void actions.setState(node.id, { seen: true });
+  }, [node.id, node.type, node.unread, actions]);
 
   return (
     <Portal>
