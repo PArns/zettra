@@ -21,7 +21,13 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Eye, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { DashActionsProvider, useDashActions } from '../dash/actions';
+import { EventsCard } from '../dash/events';
+import { CARD_TITLE, CardsProvider, DashCard, useCards, type CardId } from '../dash/layout';
+import { MailsCard } from '../dash/mails';
+import { TodayStrip } from '../dash/today';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, type AskResult, type Attention, type Dashboard as DashboardData, type TaskItem } from '../api';
 import { useDomain } from '../components/domain';
@@ -31,7 +37,7 @@ import { CaseStatusChip } from '../components/cases';
 import { dueForBucket, nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
 import { currentLocale, useT, type MessageKey } from '../i18n';
 import { CountUp, NodeIcon, Portal, useDialog, useLeaving, useToast } from '../components/ui';
-import { daysUntil, formatDate, formatMoney, formatTime, formatWeekdayDate, greeting, reasonLabel } from '../lib/format';
+import { daysUntil, formatDate, formatMoney, greeting, reasonLabel } from '../lib/format';
 
 const eur = (n: number) => formatMoney(n);
 const HINTS: MessageKey[] = ['zia.hints.todo', 'zia.hints.fixedCosts', 'zia.hints.cancel', 'zia.hints.insurance'];
@@ -73,50 +79,134 @@ function useSpeech() {
 }
 
 export function Dashboard() {
+  return (
+    <DashActionsProvider>
+      <CardsProvider>
+        <DashboardView />
+      </CardsProvider>
+    </DashActionsProvider>
+  );
+}
+
+function DashboardView() {
   const { domain, domains } = useDomain();
   const dash = useQuery({ queryKey: ['dashboard'], queryFn: api.dashboard, refetchInterval: 5000 });
   const att = useQuery({ queryKey: ['attention', domain], queryFn: () => api.attention(domain), refetchInterval: 5000 });
   const brief = useQuery({ queryKey: ['brief', domain], queryFn: () => api.brief(domain), refetchInterval: 30_000 });
   const speech = useSpeech();
+  const cards = useCards();
   const domainTitle = domains.find((d) => d.key === domain)?.title;
   const t = useT();
+  const [briefOpen, setBriefOpen] = useState(false);
 
-  const sub = brief.data ? brief.data.lines.slice(1, 3).join(' ') : t('zia.moment');
+  const sub = brief.data ? brief.data.lines.slice(1).join(' ') : t('zia.moment');
   return (
     <div className="zia">
       <div className="zia-inner">
-        <section className="hero">
-          <div className={`orb ${dash.data?.status.ingesting || speech.speaking ? 'busy' : ''}`} />
-          <h1>{dash.data?.userName ? t('zia.greetingName', { greeting: greeting(), name: dash.data.userName }) : t('zia.greetingPlain', { greeting: greeting() })}</h1>
-          <p>
-            {domainTitle && <span className="domain-badge">{domainTitle}</span>} {sub}{' '}
+        <header className="dash-head">
+          <div className={`orb sm ${dash.data?.status.ingesting || speech.speaking ? 'busy' : ''}`} aria-hidden="true" />
+          <div className="dash-hello">
+            <h1>{dash.data?.userName ? t('zia.greetingName', { greeting: greeting(), name: dash.data.userName }) : t('zia.greetingPlain', { greeting: greeting() })}</h1>
+            <button type="button" className={`dash-brief ${briefOpen ? 'open' : ''}`} aria-expanded={briefOpen} onClick={() => setBriefOpen((o) => !o)} title={briefOpen ? undefined : t('dash.briefMore')}>
+              {domainTitle && <span className="domain-badge">{domainTitle}</span>} {sub}
+            </button>
+          </div>
+          <div className="dash-head-tools">
             {speech.supported && brief.data && (
-              <button className="speak" onClick={() => (speech.speaking ? speech.stop() : speech.speak(brief.data!.text))} title={t('zia.readAloudTitle')}>
-                {speech.speaking ? <Square size={13} /> : <Volume2 size={13} />} {speech.speaking ? t('zia.stop') : t('zia.readAloud')}
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => (speech.speaking ? speech.stop() : speech.speak(brief.data!.text))}
+                title={speech.speaking ? t('zia.stop') : t('zia.readAloudTitle')}
+                aria-label={speech.speaking ? t('zia.stop') : t('zia.readAloudTitle')}
+                aria-pressed={speech.speaking}
+              >
+                {speech.speaking ? <Square /> : <Volume2 />}
               </button>
             )}
-          </p>
-          <AskBox />
-        </section>
-
-        {att.data && dash.data && (
-          <div className="bento">
-            {/* Two balanced columns: the cancellation windows sit under the feed. */}
+            <button type="button" className={`btn sm ${cards.editing ? 'primary' : 'ghost'}`} aria-pressed={cards.editing} title={t('dash.layout.customise')} onClick={() => cards.setEditing(!cards.editing)}>
+              {cards.editing ? <Check /> : <SlidersHorizontal />} <span className="dash-tool-label">{cards.editing ? t('dash.layout.done') : t('dash.layout.customise')}</span>
+            </button>
+          </div>
+        </header>
+        <AskBox />
+        <TodayStrip a={att.data} d={dash.data} />
+        {cards.editing && <CustomiseBar />}
+        {att.data && dash.data ? (
+          <Bento a={att.data} d={dash.data} />
+        ) : att.isError || dash.isError ? (
+          <div className="glass card feed-empty dash-error" role="alert">
+            {t('common.error', { message: ((att.error ?? dash.error) as Error).message })}
+          </div>
+        ) : (
+          <div className="bento" aria-hidden="true">
             <div className="span-7 col">
-              <FeedCard a={att.data} />
-              <ContractsCard a={att.data} />
+              <div className="glass card card-skeleton" />
+              <div className="glass card card-skeleton" />
             </div>
             <div className="span-5 col">
-              <MiniCalendar />
-              <ActiveCasesCard />
-              <EventsCard a={att.data} />
-              <LedgerCard a={att.data} />
+              <div className="glass card card-skeleton" />
+              <div className="glass card card-skeleton" />
             </div>
-            <LinksCard a={att.data} />
-            <SystemCard d={dash.data} />
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function Bento({ a, d }: { a: Attention; d: DashboardData }) {
+  const cards = useCards();
+  const render = (id: CardId) =>
+    ({
+      feed: <FeedCard a={a} />,
+      mails: <MailsCard a={a} />,
+      contracts: <ContractsCard a={a} />,
+      events: <EventsCard a={a} />,
+      calendar: <MiniCalendar />,
+      cases: <ActiveCasesCard />,
+      ledger: <LedgerCard a={a} />,
+      links: <LinksCard a={a} />,
+      system: <SystemCard d={d} />,
+    })[id];
+  const main = cards.column('main');
+  const side = cards.column('side');
+  // A column the person emptied gives its width to the other.
+  const one = !main.length || !side.length;
+  return (
+    <div className={`bento ${cards.editing ? 'editing' : ''}`}>
+      {main.length > 0 && <div className={`${one ? 'span-12' : 'span-7'} col`}>{main.map((id) => <Fragment key={id}>{render(id)}</Fragment>)}</div>}
+      {side.length > 0 && <div className={`${one ? 'span-12' : 'span-5'} col`}>{side.map((id) => <Fragment key={id}>{render(id)}</Fragment>)}</div>}
+      {cards.column('full').map((id) => (
+        <div key={id} className="span-12 col">
+          {render(id)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** "Anpassen": hidden cards come back from here; "Zurücksetzen" restores the default layout. */
+function CustomiseBar() {
+  const t = useT();
+  const cards = useCards();
+  return (
+    <div className="glass card customise" role="region" aria-label={t('dash.layout.customise')}>
+      <span className="customise-hint">{t('dash.layout.hint')}</span>
+      <span className="customise-hidden">
+        {cards.hidden.length === 0 ? (
+          <span className="faint">{t('dash.layout.noneHidden')}</span>
+        ) : (
+          cards.hidden.map((id) => (
+            <button key={id} type="button" className="chip" onClick={() => cards.setHidden(id, false)} title={t('dash.layout.show')}>
+              <Eye size={14} /> {t(CARD_TITLE[id])}
+            </button>
+          ))
+        )}
+      </span>
+      <button type="button" className="btn sm ghost" disabled={cards.isDefault} onClick={cards.reset}>
+        <RotateCcw /> {t('dash.layout.reset')}
+      </button>
     </div>
   );
 }
@@ -161,8 +251,9 @@ function AskBox() {
       return { label: t('dnd.ask', { title }), run: () => submit(t('dnd.askQuestion', { title })) };
     },
   });
+  const [focused, setFocused] = useState(false);
   return (
-    <>
+    <div className="ask-wrap">
       <form
         {...drop.props}
         className={`ask glass drop-target ${drop.over ? 'drop-over' : ''}`}
@@ -172,23 +263,34 @@ function AskBox() {
         }}
       >
         <Search />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={narrow ? t('zia.askPlaceholderShort') : t('zia.askPlaceholder')} aria-label={t('zia.askPlaceholderShort')} />
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          placeholder={narrow ? t('zia.askPlaceholderShort') : t('zia.askPlaceholder')}
+          aria-label={t('zia.askPlaceholderShort')}
+        />
         <button type="submit" disabled={askM.isPending}>
           <Sparkles size={16} /> {askM.isPending ? t('zia.thinking') : t('zia.ask')}
         </button>
       </form>
+      {/* Overlays under the bar: suggestions while it has focus, the answer once there is one. Neither pushes the page. */}
       {askM.data ? (
         <AnswerCard r={askM.data} onClose={() => askM.reset()} />
       ) : (
-        <div className="ask-hints">
-          {HINTS.map((h) => (
-            <button key={h} onClick={() => submit(t(h))}>
-              {t(h)}
-            </button>
-          ))}
-        </div>
+        focused &&
+        !q && (
+          <div className="ask-hints pop">
+            {HINTS.map((h) => (
+              <button key={h} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => submit(t(h))}>
+                {t(h)}
+              </button>
+            ))}
+          </div>
+        )
       )}
-    </>
+    </div>
   );
 }
 
@@ -227,8 +329,13 @@ function AnswerCard({ r, onClose }: { r: AskResult; onClose: () => void }) {
         : r.mode === 'extractive'
           ? t('zia.mode.extractive')
           : '';
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
   return (
-    <div className="answer glass">
+    <div className="answer glass pop" role="region" aria-label={r.question}>
       <div className="answer-head">
         <Sparkles size={15} /> <b>{r.question}</b>
         <button className="icon-btn" onClick={onClose} style={{ marginLeft: 'auto' }} aria-label={t('common.close')}>
@@ -332,17 +439,11 @@ function FeedCard({ a }: { a: Attention }) {
     const r = await api.cancellation(t.docId);
     setLetter({ title: t.title, text: r.letter });
   };
+  const actions = useDashActions();
   const tasks = a.tasks.filter((x) => !gone.has(x.id));
   const total = tasks.length;
   return (
-    <div className="glass card span-7 feed">
-      <div className="card-head">
-        <span className="ico">
-          <Bell />
-        </span>
-        {t('zia.feed.title')}
-        <span className="more">{total === 0 ? t('zia.feed.nothingOpen') : t('zia.feed.open', { count: total })}</span>
-      </div>
+    <DashCard id="feed" icon={Bell} className="feed" count={total === 0 ? t('zia.feed.nothingOpen') : t('zia.feed.open', { count: total })}>
       {total === 0 && <div className="feed-empty">{t('zia.feed.empty')}</div>}
       {BUCKETS.map(({ key, label }) => {
         const items = tasks.filter((t) => t.bucket === key);
@@ -362,17 +463,13 @@ function FeedCard({ a }: { a: Attention }) {
                     <Icon size={16} />
                   </div>
                   <div className="t">
-                    {task.docId ? (
-                      <Link to={`/n/${task.docId}`} className="task-title" draggable={false}>
-                        {task.title}
-                      </Link>
-                    ) : (
-                      task.title
-                    )}
+                    <button type="button" className="task-title" draggable={false} onClick={() => actions.peek(task.docId ? { id: task.docId, type: 'document', title: task.docTitle } : { id: task.id, type: 'task', title: task.title })}>
+                      {task.title}
+                    </button>
                     {task.docId && (
-                      <Link to={`/n/${task.docId}`} className="m task-doc">
+                      <button type="button" className="m task-doc" onClick={() => actions.peek({ id: task.docId!, type: 'document', title: task.docTitle })}>
                         {task.docTitle ?? t('common.document')} →
-                      </Link>
+                      </button>
                     )}
                   </div>
                   <span className={`due ${due.cls}`} title={task.due ? t('zia.feed.dueOn', { date: formatDate(task.due) }) : undefined}>
@@ -432,7 +529,7 @@ function FeedCard({ a }: { a: Attention }) {
           <p className="answer-mode" style={{ fontSize: 12 }}>{t('zia.feed.letterHint')}</p>
         </Modal>
       )}
-    </div>
+    </DashCard>
   );
 }
 
@@ -457,55 +554,12 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-function EventsCard({ a }: { a: Attention }) {
-  const navigate = useNavigate();
-  const t = useT();
-  if (a.events.length === 0) return null;
-  const fmt = (e: Attention['events'][number]) => {
-    if (e.all_day) return formatDate(e.start);
-    const d = new Date(e.start);
-    const today = new Date().toDateString() === d.toDateString();
-    return `${today ? t('zia.events.today') : formatWeekdayDate(d)} ${formatTime(d)}`;
-  };
-  return (
-    <div className="glass card">
-      <div className="card-head">
-        <span className="ico">
-          <CalendarClock />
-        </span>
-        {t('zia.events.title')}
-      </div>
-      <div className="glass-list">
-        {a.events.slice(0, 6).map((e) => (
-          <EventRow key={e.id} e={e} onOpen={() => navigate(`/n/${e.id}`)}>
-            <span className="t">
-              {e.title}
-              <div className="m">
-                {fmt(e)}
-                {e.location ? ` · ${e.location}` : ''}
-                {e.attendees ? ` · ${t('zia.events.attendees', { count: e.attendees })}` : ''}
-              </div>
-            </span>
-            {e.notes > 0 && <span className="due">{t('zia.events.notes', { count: e.notes })}</span>}
-          </EventRow>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 function LedgerCard({ a }: { a: Attention }) {
-  const navigate = useNavigate();
+  const actions = useDashActions();
   const t = useT();
   const l = a.ledger;
   return (
-    <div className="glass card">
-      <div className="card-head">
-        <span className="ico">
-          <Wallet />
-        </span>
-        {t('zia.ledger.title')}
-      </div>
+    <DashCard id="ledger" icon={Wallet} count={l.items.length ? t('dash.ledger.count', { amount: eur(l.monthlyTotal) }) : undefined}>
       {l.items.length === 0 ? (
         <div className="feed-empty">{t('zia.ledger.empty')}</div>
       ) : (
@@ -516,33 +570,28 @@ function LedgerCard({ a }: { a: Attention }) {
           </div>
           <div className="glass-list">
             {l.items.slice(0, 5).map((i) => (
-              <div key={i.nodeId} className="glass-row" onClick={() => navigate(`/n/${i.nodeId}`)} {...nodeDragProps({ id: i.nodeId, type: 'document', title: i.issuer ?? i.title })}>
+              <button key={i.nodeId} type="button" className="glass-row" onClick={() => actions.peek({ id: i.nodeId, type: 'document', title: i.title })} {...nodeDragProps({ id: i.nodeId, type: 'document', title: i.issuer ?? i.title })}>
                 <span className="t">{i.issuer ?? i.title}</span>
                 <span className="m">{eur(i.monthly)}</span>
-              </div>
+              </button>
             ))}
           </div>
         </>
       )}
-    </div>
+    </DashCard>
   );
 }
 
 function ContractsCard({ a }: { a: Attention }) {
-  const navigate = useNavigate();
+  const actions = useDashActions();
   const t = useT();
-  if (a.contracts.length === 0) return null;
+  const soon = a.contracts.filter((c) => (c.daysLeft ?? 99) <= 30).length;
   return (
-    <div className="glass card">
-      <div className="card-head">
-        <span className="ico">
-          <FileSignature />
-        </span>
-        {t('zia.contracts.title')}
-      </div>
+    <DashCard id="contracts" icon={FileSignature} count={a.contracts.length === 0 ? t('dash.contracts.none') : soon ? t('dash.contracts.soon', { count: soon }) : t('dash.contracts.count', { count: a.contracts.length })}>
+      {a.contracts.length === 0 && <div className="feed-empty">{t('dash.contracts.empty')}</div>}
       <div className="glass-list">
         {a.contracts.slice(0, 4).map((c) => (
-          <div key={c.nodeId} className="glass-row" onClick={() => navigate(`/n/${c.nodeId}`)} {...nodeDragProps({ id: c.nodeId, type: 'document', title: c.issuer ?? c.title })}>
+          <button key={c.nodeId} type="button" className="glass-row" onClick={() => actions.peek({ id: c.nodeId, type: 'document', title: c.title })} {...nodeDragProps({ id: c.nodeId, type: 'document', title: c.issuer ?? c.title })}>
             <span className="t">
               {c.issuer ?? c.title}
               <div className="m">
@@ -553,10 +602,10 @@ function ContractsCard({ a }: { a: Attention }) {
             <span className={`due ${c.daysLeft !== null && c.daysLeft <= 14 ? 'today' : c.daysLeft !== null && c.daysLeft <= 30 ? 'soon' : ''}`}>
               {t('zia.contracts.daysLeft', { count: c.daysLeft ?? '–' })}
             </span>
-          </div>
+          </button>
         ))}
       </div>
-    </div>
+    </DashCard>
   );
 }
 
@@ -578,16 +627,16 @@ function LinksCard({ a }: { a: Attention }) {
   });
   const kindLabel = (kind: string) => (LINK_KINDS[kind] ? t(LINK_KINDS[kind]!) : kind);
   return (
-    <div className="glass card span-12">
-      <div className="card-head">
-        <span className="ico">
-          <LinkIcon />
-        </span>
-        {t('zia.links.title')}
+    <DashCard
+      id="links"
+      icon={LinkIcon}
+      count={a.links.length ? t('dash.links.count', { count: a.links.length }) : undefined}
+      more={
         <Link to="/review" className="more">
           {t('zia.links.reviewAll')} <ArrowRight size={12} />
         </Link>
-      </div>
+      }
+    >
       {a.links.length === 0 && <div className="feed-empty">{t('zia.links.empty')}</div>}
       <div className="glass-list">
         {a.links.map((l) => (
@@ -616,7 +665,7 @@ function LinksCard({ a }: { a: Attention }) {
           </div>
         ))}
       </div>
-    </div>
+    </DashCard>
   );
 }
 
@@ -630,17 +679,19 @@ function SystemCard({ d }: { d: DashboardData }) {
     ['asr', 'zia.system.roles.asr'],
   ];
   const connected = roles.filter(([role]) => d.models[role].configured);
+  const ingesting = d.status.ingesting ?? 0;
+  const failed = d.status.failed ?? 0;
   return (
-    <div className="glass card span-12">
-      <div className="card-head">
-        <span className="ico">
-          <Cpu />
-        </span>
-        {t('zia.system.title')}
+    <DashCard
+      id="system"
+      icon={Cpu}
+      count={ingesting ? t('dash.system.ingesting', { count: ingesting }) : failed ? t('dash.system.failed', { count: failed }) : t('dash.system.ready')}
+      more={
         <button type="button" className="more" onClick={() => navigate('/insights')}>
           {t('zia.system.insightsLink')} <ArrowRight size={12} />
         </button>
-      </div>
+      }
+    >
       {/* One plain sentence instead of four jargon tiles. */}
       <p className="sys-status">
         <span className={`led ${connected.length ? 'on' : ''}`} aria-hidden="true" />
@@ -667,7 +718,7 @@ function SystemCard({ d }: { d: DashboardData }) {
           </button>
         )}
       </div>
-    </div>
+    </DashCard>
   );
 }
 
@@ -764,52 +815,36 @@ function RescheduleButton({ task }: { task: TaskItem }) {
   );
 }
 
-/** An upcoming appointment: opens on click, and takes files or nodes as notes for it. */
-function EventRow({ e, onOpen, children }: { e: Attention['events'][number]; onOpen: () => void; children: React.ReactNode }) {
-  const actions = useDropActions();
-  const target = { id: e.id, type: 'event', title: e.title };
-  const drop = useDropTarget(actions.ontoNode(target));
-  return (
-    <div
-      className={`glass-row drop-target ${drop.over ? 'drop-over' : ''}`}
-      role="link"
-      tabIndex={0}
-      onClick={onOpen}
-      onKeyDown={(k) => k.key === 'Enter' && onOpen()}
-      {...nodeDragProps(target)}
-      {...drop.props}
-    >
-      {children}
-    </div>
-  );
-}
-
 /** The three busiest open cases (with open tasks), only when there are any. */
 function ActiveCasesCard() {
   const t = useT();
   const { domain } = useDomain();
   const q = useQuery({ queryKey: ['cases', 'open', domain], queryFn: () => api.cases('open', domain), refetchInterval: 30_000 });
   const top = (q.data ?? []).filter((c) => c.openTasks > 0).sort((a, b) => (a.nextDue ?? '9999').localeCompare(b.nextDue ?? '9999')).slice(0, 3);
-  // Hold the card's place while cases load, so the cards below do not jump.
-  if (q.isPending) return <div className="glass card card-skeleton" aria-hidden="true" />;
-  if (top.length === 0) return null;
   return (
-    <div className="glass card">
-      <div className="card-head">
-        <span className="ico">
-          <Briefcase />
-        </span>
-        {t('cases.active')}
+    <DashCard
+      id="cases"
+      icon={Briefcase}
+      count={q.data ? t('dash.cases.count', { count: q.data.length }) : undefined}
+      more={
         <Link to="/cases" className="more">
           {t('cases.all')} <ArrowRight size={12} />
         </Link>
-      </div>
-      <div className="glass-list">
-        {top.map((c) => (
-          <ActiveCaseRow key={c.id} c={c} />
-        ))}
-      </div>
-    </div>
+      }
+    >
+      {/* Hold the rows' place while cases load, so the cards below do not jump. */}
+      {q.isPending ? (
+        <div className="skeleton dash-rows-skel" aria-hidden="true" />
+      ) : top.length === 0 ? (
+        <div className="feed-empty">{t('dash.cases.empty')}</div>
+      ) : (
+        <div className="glass-list">
+          {top.map((c) => (
+            <ActiveCaseRow key={c.id} c={c} />
+          ))}
+        </div>
+      )}
+    </DashCard>
   );
 }
 

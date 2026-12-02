@@ -221,7 +221,8 @@ One source per pattern, used by every page:
   Menus, popovers, toasts and tooltips are 94 %.
 - **Portal:** every modal renders in a portal on `<body>`.
 - **Focus (`useDialog`):** focus moves into the dialog, Tab stays inside it, Escape closes it, and
-  focus returns to the trigger.
+  focus returns to the trigger. Only the topmost dialog handles keys, so a dialog opened from the
+  side panel closes alone.
 - **Phones:** the "+" sheet has the same scrim.
 
 The **link picker** ("Verknüpfen …", "Eintrag hinzufügen …") follows the quick search:
@@ -367,12 +368,42 @@ favicon in `index.html` is the same drawing). The wordmark is "Zettra" in Geist 
 
 ## Zia: the start page
 
-- **Focal point:** the orb (a frosted sphere of turquoise → blue light) and the greeting.
-- **Ask box:** a frosted pill with a blue "Fragen" button, and three quiet suggestions below it.
-- **Cards:** frosted bento cards for the feed, the two-week calendar, active cases, appointments,
-  fixed costs, cancellation windows, new links and system status.
-- **Feed rows:** each row shows only its "done" check. Reschedule, pay, draft, snooze and dismiss
-  appear on hover or focus, and always on touch.
+One compact head, then the day, then the cards. At 1440 × 900 the "Heute" strip and the first row
+of cards sit above the fold; on a 390 px phone the first card does.
+
+- **Head:** a small orb (44 px, 36 px on phones), a 26 px greeting and the briefing on one line
+  (click to unfold it), "Vorlesen" as an icon button and "Anpassen". No kicker, no big hero.
+- **Ask bar:** full width, 48 px. The three suggestions float under it only while it has focus
+  and is empty; an answer floats under it as a panel (Esc or × closes it). Neither pushes the page.
+- **"Heute" strip:** a glass band. Its head counts what needs you (überfällig, fällig, Termine,
+  ungelesen, and, when there are any, Entscheidungen to review and files in processing, both as
+  links). Its track lays out today in time order: overdue tasks, all-day and timed appointments,
+  important unread mail that came in today, then tasks due today, with a "now" line between past
+  and future. Each tile opens the side panel. Empty, it says the day is clear.
+- **Cards** (`DashCard`, `src/dash/layout.tsx`): icon, title, a quiet count that stays visible
+  when folded ("3 ungelesen", "keine"), an optional link and a fold chevron. Every card is always
+  there and says what is fine when it is empty. Two columns on wide screens (reminders,
+  cancellation windows, fixed costs | important mail, appointments, two weeks, active cases), then
+  new links and system at full width. Below 1100 px the columns dissolve into one list in the
+  person's order.
+- **Important mail:** new `normal` mail of the last 14 days (never spam, newsletters or
+  quarantined files), ranked by `mailImportance()` in core: deadline (nearer counts more), open
+  task, amount, case, known sender, freshness. No model call. Unread rows carry a blue dot (the
+  weight never changes); read ones stay a day, then leave; "Erledigt" removes them at once with
+  "Rückgängig" in the toast. Read/done are per person (`node_user_state`).
+- **Appointments:** the next seven days grouped Heute / Morgen / weekday; today's times in blue.
+- **Row actions** sit in a reserved slot and show on hover or focus (always on touch): mail —
+  gelesen/ungelesen, Aufgabe erstellen (`POST /api/tasks`, the user's own, confirmed), einem
+  Vorgang zuordnen (`PUT /api/cases/:id/members/:nodeId`), erledigt; appointment — Notiz
+  (`POST /api/events/:id/note`), Meeting starten (`/meeting/new?event=`).
+- **Side panel (`Peek`):** clicking a mail, appointment, task or document row opens a drawer on the
+  right (a bottom sheet on phones) instead of navigating: type, title, meta (von, Datum, Betrag,
+  Fällig, Ort, Vorgang), the same actions, a real summary, the text (or the first page image) and
+  "Öffnen". It is a dialog (`useDialog`, portal, `::before` scrim); opening a mail marks it read.
+- **Anpassen:** cards get a dashed outline, a drag handle (drop on another card of the same
+  column), ↑ ↓ and "Ausblenden". A bar lists hidden cards to bring back and "Zurücksetzen".
+  Folding works any time and animates the body's grid rows. The layout is saved per person
+  (`GET/PUT /api/dashboard/layout`, `app_user.dashboard`).
 
 ## Drag & drop
 

@@ -221,6 +221,29 @@ export interface Attention {
   contracts: ContractItem[];
   newToday: number;
   events: UpcomingEvent[];
+  mails: { items: ImportantMail[]; total: number; unread: number };
+}
+
+export type MailReason = 'deadline' | 'amount' | 'task' | 'case' | 'known';
+export interface ImportantMail {
+  id: string;
+  title: string | null;
+  date: string;
+  from: { id: string; type: string; title: string | null } | null;
+  amount: number | null;
+  due: string | null;
+  case: { id: string; title: string | null } | null;
+  openTasks: number;
+  unread: boolean;
+  score: number;
+  reasons: MailReason[];
+}
+
+/** The person's card arrangement on the Zia page; null = the default. */
+export interface DashboardLayout {
+  order: string[];
+  hidden: string[];
+  collapsed: string[];
 }
 
 export interface AskResult {
@@ -546,6 +569,10 @@ export const api = {
     request<AskResult>('/api/ask', { method: 'POST', ...jsonBody({ question, ...(domain && domain !== 'all' ? { domain } : {}) }) }),
   updateTask: (id: string, patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number; due?: string | null }) =>
     request<{ ok: true }>(`/api/tasks/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
+  createTask: (input: { title: string; due?: string; forNode?: string }) => request<{ id: string }>('/api/tasks', { method: 'POST', ...jsonBody(input) }),
+  setNodeState: (id: string, patch: { seen?: boolean; done?: boolean }) => request<{ ok: true }>(`/api/nodes/${id}/state`, { method: 'PUT', ...jsonBody(patch) }),
+  dashboardLayout: () => request<{ layout: DashboardLayout | null }>('/api/dashboard/layout'),
+  saveDashboardLayout: (layout: DashboardLayout | null) => request<{ layout: DashboardLayout | null }>('/api/dashboard/layout', { method: 'PUT', ...jsonBody({ layout }) }),
   cancellation: (id: string) => request<{ letter: string }>(`/api/nodes/${id}/cancellation`),
   quality: () => request<{ links: QualityRow[]; fields: QualityRow[]; agents: QualityRow[]; weekly: Array<{ week: string; correct: number; wrong: number }> }>('/api/insights/quality'),
   domains: () => request<Domain[]>('/api/domains'),

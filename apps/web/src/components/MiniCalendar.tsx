@@ -7,6 +7,7 @@ import { intlLocale, useT } from '../i18n';
 import { addDays, CAL_KINDS, groupByDay, parseYmd, startOfWeek, today } from '../lib/calendar';
 import { CalendarItem } from './CalendarItem';
 import { useDomain } from './domain';
+import { DashCard } from '../dash/layout';
 
 /** Two weeks on the Zia page: a dot per item kind and day; a day opens its items inline. */
 export function MiniCalendar() {
@@ -23,16 +24,16 @@ export function MiniCalendar() {
   const items = byDay.get(sel) ?? [];
 
   return (
-    <div className="glass card mini-cal">
-      <div className="card-head">
-        <span className="ico">
-          <CalendarRange />
-        </span>
-        {t('calendar.twoWeeks')}
+    <DashCard
+      id="calendar"
+      icon={CalendarRange}
+      className="mini-cal"
+      more={
         <Link to={`/calendar?d=${sel}`} className="more">
           {t('calendar.open')} <ArrowRight size={12} />
         </Link>
-      </div>
+      }
+    >
       <div className="mini-grid" role="grid">
         {days.map((d) => {
           const list = byDay.get(d) ?? [];
@@ -70,6 +71,6 @@ export function MiniCalendar() {
         )}
         {items.length === 0 && <div className="feed-empty">{t('calendar.emptyDay')}</div>}
       </div>
-    </div>
+    </DashCard>
   );
 }

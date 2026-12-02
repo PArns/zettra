@@ -251,6 +251,9 @@ export function useLeaving(ms = 220) {
   return { leaving, gone, remove, restore };
 }
 
+/** Open dialogs, oldest first. */
+const openDialogs: object[] = [];
+
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
@@ -263,9 +266,12 @@ export function useDialog(ref: React.RefObject<HTMLElement | null>, onClose: () 
   useEffect(() => {
     const el = ref.current;
     const trigger = document.activeElement as HTMLElement | null;
+    const token = {};
+    openDialogs.push(token);
     if (el && !el.contains(document.activeElement)) (el.querySelector<HTMLElement>('[autofocus], input, textarea, select') ?? el.querySelector<HTMLElement>(FOCUSABLE) ?? el).focus();
     const onKey = (e: KeyboardEvent) => {
-      if (!el) return;
+      // Only the topmost dialog handles keys (a dialog opened from a side panel closes alone).
+      if (!el || openDialogs[openDialogs.length - 1] !== token) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         close.current();
@@ -285,6 +291,7 @@ export function useDialog(ref: React.RefObject<HTMLElement | null>, onClose: () 
     };
     document.addEventListener('keydown', onKey, true);
     return () => {
+      openDialogs.splice(openDialogs.indexOf(token), 1);
       document.removeEventListener('keydown', onKey, true);
       if (trigger && document.contains(trigger)) trigger.focus();
     };
