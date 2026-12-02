@@ -197,11 +197,8 @@ export function pageExtensions(t: typeof T): Extensions {
   return [
     StarterKit.configure({ link: { openOnClick: false, autolink: true, defaultProtocol: 'https' } }),
     TaskList,
-    // The checkbox label is read out (and part of the text), so it is in the UI language.
-    TaskItem.configure({
-      nested: true,
-      a11y: { checkboxLabel: (node, checked) => t(checked ? 'editor.todoDone' : 'editor.todoOpen', { text: node.textContent || t('editor.todoEmpty') }) },
-    }),
+    // The checkbox's (visually hidden) label is short and in the UI language; the item's text follows it.
+    TaskItem.configure({ nested: true, a11y: { checkboxLabel: (_node, checked) => t(checked ? 'editor.todoDone' : 'editor.todoOpen') } }),
     TableKit.configure({ table: { resizable: false } }),
     Callout,
     Markdown,

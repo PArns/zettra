@@ -103,7 +103,9 @@ function DashboardView() {
   const speech = useSpeech();
   const cards = useCards();
   const t = useT();
-  const ready = att.data && dash.data && !cases.isPending;
+  // Every card's data is in before the cards render, so none of them pushes another down.
+  const recent = useQuery({ queryKey: ['recent', domain], queryFn: () => api.recent(domain), refetchInterval: 30_000 });
+  const ready = att.data && dash.data && !cases.isPending && !recent.isPending;
   return (
     <div className="zia">
       <div className="zia-inner">

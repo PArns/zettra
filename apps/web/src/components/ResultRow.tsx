@@ -77,7 +77,7 @@ export function ResultRow({
         </div>
         {(meta?.domain || meta?.case || meta?.mailClass === 'spam' || meta?.mailClass === 'bulk' || meta?.security === 'quarantined' || meta?.security === 'suspicious') && (
           <div className="result-chips">
-            {meta?.case && <CaseChip id={meta.case.id} title={meta.case.title} />}
+            {meta?.case && <CaseChip id={meta.case.id} title={meta.case.title} inLink />}
             {meta?.domain && (
               <DomainTag domainKey={meta.domain.key} title={meta.domain.title} />
             )}

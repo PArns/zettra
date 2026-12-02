@@ -149,6 +149,18 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (topics.data) writeNumber('zettra.topicRows', rootTopics.length);
   }, [topics.data, rootTopics.length]);
+  // Rows that appear with data (Prüfen, the area picker) hold their place from last time while
+  // loading, so the navigation below never jumps.
+  const reviewSlot = readNumber('zettra.reviewRow', 0) > 0;
+  useEffect(() => {
+    if (dash.data) writeNumber('zettra.reviewRow', reviewPending > 0 ? 1 : 0);
+  }, [dash.data, reviewPending]);
+  const pickerKnown = domains.length > 0;
+  const pickerNow = domain !== 'all' || domains.filter((d) => d.count > 0).length > 1;
+  const showPicker = pickerKnown ? pickerNow : readNumber('zettra.domainPicker', 0) > 0;
+  useEffect(() => {
+    if (pickerKnown) writeNumber('zettra.domainPicker', pickerNow ? 1 : 0);
+  }, [pickerKnown, pickerNow]);
   const emptyTopics = (topics.data ?? []).filter((tp) => !tp.parent_id && tp.count === 0);
   const [allTopics, setAllTopics] = useState(false);
   const shownTopics = allTopics ? rootTopics : rootTopics.slice(0, TOPIC_CAP);
@@ -201,7 +213,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </button>
 
         {/* One picker instead of a row of chips; only worth showing once more than one area has entries. */}
-        {(domain !== 'all' || domains.filter((d) => d.count > 0).length > 1) && <DomainPicker domain={domain} domains={domains} setDomain={setDomain} />}
+        {showPicker && <DomainPicker domain={domain} domains={domains} setDomain={setDomain} />}
 
         <nav className="sb-nav" ref={navRef}>
           <div className="sb-group">
@@ -216,7 +228,9 @@ export function Shell({ children }: { children: ReactNode }) {
               <CalendarDays /> <span className="label">{t('nav.calendar')}</span>
             </NavLink>
             {/* Prüfen only appears when something waits (or while you are on it). */}
-            {(reviewPending > 0 || location.pathname === '/review') && (
+            {dash.isPending && reviewSlot ? (
+              <span className="skeleton nav-skeleton" />
+            ) : (reviewPending > 0 || location.pathname === '/review') && (
               <NavLink to="/review" className={navClass}>
                 <ListChecks /> <span className="label">{t('nav.review')}</span>
                 {reviewPending > 0 && (
@@ -233,7 +247,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
           <div className="sb-group">
             <div className="sb-label">{t('nav.topics')}</div>
-            {topics.isPending && Array.from({ length: Math.min(topicSlots, TOPIC_CAP) }, (_, i) => <span key={i} className="skeleton nav-skeleton" />)}
+            {topics.isPending && Array.from({ length: Math.min(topicSlots, TOPIC_CAP) + (topicSlots > TOPIC_CAP ? 1 : 0) }, (_, i) => <span key={i} className="skeleton nav-skeleton" />)}
             {shownTopics.map((tp) => (
               <TopicLink key={tp.id} tp={tp} />
             ))}

@@ -299,12 +299,13 @@ export async function tagNode(ctx: AppContext, actor: Actor, nodeId: string, nam
 /**
  * What the Prüfen queue holds — one definition for its list, its counts and the sidebar badge, so
  * they always agree. Guesses about a note the user wrote (tags, topic, domain, kind) stay
- * `unreviewed` (invariant 5) but are not queued; on notes only entities and money/date facts are.
+ * `unreviewed` (invariant 5) but are not queued (nor for the to-dos written in a note); on notes only
+ * entities and money/date facts are.
  * Expects the aliases e/s/d (edge, source, target) and f/n (field, node), all live.
  */
 const NOTE_QUIET_EDGES = ['about_topic', 'tagged_with', 'in_domain', 'has_supertag'];
 export const reviewEdgeWhere = sql<boolean>`e.review = 'unreviewed' and e.origin in ('model', 'heuristic')
-  and (s.type <> 'note' or e.kind <> all(${NOTE_QUIET_EDGES}::text[]))`;
+  and (not (s.type = 'note' or (s.type = 'task' and s.source = 'note')) or e.kind <> all(${NOTE_QUIET_EDGES}::text[]))`;
 export const reviewFieldWhere = sql<boolean>`f.review = 'unreviewed' and (n.type <> 'note' or f.value_num is not null or f.value_date is not null)`;
 
 /** Number of decisions waiting in the Prüfen queue (the badge). */
