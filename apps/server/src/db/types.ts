@@ -29,6 +29,8 @@ export interface AppUserTable {
   last_login_at: Timestamp | null;
   locale: string | null;
   dashboard: JsonNullable;
+  onboarded_at: Timestamp | null;
+  onboarding_step: string | null;
 }
 
 export interface NodeUserStateTable {

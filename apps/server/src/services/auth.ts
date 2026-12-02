@@ -41,6 +41,10 @@ export interface SessionUser {
   superadmin: boolean;
   /** The person's language (null = follow the browser). */
   locale: 'de' | 'en' | null;
+  /** When the person finished or put aside the setup assistant (null = show it). */
+  onboardedAt: Date | null;
+  /** The assistant step to resume at (null once finished). */
+  onboardingStep: string | null;
 }
 
 /** True until the first account has a password (first-run setup). */
@@ -163,7 +167,7 @@ export async function sessionUser(ctx: AppContext, token: string | undefined): P
     return undefined;
   }
   const user = await withTenant(ctx.db, s.tenant_id, async (tx) => {
-    const u = await tx.selectFrom('app_user').select(['id', 'email', 'display_name', 'role', 'locale']).where('id', '=', s.user_id).executeTakeFirst();
+    const u = await tx.selectFrom('app_user').select(['id', 'email', 'display_name', 'role', 'locale', 'onboarded_at', 'onboarding_step']).where('id', '=', s.user_id).executeTakeFirst();
     const space = await tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirst();
     return u && space ? { u, spaceId: space.id } : undefined;
   });
@@ -183,6 +187,8 @@ export async function sessionUser(ctx: AppContext, token: string | undefined): P
     role: user.u.role,
     superadmin: s.is_superadmin === true,
     locale: user.u.locale === 'de' || user.u.locale === 'en' ? user.u.locale : null,
+    onboardedAt: user.u.onboarded_at,
+    onboardingStep: user.u.onboarding_step,
   };
 }
 
@@ -320,14 +326,20 @@ export async function setSuperadmin(ctx: AppContext, email: string, on: boolean)
   return Number(r.numUpdatedRows) === 1;
 }
 
-/** The person's own settings: name and language. */
-export async function updateProfile(ctx: AppContext, actor: Actor, patch: { displayName?: string; locale?: 'de' | 'en' | null }): Promise<void> {
+/** The person's own settings: name, language and where they are in the setup assistant. */
+export async function updateProfile(
+  ctx: AppContext,
+  actor: Actor,
+  patch: { displayName?: string; locale?: 'de' | 'en' | null; onboardingStep?: string | null; onboarded?: boolean },
+): Promise<void> {
   await withTenant(ctx.db, actor.tenantId, (tx) =>
     tx
       .updateTable('app_user')
       .set({
         ...(patch.displayName !== undefined ? { display_name: patch.displayName } : {}),
         ...(patch.locale !== undefined ? { locale: patch.locale } : {}),
+        ...(patch.onboardingStep !== undefined ? { onboarding_step: patch.onboardingStep } : {}),
+        ...(patch.onboarded !== undefined ? { onboarded_at: patch.onboarded ? new Date() : null } : {}),
       })
       .where('id', '=', actor.userId)
       .execute(),
