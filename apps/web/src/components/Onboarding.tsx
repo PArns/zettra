@@ -36,24 +36,18 @@ const KIND_LABEL = {
 } as const;
 
 /**
- * Domain onboarding: 1) which life domains exist, 2) what Zia can learn them from — the
- * strongest signals already in the graph, each with a guess the user confirms or changes.
+ * The life-domain choice: suggested and own domains as chips. Shared by the domain onboarding and
+ * the setup assistant; `save()` creates the chosen domains.
  */
-export function Onboarding({ onDone }: { onDone: () => void }) {
-  const t = useT();
-  const { locale } = useI18n();
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+export function useDomainChoice() {
   const qc = useQueryClient();
-  const toast = useToast();
   const domains = useQuery({ queryKey: ['domains'], queryFn: api.domains });
   const [selected, setSelected] = useState<Set<string>>(new Set(['privat', 'arbeit', 'verein']));
-  const [custom, setCustom] = useState('');
   const [extra, setExtra] = useState<string[]>([]);
   useEffect(() => {
     if (domains.data?.length) setSelected(new Set(domains.data.map((d) => d.key)));
   }, [domains.data]);
-
-  const choose = useMutation({
+  const save = useMutation({
     mutationFn: () => {
       const known = new Set(SUGGESTED.map((s) => s.key).concat(domains.data?.map((d) => d.key) ?? []));
       const existingKeys = [...selected].filter((k) => domains.data?.some((d) => d.key === k));
@@ -63,11 +57,77 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       ];
       return api.chooseDomains(existingKeys, newTitles);
     },
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['domains'] });
-      setStep(2);
-    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['domains'] }),
   });
+  return { selected, setSelected, extra, setExtra, save };
+}
+
+export function DomainChips({ choice }: { choice: ReturnType<typeof useDomainChoice> }) {
+  const t = useT();
+  const { locale } = useI18n();
+  const { selected, setSelected, extra, setExtra } = choice;
+  const [custom, setCustom] = useState('');
+  return (
+    <>
+      <div className="chips ob-chips">
+        {[...SUGGESTED, ...extra.map((t) => ({ key: t.toLowerCase(), title: t }))].map((s) => {
+          const on = selected.has(s.key);
+          return (
+            <button
+              key={s.key}
+              type="button"
+              className={`chip ${on ? 'chip-on' : ''}`}
+              aria-pressed={on}
+              style={on ? { borderColor: domainColor(s.key), boxShadow: `0 0 0 1px ${domainColor(s.key)}` } : undefined}
+              onClick={() => setSelected((prev) => {
+                const next = new Set(prev);
+                if (next.has(s.key)) next.delete(s.key);
+                else next.add(s.key);
+                return next;
+              })}
+            >
+              <span className="dot" style={{ background: domainColor(s.key) }} /> {(locale === 'en' && SUGGESTED_EN[s.key]) || s.title} {on && <Check size={14} />}
+            </button>
+          );
+        })}
+      </div>
+      <form
+        className="ob-add"
+        onSubmit={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const t = custom.trim();
+          if (!t) return;
+          setExtra((x) => [...x, t]);
+          setSelected((prev) => new Set(prev).add(t.toLowerCase()));
+          setCustom('');
+        }}
+      >
+        <input
+          className="note-input"
+          value={custom}
+          onChange={(e) => setCustom(e.target.value)}
+          placeholder={t('onboarding.domains.customPlaceholder')}
+          aria-label={t('onboarding.domains.customPlaceholder')}
+        />
+        <button className="btn" type="submit">
+          <Plus /> {t('onboarding.domains.add')}
+        </button>
+      </form>
+    </>
+  );
+}
+
+/**
+ * Domain onboarding: 1) which life domains exist, 2) what Zia can learn them from — the
+ * strongest signals already in the graph, each with a guess the user confirms or changes.
+ */
+export function Onboarding({ onDone }: { onDone: () => void }) {
+  const t = useT();
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const qc = useQueryClient();
+  const toast = useToast();
+  const choice = useDomainChoice();
 
   return (
     <Portal>
@@ -86,53 +146,12 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
             <>
               <h2 id="ob-title">{t('onboarding.domains.title')}</h2>
               <p className="ob-sub">{t('onboarding.domains.sub')}</p>
-              <div className="chips ob-chips">
-                {[...SUGGESTED, ...extra.map((t) => ({ key: t.toLowerCase(), title: t }))].map((s) => {
-                  const on = selected.has(s.key);
-                  return (
-                    <button
-                      key={s.key}
-                      className={`chip ${on ? 'chip-on' : ''}`}
-                      style={on ? { borderColor: domainColor(s.key), boxShadow: `0 0 0 1px ${domainColor(s.key)}` } : undefined}
-                      onClick={() => setSelected((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(s.key)) next.delete(s.key);
-                        else next.add(s.key);
-                        return next;
-                      })}
-                    >
-                      <span className="dot" style={{ background: domainColor(s.key) }} /> {(locale === 'en' && SUGGESTED_EN[s.key]) || s.title} {on && <Check size={14} />}
-                    </button>
-                  );
-                })}
-              </div>
-              <form
-                className="ob-add"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const t = custom.trim();
-                  if (!t) return;
-                  setExtra((x) => [...x, t]);
-                  setSelected((prev) => new Set(prev).add(t.toLowerCase()));
-                  setCustom('');
-                }}
-              >
-                <input
-                  className="note-input"
-                  value={custom}
-                  onChange={(e) => setCustom(e.target.value)}
-                  placeholder={t('onboarding.domains.customPlaceholder')}
-                  aria-label={t('onboarding.domains.customPlaceholder')}
-                />
-                <button className="btn" type="submit">
-                  <Plus /> {t('onboarding.domains.add')}
-                </button>
-              </form>
+              <DomainChips choice={choice} />
               <div className="ob-actions">
                 <button className="btn" onClick={onDone}>
                   {t('onboarding.domains.later')}
                 </button>
-                <button className="btn brand" disabled={selected.size === 0 || choose.isPending} onClick={() => choose.mutate()}>
+                <button className="btn brand" disabled={choice.selected.size === 0 || choice.save.isPending} onClick={() => choice.save.mutate(undefined, { onSuccess: () => setStep(2) })}>
                   {t('common.next')} <ArrowRight />
                 </button>
               </div>

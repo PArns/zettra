@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Brain, Briefcase, Mic, Plus, StickyNote, Upload, type LucideIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useT } from '../i18n';
@@ -231,10 +231,30 @@ function QuickRemember({ onBack, onDone }: { onBack: () => void; onDone: () => v
 
 function QuickUpload({ onBack }: { onBack: () => void }) {
   const t = useT();
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <div className="fab-panel">
+      <SheetHead title={t('fab.upload')} onBack={onBack} />
+      <UploadDrop inputRef={input} />
+      <div className="fab-foot">
+        <span />
+        <button type="button" className="btn" onClick={() => input.current?.click()}>
+          {t('fab.pick')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Drop zone and live status for files going into the Briefkasten: shared by the "+" sheet and the
+ * setup assistant. `inputRef` lets the caller open the file picker from its own button.
+ */
+export function UploadDrop({ inputRef: input }: { inputRef: RefObject<HTMLInputElement | null> }) {
+  const t = useT();
   const toast = useToast();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const upload = useMutation({
     mutationFn: (files: File[]) => api.upload(files),
@@ -251,8 +271,7 @@ function QuickUpload({ onBack }: { onBack: () => void }) {
   });
   const send = (files: File[]) => files.length && upload.mutate(files);
   return (
-    <div className="fab-panel">
-      <SheetHead title={t('fab.upload')} onBack={onBack} />
+    <>
       <div
         className={`fab-drop ${over ? 'over' : ''}`}
         role="button"
@@ -301,12 +320,6 @@ function QuickUpload({ onBack }: { onBack: () => void }) {
           })}
         </div>
       )}
-      <div className="fab-foot">
-        <span />
-        <button type="button" className="btn" onClick={() => input.current?.click()}>
-          {t('fab.pick')}
-        </button>
-      </div>
-    </div>
+    </>
   );
 }
