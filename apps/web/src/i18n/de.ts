@@ -276,6 +276,13 @@ export const de = {
     sorting: '{stored}{duplicates} – Zia sortiert …',
     failed: 'Upload fehlgeschlagen: {message}',
   },
+  pwa: {
+    install: 'Als App installieren',
+    installHintSafari: 'In Safari: Teilen → „Zum Home-Bildschirm“ (iPhone, iPad) oder Ablage → „Zum Dock hinzufügen“ (Mac).',
+    updateReady: 'Neue Version',
+    reload: 'Neu laden',
+    shareFailed: 'Das Geteilte konnte nicht übernommen werden.',
+  },
   status: {
     ready: 'Fertig',
     ingesting: 'In Arbeit',

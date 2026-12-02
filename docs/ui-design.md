@@ -491,6 +491,21 @@ favicon in `index.html` is the same drawing). The wordmark is "Zettra" in Geist 
 
   No page scrolls sideways at 390 px.
 
+## Installed app (PWA)
+
+- `public/manifest.webmanifest`: standalone window, light theme colour (the `theme-color` metas in
+  `index.html` follow light/dark), icons from the logo (`scripts/make-icons.mjs`: any, maskable,
+  monochrome, Apple touch icon), screenshots for Chrome's install sheet, shortcuts (Neue Notiz →
+  `/?action=new-note`, Suche, Briefkasten, Hochladen → `/?action=upload`).
+- Share sheet and "open with" files arrive in the quick note of the "+" (`/?action=share`; the
+  service worker parks them in a cache, the page uploads them through the normal API).
+- "Als App installieren" sits under "Mehr" only while the browser offers an install (Chrome/Edge)
+  or in Safari (a hint toast); installed, it is gone.
+- A new release shows the toast "Neue Version – Neu laden".
+- No window-controls overlay: the pages have no top bar to host the window buttons, and on macOS
+  they would sit on the sidebar's lockup. The OS title bar takes the theme colour instead.
+- `viewport-fit=cover`: the shell pads by the safe-area insets (notch, home indicator).
+
 ## Zia: the start page
 
 Answer "what needs me today and this week" at a glance, then let every row be handled in place.

@@ -10,8 +10,9 @@ import { AuthGate } from './components/AuthGate';
 import { DomainProvider } from './components/domain';
 import { Shell } from './components/Shell';
 import { TooltipLayer } from './components/Tooltip';
-import { PageHeader, ToastProvider } from './components/ui';
-import { I18nProvider, useI18n, useT } from './i18n';
+import { PageHeader, ToastProvider, useToast } from './components/ui';
+import { registerServiceWorker } from './lib/pwa';
+import { I18nProvider, t as translate, useI18n, useT } from './i18n';
 import { Dashboard } from './pages/Dashboard';
 import { DebugPage } from './pages/DebugPage';
 import { Inbox } from './pages/Inbox';
@@ -65,6 +66,14 @@ function LocaleSync() {
   return null;
 }
 
+/** Registers the service worker; a new release offers "Neue Version – neu laden". */
+function AppUpdates() {
+  const toast = useToast();
+  // Once per page: the global `t` reads the current language when the toast shows.
+  useEffect(() => registerServiceWorker((apply) => toast(translate('pwa.updateReady'), { label: translate('pwa.reload'), run: apply })), [toast]);
+  return null;
+}
+
 // Every finished mutation refreshes what is on screen, so no view ever needs a reload.
 const queryClient: QueryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 2000, retry: 1, refetchOnWindowFocus: true } },
@@ -77,6 +86,7 @@ createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <LocaleSync />
       <ToastProvider>
+        <AppUpdates />
         <TooltipLayer />
         <BrowserRouter>
           <AuthGate>

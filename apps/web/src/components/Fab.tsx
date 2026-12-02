@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Brain, Briefcase, Camera, Mic, NotebookPen, Paperclip, Plus, StickyNote, Upload, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { captureState } from '../lib/capture';
+import { onLaunchFiles, takeShared } from '../lib/pwa';
 import { useDropTarget } from '../lib/dnd';
 import { useT } from '../i18n';
 import { NewCaseDialog } from './cases';
@@ -37,6 +38,26 @@ export function Fab() {
   const meetings = useFeature('meetings');
   const cases = useFeature('cases');
   const memory = useFeature('memory');
+  const toast = useToast();
+  // Text and files handed in from outside (share sheet, "open with", app shortcuts).
+  const [incoming, setIncoming] = useState<{ text: string; files: File[] } | null>(null);
+  const location = useLocation();
+  const handled = useRef('');
+  useEffect(() => {
+    const action = new URLSearchParams(location.search).get('action');
+    if (!action || handled.current === location.key) return;
+    handled.current = location.key;
+    navigate(location.pathname, { replace: true });
+    if (action === 'new-note') newNote.create();
+    else if (action === 'upload') setMode('upload');
+    else if (action === 'share-failed') toast(t('pwa.shareFailed'));
+    else if (action === 'share')
+      void takeShared().then(
+        (s) => s && (setIncoming(s), setMode('note')),
+        () => toast(t('pwa.shareFailed')),
+      );
+  }, [location, navigate, newNote, toast, t]);
+  useEffect(() => onLaunchFiles((files) => (setIncoming({ text: '', files }), setMode('note'))), []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -103,7 +124,16 @@ export function Fab() {
               {memory && <FabItem i={5} icon={Brain} label={t('fab.remember')} desc={t('fab.rememberDesc')} onClick={() => setMode('remember')} />}
             </div>
           )}
-          {mode === 'note' && <QuickNote onBack={() => setMode('menu')} onDone={() => setMode('closed')} />}
+          {mode === 'note' && (
+            <QuickNote
+              initial={incoming}
+              onBack={() => setMode('menu')}
+              onDone={() => {
+                setIncoming(null);
+                setMode('closed');
+              }}
+            />
+          )}
           {mode === 'remember' && <QuickRemember onBack={() => setMode('menu')} onDone={() => setMode('closed')} />}
           {mode === 'upload' && <QuickUpload onBack={() => setMode('menu')} />}
         </div>
@@ -150,14 +180,21 @@ function SheetHead({ title, onBack }: { title: string; onBack: () => void }) {
   );
 }
 
-function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void }) {
+function QuickNote({ initial, onBack, onDone }: { initial?: { text: string; files: File[] } | null; onBack: () => void; onDone: () => void }) {
   const t = useT();
   const toast = useToast();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initial?.text ?? '');
   const fail = useErrorToast();
   const files = useCaptureFiles();
+  // Shared or opened files start uploading right away, like attached ones (once, also under StrictMode).
+  const took = useRef(false);
+  useEffect(() => {
+    if (took.current || !initial?.files.length) return;
+    took.current = true;
+    files.add(initial.files);
+  }, [initial, files]);
   const pickFile = useRef<HTMLInputElement>(null);
   const pickPhoto = useRef<HTMLInputElement>(null);
   const state = captureState(text, files.files);
