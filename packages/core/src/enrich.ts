@@ -36,9 +36,10 @@ export const enrichmentSchema = z.object({
 });
 export type Enrichment = z.infer<typeof enrichmentSchema>;
 
-export const ENRICH_PROMPT_VERSION = 'enrich-v1';
+// v2: the user's described tags are offered as candidates (their descriptions steer the choice).
+export const ENRICH_PROMPT_VERSION = 'enrich-v2';
 
-export function buildEnrichPrompt(input: { text: string; filename?: string; topicKeys: string[] }): string {
+export function buildEnrichPrompt(input: { text: string; filename?: string; topicKeys: string[]; userTags?: Array<{ name: string; description: string }> }): string {
   const docTypes = DOC_TYPES.map((d) => `${d.key} (${d.title}): fields ${d.fields.join(', ') || '-'}`).join('\n');
   return [
     'You classify a personal document for a document graph. Answer with JSON only.',
@@ -46,6 +47,11 @@ export function buildEnrichPrompt(input: { text: string; filename?: string; topi
     docTypes,
     `Allowed topic keys: ${input.topicKeys.join(', ')}`,
     'Tags: short, lower-case keywords in the document language (company names, subjects). Max 8.',
+    input.userTags?.length
+      ? `The user's own tags, described by the user. Add one (exact name) to "tags" only when the document fits its description:\n${input.userTags
+            .map((t) => `- ${t.name}: ${t.description.replace(/\s+/g, ' ').slice(0, 300)}`)
+          .join('\n')}`
+      : '',
     'Dates as YYYY-MM-DD. Amounts as numbers. Confidence 0..1 must reflect real certainty.',
     'Summary: 1-3 sentences in the document language.',
     'Shape: {"docType","docTypeConfidence","title","summary","documentDate","language","topics":[{"key","confidence"}],"tags":[{"name","confidence"}],"fields":[{"key","valueText?","valueNum?","valueDate?","confidence","quote?"}]}',

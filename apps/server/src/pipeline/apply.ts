@@ -1,8 +1,9 @@
-import { planMerge, type Enrichment, type ReviewState } from '@zettra/core';
+import { foldWord, planMerge, type Enrichment, type ReviewState } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor } from '../context.js';
 import { json, newId, type Tx } from '../db/db.js';
 import { suggestSupertags } from '../services/supertags.js';
+import { describedTags, matchDescribed, memberKind, SCAN_STEP } from '../services/tags.js';
 
 type Origin = 'model' | 'heuristic';
 
@@ -51,7 +52,7 @@ export async function applyEnrichment(
   e: Enrichment,
   origin: Origin,
   extractionId: string,
-  hints: { fallbackTitle?: string; occurredAt?: string },
+  hints: { fallbackTitle?: string; occurredAt?: string; text?: string },
 ): Promise<void> {
   const node = await tx.selectFrom('node').select(['title', 'summary', 'occurred_at', 'props', 'type']).where('id', '=', nodeId).executeTakeFirstOrThrow();
   const props = (node.props ?? {}) as Record<string, unknown>;
@@ -189,22 +190,38 @@ export async function applyEnrichment(
   // about); it becomes shared once a shared item, or a second person, has it too.
   const src = await tx.selectFrom('node').select(['visibility', 'owner_id']).where('id', '=', nodeId).executeTakeFirst();
   const personalOwner = src?.visibility === 'personal' ? src.owner_id : null;
+  // The user's described tags (shared, or this owner's own): the model was offered them by name, and
+  // without a model their description's keywords suggest them (invariant 14: never a rule, only unreviewed).
+  const described = await describedTags(tx, src?.visibility === 'personal' ? (src.owner_id ?? null) : null);
+  const describedByName = new Map(described.map((t) => [foldWord(t.title), t]));
+  const propose = (kind: string, dst: string, confidence: number, evidence: unknown[]) => {
+    if (!edgeProposals.some((p) => p.identity === `${kind}:${dst}`)) edgeProposals.push({ identity: `${kind}:${dst}`, slot: kind, dst, confidence, evidence });
+  };
   for (const tag of e.tags) {
     const name = tag.name.trim().toLowerCase();
     if (!name) continue;
+    const own = describedByName.get(foldWord(name));
+    if (own) {
+      propose(memberKind(own.type), own.id, tag.confidence, [{ reason: 'tag description', via: origin }]);
+      continue;
+    }
     const dst = await tagNode(tx, actor, name, personalOwner);
     if (edgeProposals.some((p) => p.identity === `tagged_with:${dst}`)) continue;
     edgeProposals.push({ identity: `tagged_with:${dst}`, slot: 'tagged_with', dst, confidence: tag.confidence, evidence: [] });
   }
+  // Keywords only stand in for a model: with one, the model weighed the descriptions already.
+  if (hints.text && origin === 'heuristic') for (const m of matchDescribed(hints.text, described)) propose(memberKind(m.tag.type), m.tag.id, m.confidence, [{ reason: 'description keywords', hits: m.hits }]);
 
   const existingEdges = await tx
     .selectFrom('edge')
-    .select(['id', 'kind', 'dst', 'review', 'origin'])
+    .select(['id', 'kind', 'dst', 'review', 'origin', 'evidence'])
     .where('src', '=', nodeId)
     .where('kind', 'in', ['about_topic', 'tagged_with'])
     .execute();
+  // Suggestions of a tag's own scan wait for the user; a re-run of this node does not withdraw them.
+  const fromScan = (x: { evidence: unknown }) => Array.isArray(x.evidence) && x.evidence.some((v) => (v as { source?: string } | null)?.source === SCAN_STEP);
   const edgePlan = planMerge(
-    existingEdges.map((x) => ({ id: x.id, identity: `${x.kind}:${x.dst}`, slot: x.kind, review: x.review as ReviewState, origin: x.origin })),
+    existingEdges.map((x) => ({ id: x.id, identity: `${x.kind}:${x.dst}`, slot: x.kind, review: x.review as ReviewState, origin: fromScan(x) ? 'agent' : x.origin })),
     edgeProposals,
     { managedSlots: ['about_topic', 'tagged_with'] },
   );
@@ -240,19 +257,28 @@ export async function applyEnrichment(
 }
 
 export async function tagNode(tx: Tx, actor: Actor, name: string, personalOwner: string | null): Promise<string> {
-  const existing = await tx
+  const rows = await tx
     .selectFrom('node')
-    .select(['id', 'visibility', 'owner_id'])
+    .select(['id', 'visibility', 'owner_id', 'summary', 'source'])
     .where('type', '=', 'tag')
     .where('deleted_at', 'is', null)
     .where(sql<boolean>`lower(title) = ${name} or props->'aliases' ? ${name}`)
-    .executeTakeFirst();
-  if (existing) {
-    if (existing.visibility === 'personal' && existing.owner_id !== personalOwner) await tx.updateTable('node').set({ visibility: 'shared' }).where('id', '=', existing.id).execute();
-    return existing.id;
+    .orderBy('created_at')
+    .execute();
+  // A tag the item's audience already sees: a shared one, or the owner's own personal one.
+  const fits = rows.find((r) => r.visibility === 'shared') ?? (personalOwner ? rows.find((r) => r.visibility === 'personal' && r.owner_id === personalOwner) : undefined);
+  if (fits) return fits.id;
+  // A bare keyword the model coined for someone's personal item becomes shared once a shared item or
+  // a second person has it too. A tag a person made or described never does — its name and
+  // description are theirs; the item gets a separate tag of the same name instead.
+  const coined = rows.find((r) => r.visibility === 'personal' && r.source === 'model' && !r.summary?.trim());
+  if (coined) {
+    await tx.updateTable('node').set({ visibility: 'shared' }).where('id', '=', coined.id).execute();
+    return coined.id;
   }
   const id = newId();
-  await tx
+  const sourceRef = rows.length ? `tag:${name}:${personalOwner ?? 'shared'}` : `tag:${name}`;
+  const inserted = await tx
     .insertInto('node')
     .values({
       id,
@@ -263,12 +289,14 @@ export async function tagNode(tx: Tx, actor: Actor, name: string, personalOwner:
       type: 'tag',
       title: name,
       source: 'model',
-      source_ref: `tag:${name}`,
+      source_ref: sourceRef,
       status: 'ready',
       props: json({ createdBy: 'model', review: 'unreviewed' }),
     })
     .onConflict((oc) => oc.columns(['tenant_id', 'source', 'source_ref']).where('source_ref', 'is not', null).doNothing())
-    .execute();
-  const row = await tx.selectFrom('node').select('id').where('source', '=', 'model').where('source_ref', '=', `tag:${name}`).executeTakeFirstOrThrow();
+    .returning('id')
+    .executeTakeFirst();
+  if (inserted) return inserted.id;
+  const row = await tx.selectFrom('node').select('id').where('source', '=', 'model').where('source_ref', '=', sourceRef).executeTakeFirstOrThrow();
   return row.id;
 }

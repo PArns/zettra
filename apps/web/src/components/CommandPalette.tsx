@@ -26,6 +26,7 @@ import {
   UserRound,
   WandSparkles,
   type LucideIcon,
+  FolderTree,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -115,6 +116,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       { key: 'p-board', label: t('nav.board'), icon: SquareKanban, syn: ['board', 'kanban', 'aufgaben', 'tasks', 'tickets', 'backlog'], run: go('/board'), page: true },
       { key: 'p-review', label: t('nav.review'), icon: ListChecks, syn: ['review', 'prufen'], run: go('/review'), page: true },
       hasCases && { key: 'p-cases', label: t('nav.cases'), icon: Briefcase, syn: ['cases', 'vorgange'], run: go('/cases'), page: true },
+      { key: 'p-folders', label: t('folder.title'), icon: FolderTree, syn: ['tags', 'ordner', 'folders', 'themen', 'topics', 'schlagworte'], run: go('/ordner'), page: true },
       { key: 'p-quarantine', label: t('nav.quarantine'), icon: ShieldOff, syn: ['quarantine', 'virus'], run: go('/quarantine'), page: true },
       { key: 'p-types', label: t('nav.types'), icon: Hash, syn: ['vorlagen', 'templates', 'types', 'supertags'], run: go('/types'), page: true },
       hasMap && { key: 'p-map', label: t('nav.map'), icon: Network, syn: ['karte', 'map', 'graph', 'zusammenhange'], run: go('/map'), page: true },

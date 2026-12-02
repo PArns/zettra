@@ -7,6 +7,8 @@ import { parseYmd } from '../lib/calendar';
 import { useToast } from './ui';
 import { friendlyError } from './useMe';
 
+const isTag = (type: string) => type === 'tag' || type === 'topic';
+
 export interface TargetNode {
   id: string;
   type: string;
@@ -101,6 +103,12 @@ export function useDropActions() {
         files: { label: filesLabel, run: (files) => upload(files, { linkTo: target.id, linkKind: fileKind }, filesLabel) },
         node: (n) => {
           if (n.id === target.id) return null;
+          // A tag dropped on a tag nests under it (an explicit user action, invariant 14).
+          if (isTag(n.type) && isTag(target.type))
+            return {
+              label: t('dnd.nestTag', { title }),
+              run: () => api.updateTag(n.id, { parentId: target.id }).then((r) => ok(t('dnd.toast.nested', { a: name(n), b: title, count: r.members }), () => api.updateTag(n.id, { parentId: null })), fail),
+            };
           const label =
             kind === 'notes_of'
               ? t('dnd.linkNotes', { title })

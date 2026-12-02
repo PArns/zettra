@@ -56,6 +56,7 @@ export async function seedTopics(db: Db, actor: Actor): Promise<void> {
     await seedDomains(tx, actor);
     await seedSupertags(tx, actor);
     const ids = new Map<string, string>();
+    const fresh = new Set<string>();
     for (const t of DEFAULT_TOPICS) {
       const row = await tx
         .insertInto('node')
@@ -85,6 +86,7 @@ export async function seedTopics(db: Db, actor: Actor): Promise<void> {
             .executeTakeFirstOrThrow()
         ).id;
       ids.set(t.key, id);
+      if (row) fresh.add(t.key);
     }
     for (const t of DEFAULT_TOPICS) {
       if (!t.parent) continue;
@@ -101,6 +103,9 @@ export async function seedTopics(db: Db, actor: Actor): Promise<void> {
         })
         .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doNothing())
         .execute();
+      // The tag tree reads the typed column (migration 0033). Only a topic seeded just now gets its
+      // parent: one the user cleared or moved stays as the user left it.
+      if (fresh.has(t.key)) await tx.updateTable('node').set({ parent_id: ids.get(t.parent)! }).where('id', '=', ids.get(t.key)!).execute();
     }
   });
 }

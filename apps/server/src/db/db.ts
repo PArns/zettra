@@ -7,7 +7,9 @@ export type Db = Kysely<DB>;
 export type Tx = Transaction<DB>;
 
 export function createDb(connectionString: string, max = 10): { db: Db; pool: pg.Pool } {
-  const pool = new pg.Pool({ connectionString, max });
+  // No JIT: our queries are short OLTP lookups, and per-row RLS subplans inflate cost estimates past
+  // jit_above_cost — compiling then took 0.2–0.8 s for a 100-row card lookup (measured, §16l).
+  const pool = new pg.Pool({ connectionString, max, options: '-c jit=off' });
   const db = new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
   return { db, pool };
 }

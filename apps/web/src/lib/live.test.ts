@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyEvents, LiveTab, markOwnWrite, staleKeys, withoutEchoes, type ChannelLike, type LiveEvent, type SourceLike } from './live';
 
+describe('tag pages and folders', () => {
+  it('a membership change refreshes tag pages, folders and the tag list', () => {
+    const keys = staleKeys([{ k: 'edge', ids: ['e'], ty: 'tagged_with' }]).keys;
+    expect(keys).toEqual(expect.arrayContaining([['folder'], ['tag'], ['tags']]));
+    expect(staleKeys([{ k: 'node', ids: ['t'], ty: 'tag' }]).keys).toEqual(expect.arrayContaining([['folder'], ['tag'], ['tags']]));
+  });
+});
+
 describe('staleKeys', () => {
   it('refreshes the board only for what a card shows', () => {
     expect(staleKeys([{ k: 'node', ids: ['a'], ty: 'document' }]).board).toBe(false);

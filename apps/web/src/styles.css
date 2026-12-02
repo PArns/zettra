@@ -3093,3 +3093,81 @@ a.kb-title:hover { color: var(--blue-ink); }
 .palette-cmd .kbd { margin-left: auto; }
 /* Map slips get a clear blue ring on keyboard focus (SVG has no outline). */
 .map-node:focus-visible .slip { stroke: var(--blue); stroke-width: 2.5; }
+
+/* ===================================================================== Tags, folders, search chips (§16k) */
+.sb-label-link { display: flex; align-items: center; gap: 6px; text-decoration: none; }
+.sb-label-link svg { width: 13px; height: 13px; opacity: 0; transition: opacity 0.15s; }
+.sb-label-link:hover { color: var(--ink); }
+.sb-label-link:hover svg, .sb-label-link:focus-visible svg { opacity: 1; }
+.tag-input { position: relative; flex: 1; min-width: 0; }
+.tag-options { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; min-width: 240px; max-width: 100%; padding: 4px; border-radius: var(--r-lg); background: var(--panel-solid); border: 1px solid var(--line-soft); box-shadow: var(--shadow-2, 0 12px 32px -12px oklch(0.2 0.05 250 / 0.4)); display: flex; flex-direction: column; }
+.tag-options button { border: 0; background: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r-md); text-align: left; font-size: 14px; color: var(--ink); }
+.tag-options button svg { width: 14px; height: 14px; color: var(--violet); }
+.tag-options button .count { margin-left: auto; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.tag-options button.selected, .tag-options button:hover { background: var(--blue-soft); }
+.search-chips { margin-top: 12px; }
+.filter-chip, .folder-crumb .chip { min-height: 30px; padding: 4px 6px 4px 12px; gap: 6px; cursor: default; }
+.filter-chip:hover, .folder-crumb .chip:hover { transform: none; }
+.filter-chip svg, .folder-crumb .chip > svg { width: 14px; height: 14px; color: var(--blue); }
+.chip-x, .chip-link, .folder-crumb .swap { background: none; border: 0; box-shadow: none; cursor: pointer; }
+.chip-x { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--ink-3); }
+.chip-x svg { width: 13px; height: 13px; }
+.chip-x:hover { background: var(--fill-2); color: var(--ink); }
+.chip-link { font: inherit; color: inherit; padding: 0; }
+.chip-link:hover { text-decoration: underline; }
+.facet-chips .chip.chip-on, .chip.chip-on { background: var(--blue-soft); border-color: var(--blue-line); color: var(--blue-ink); }
+.search-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.search-summary .meta-line { margin: 6px 0 0; }
+.section-title { display: flex; align-items: center; gap: 8px; margin: 26px 0 4px; font-size: 13px; font-weight: 640; letter-spacing: 0.04em; color: var(--ink-2); }
+.section-title svg { width: 15px; height: 15px; color: var(--blue); }
+.section-title .btn { margin-left: auto; }
+.tag-section .results { margin-top: 10px; }
+.tag-description { margin-top: 18px; display: flex; flex-direction: column; gap: 6px; }
+.tag-description .prop-key { width: auto; padding: 0; }
+.tag-description-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.tag-props { margin-top: 14px; }
+.tag-props .pill { text-decoration: none; display: inline-flex; gap: 6px; }
+.tag-props select.field { max-width: 320px; width: 100%; }
+.tag-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 26px; }
+.tag-toolbar .meta-line { margin: 0; font-size: 14px; color: var(--ink-2); font-weight: 560; }
+.facet-chips { margin-top: 12px; }
+.bulk-bar { position: sticky; top: 8px; z-index: 5; display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 8px 12px; border-radius: var(--r-pill); background: var(--panel-solid); border: 1px solid var(--blue-line); box-shadow: var(--shadow-1); font-size: 13px; font-weight: 600; }
+.member-row { display: flex; align-items: center; gap: 10px; }
+.member-row > input[type='checkbox'] { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--blue); }
+.member-row > .result { flex: 1; min-width: 0; }
+.member-row.pick { padding: 8px 12px; border-radius: var(--r-md); background: var(--fill); cursor: pointer; }
+.member-row.pick .pick-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.add-entries { margin-top: 18px; }
+.add-entries-form { display: flex; gap: 8px; margin: 10px 0; }
+.add-entries-form .field { flex: 1; }
+.add-entries > .btn { margin-top: 10px; }
+.result-aside .actions.always { display: flex; gap: 2px; }
+/* Folder view */
+.folder-path { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; }
+.folder-path .crumb-root { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--r-pill); font-size: 13px; font-weight: 600; color: var(--ink-2); text-decoration: none; }
+.folder-path .crumb-root svg { width: 15px; height: 15px; }
+.folder-path .crumb-root:hover { background: var(--fill-2); color: var(--ink); }
+.folder-crumb { display: inline-flex; align-items: center; gap: 6px; }
+.folder-crumb .swap { width: 26px; height: 26px; color: var(--ink-3); }
+.folder-crumb .swap svg { width: 13px; height: 13px; }
+.folder-totals { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; font-size: 15px; font-weight: 600; }
+.folder-totals > span { margin-right: auto; }
+.folder-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin-top: 8px; }
+.folder-tile { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 10px 14px; border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line-soft); box-shadow: inset 0 1px 0 var(--rim-top), var(--shadow-1); color: var(--ink); text-align: left; font-size: 14px; font-weight: 580; transition: transform 0.15s, border-color 0.15s, background-color 0.15s; }
+.folder-tile svg { width: 18px; height: 18px; flex-shrink: 0; color: var(--blue); }
+.folder-tile .folder-name { flex: 1; min-width: 0; overflow-wrap: break-word; hyphens: auto; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.folder-tile .count { font-size: 12px; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.folder-tile:hover { transform: translateY(-1px); border-color: var(--blue-line); }
+.folder-tile.child { border-color: var(--blue-line); background: color-mix(in oklab, var(--blue-soft) 55%, var(--panel)); }
+@media (max-width: 640px) {
+  .folder-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .folder-tile { padding: 10px 12px; }
+  .member-row { gap: 8px; }
+}
+
+.load-more { align-self: center; margin: 12px auto 0; display: flex; }
+.member-row > input[type='checkbox']:disabled { opacity: 0.35; }
+/* Phone: the last entry stays clear of the bottom tab bar. */
+@media (max-width: 860px) {
+  .folder-page, .tag-page, .search-page-pad { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
+}

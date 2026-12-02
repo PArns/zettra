@@ -31,6 +31,7 @@ import { speakerStep, type MeetingRecordingProps } from './speakers.js';
 import { meetingNoteText } from '../services/meetings.js';
 import { upsertEvents } from '../connectors/calendar.js';
 import { classifyDomain } from '../services/domains.js';
+import { describedTags } from '../services/tags.js';
 import { sql } from 'kysely';
 import { EXTRACT_VERSION, extractContent, identify, type ExtractResult } from './extract.js';
 import { ScannerUnavailable, securityStep } from './security.js';
@@ -47,8 +48,10 @@ export const MAIL_LIMITS = {
   maxNesting: 3,
 } as const;
 const ENRICH_VERSION = `enrich-${ENRICH_PROMPT_VERSION}`;
+/** Described tags offered to the model (the prompt sends exactly these; they are part of the input hash). */
+const ENRICH_MAX_TAGS = 50;
 
-function hash(...parts: string[]): string {
+export function hash(...parts: string[]): string {
   return createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 32);
 }
 
@@ -270,7 +273,11 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
   // The owner's group may also rule out cloud models (feature `cloud_ai`).
   const llmPolicy: PrivacyPolicy = sensitive || !(await can(ctx, actor, 'cloud_ai')) ? 'local_only' : ctx.platform.policyFor(tenantId);
   const useLlm = ctx.router.llmAvailable(llmPolicy) && fullText.trim().length > 0;
-  const enrichHash = hash(fullText, useLlm ? ctx.router.describeLlm().model ?? '' : 'heuristic');
+  // The user's described tags are candidates for the model; they are part of its input (invariant 7).
+  const userTags = useLlm
+    ? (await withTenant(ctx.db, asSystem(tenantId), (tx) => describedTags(tx, node.visibility === 'personal' ? node.owner_id : null, ENRICH_MAX_TAGS))).map((t) => ({ name: t.title, description: t.description }))
+    : [];
+  const enrichHash = hash(fullText, useLlm ? ctx.router.describeLlm().model ?? '' : 'heuristic', ...(userTags.length ? [JSON.stringify(userTags)] : []));
   let enrichment: Enrichment | undefined;
   let enrichOrigin: 'model' | 'heuristic' = useLlm ? 'model' : 'heuristic';
   const cached = force
@@ -297,7 +304,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
     if (useLlm) {
       try {
         const raw = await ctx.router.chatJson(
-          buildEnrichPrompt({ text: fullText, filename: node.original_name ?? undefined, topicKeys: DEFAULT_TOPICS.map((t) => t.key) }),
+          buildEnrichPrompt({ text: fullText, filename: node.original_name ?? undefined, topicKeys: DEFAULT_TOPICS.map((t) => t.key), userTags }),
           { purpose: 'enrich', policy: llmPolicy, promptVersion: ENRICH_PROMPT_VERSION, report, tenantId },
         );
         enrichment = enrichmentSchema.parse(raw);
@@ -327,6 +334,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
     await applyEnrichment(tx, actor, nodeId, enrichment!, enrichOrigin, enrichExtractionId, {
       ...(found.title ? { fallbackTitle: found.title } : {}),
       ...(found.occurredAt ? { occurredAt: found.occurredAt } : {}),
+      text: fullText,
     });
     await applyGraph(tx, actor, nodeId, enrichOrigin, fullText);
     await assignCases(tx, actor, nodeId);
@@ -383,7 +391,7 @@ async function writeChunks(
   }
 }
 
-async function saveExtraction(
+export async function saveExtraction(
   tx: Tx,
   tenantId: string,
   nodeId: string,
@@ -631,7 +639,7 @@ async function personFor(tx: Tx, actor: Actor, party: { address: string; name?: 
   return existing.id;
 }
 
-async function logModelRun(ctx: AppContext, tenantId: string, r: ModelCallReport, id = newId()): Promise<void> {
+export async function logModelRun(ctx: AppContext, tenantId: string, r: ModelCallReport, id = newId()): Promise<void> {
   await withTenant(ctx.db, asSystem(tenantId), (tx) =>
     tx
       .insertInto('model_run')

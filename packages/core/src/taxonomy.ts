@@ -76,3 +76,34 @@ export function matchHints(
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+// Words of a description that say nothing about what belongs to a tag.
+const DESC_STOP = new Set(
+  ('alle alles andere anderen auch aber dabei damit dass diese dieser dieses einer eines einem einen etwa für fuer gehören gehoeren ' +
+    'immer jede jeder jedes keine meine meiner meinen mit ohne oder sowie sonstige sonstiges unter vom von wenn werden wird zum zur ' +
+    'about other their there these those which with from into only also such ' +
+    // Words every second letter has: they say nothing about which tag a document belongs to.
+    'rechnung rechnungen zahlung zahlungen betrag beträge gesamtbetrag kosten dokument dokumente schreiben briefe ' +
+    'mitteilung information kunde kunden datum vertrag verträge beleg belege quittung quittungen bescheid bescheide ' +
+    'invoice invoices payment amount letter letters document documents').split(' '),
+);
+
+/**
+ * Keyword hints from a tag's user-written description (and its name), for the model-free path:
+ * words of five letters or more, plural/inflection endings cut so a hint matches the word's forms
+ * as a prefix ("Zahnärzten" → "zahnärzt" finds "Zahnärzte"). Pure.
+ */
+export function descriptionHints(name: string, description: string): string[] {
+  const words = `${name} ${description}`.toLowerCase().split(/[^\p{L}\p{N}-]+/u);
+  const out = new Set<string>();
+  for (const w of words) {
+    if (w.length < 5 || DESC_STOP.has(w) || /^\d+$/.test(w)) continue;
+    const stem = w.length > 6 ? w.replace(/(en|n|e|s)$/, '') : w;
+    if (DESC_STOP.has(stem)) continue;
+    out.add(stem);
+  }
+  return [...out];
+}
+
+/** Two distinct description hints in the text: conservative, it only ever suggests (unreviewed). */
+export const DESCRIPTION_MIN_HITS = 2;

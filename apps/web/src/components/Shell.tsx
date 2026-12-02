@@ -11,6 +11,7 @@ import {
   CalendarDays,
   SquareKanban,
   Folder,
+  FolderTree,
   Globe,
   Inbox,
   MonitorDown,
@@ -268,7 +269,10 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="sb-group">
-            <div className="sb-label">{t('nav.topics')}</div>
+            {/* The section title opens the tag overview and the virtual folders. */}
+            <Link to="/ordner" className="sb-label sb-label-link" title={t('nav.allTags')}>
+              {t('nav.topics')} <FolderTree />
+            </Link>
             {topics.isPending && Array.from({ length: Math.min(topicSlots, TOPIC_CAP) + (topicSlots > TOPIC_CAP ? 1 : 0) }, (_, i) => <span key={i} className="skeleton nav-skeleton" />)}
             {shownTopics.map((tp) => (
               <TopicLink key={tp.id} tp={tp} />
@@ -537,7 +541,7 @@ function TopicLink({ tp }: { tp: Topic }) {
   const actions = useDropActions();
   const drop = useDropTarget(actions.ontoNode({ id: tp.id, type: 'topic', title: tp.title }));
   return (
-    <NavLink to={`/n/${tp.id}`} className={({ isActive }) => `nav-item drop-target ${isActive ? 'active' : ''} ${drop.over ? 'drop-over' : ''}`} {...drop.props}>
+    <NavLink to={`/tag/${tp.id}`} className={({ isActive }) => `nav-item drop-target ${isActive ? 'active' : ''} ${drop.over ? 'drop-over' : ''}`} {...drop.props}>
       <Folder /> <span className="label">{tp.title}</span> <span className="count">{tp.count}</span>
     </NavLink>
   );

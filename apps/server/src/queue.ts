@@ -6,6 +6,16 @@ import type { Db, Tx } from './db/db.js';
 export const PIPELINE_QUEUE = 'pipeline';
 /** A node's title changed: re-index the pages that mention it (one job per node at a time). */
 export const MENTIONERS_QUEUE = 'mentioners';
+/** "Passende Einträge finden": scan entries for a tag's description (one job per tag at a time). */
+export const TAG_SCAN_QUEUE = 'tag-scan';
+
+export interface TagScanJob {
+  tenantId: string;
+  /** The person who asked: the scan sees what they see. */
+  userId: string;
+  spaceId: string;
+  tagId: string;
+}
 
 /** Seconds between pipeline runs triggered by page saves of the same node. */
 export const PAGE_INDEX_DEBOUNCE_S = 10;
@@ -48,6 +58,9 @@ export class JobQueue {
     await this.boss.createQueue(MENTIONERS_QUEUE, { retryLimit: 3, retryDelay: 30, expireInSeconds: 600 }).catch((err: Error) => {
       if (!/exists/i.test(err.message)) throw err;
     });
+    await this.boss.createQueue(TAG_SCAN_QUEUE, { retryLimit: 1, expireInSeconds: 900 }).catch((err: Error) => {
+      if (!/exists/i.test(err.message)) throw err;
+    });
     await this.boss.createQueue('sync', { retryLimit: 1, expireInSeconds: 1800 }).catch((err: Error) => {
       if (!/exists/i.test(err.message)) throw err;
     });
@@ -83,6 +96,10 @@ export class JobQueue {
    * A title changed: one `mentioners` job per node per slot, however often it is renamed. With `tx`
    * it is part of that transaction (machine renames); without, it is sent after the commit.
    */
+  async enqueueTagScan(job: TagScanJob): Promise<void> {
+    await this.boss.send(TAG_SCAN_QUEUE, job, { singletonKey: `tag-scan:${job.tagId}` });
+  }
+
   async enqueueMentioners(job: PipelineJob, tx?: Tx): Promise<void> {
     await this.boss.sendDebounced(MENTIONERS_QUEUE, job, tx ? { db: fromKysely(tx) } : {}, PAGE_INDEX_DEBOUNCE_S, `mentioners:${job.nodeId}`);
   }

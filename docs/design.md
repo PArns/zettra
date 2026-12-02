@@ -1156,6 +1156,55 @@ a backlink panel listing the pages that mention a node (the edges exist).
   macOS; a random password shown once, never stored), after an explicit confirm and logged in
   `feedback` (`downloaded`). Blocked files keep counting against the owner's quota until deleted.
 
+## 16l. Tag pages, described tags and virtual folders (implemented)
+
+**What a "Tag" is.** The user-facing tag is a labelling node: a free tag (`node.type='tag'`, edge
+`tagged_with`) or a topic (`'topic'`, edge `about_topic`). Both get the same page (`/tag/:id`; `/n/:id`
+redirects), the same filter and the same folder; a tag and a topic of the same name are one folder.
+Supertags stay types-with-fields (§16i); the "type" facet is the typed `doc_type` field.
+
+- **Page**: rename, a user-written **description** (`node.summary` of the tag), a **parent tag**
+  (typed `node.parent_id`, migration `0033`; set only by the user; cycles refused by a trigger that
+  serialises re-parenting per tenant; a shared tag cannot go under a personal one; a parent the viewer
+  cannot see is treated as absent and never returned), members by year and type with the SQL sum
+  (members through a sub-tag are labelled and removed there), suggestions with ✓/✗, related tags,
+  bulk remove (= `rejected`, kept as suppression, feedback recorded) and bulk add, "Mehr laden".
+  Seeding topics again never re-parents a topic the user moved.
+- **One filter engine** (`services/tags.ts` `filterSql`): tags ANDed (descendants resolved once, then a
+  semi-join on the member index), doc types ORed, a period over the *local day* of `occurred_at` in
+  the person's time zone (a bare document date, stored as UTC midnight, keeps its date). Search reads
+  a period loosely — any dated field (due date, deadline) also matches — folders, tag pages and sums
+  strictly. A period that found nothing in search is dropped (no chip, no sum, a note says so).
+- **Sums** (`amountRowsSql`, invariant 12): best value per field; invoices and receipts only; a mail
+  whose attachment carries the amount counts once; the same issuer + invoice number counts once
+  (a reminder quoting it adds nothing); grouped per currency, never converted. Ask's spending answers
+  use the same rows, so "Wie viel habe ich 2026 für Rechnungen ausgegeben?" equals the search sum.
+- **Search syntax** (`parseSearchQuery`): `#tag`, `#"two words"`, `typ:invoice`, `2025`, `2025-03`,
+  `Q1 2025`, relative phrases. Type words win over tag names. A bare word names a tag only if the tag
+  is a topic, described or user-made (model keywords stay words), only next to another filter, and
+  then as *tag OR text* (recall); `#tag` is strict. Chips are removable; `#` autocompletes.
+- **Folders** (`/ordner/<facet>/…`): ordered facets whose AND is the filter (`arzt/2025` =
+  `2025/arzt`). Segments are names, or ids where a name would read as a year, a type or a path. Each
+  level: child tags first, tags that still narrow the set (counts rolled up to ancestors), years,
+  types, entries ("Mehr laden") and sums — one statement for the set, counts, facets and the page of
+  entries, one for the amounts. Root hides empty top-level tags.
+- **Descriptions guide the classification** (invariant 14: explicit user input, never a rule): the
+  enrich prompt (`enrich-v2`) lists the 50 most recently edited described tags the item's owner may
+  see; exactly those are part of the input hash. Without a model (origin heuristic only), two distinct
+  non-generic description keywords (type words and everyday words ignored) suggest a tag.
+  "Passende Einträge finden" runs the bounded `tag-scan` job (newest 500 visible entries, keywords or
+  local embedding similarity ≥ 0.75, ≤ 100 suggestions), keyed by description *and person*; each
+  person sees only their own scan status. A described or user-made personal tag is never made shared
+  when the model proposes its name elsewhere — a separate tag is used.
+- **Performance** (`src/cli/bench-tags.ts`, 20k entries, a tag with 800 members, median of 7):
+  folder root 163 ms, tag folder 38 ms, tag + year 26 ms, year 160 ms, type 161 ms, tag page 43 ms,
+  search `#tag 2022` 43 ms, search `2022` 150 ms. The database pool runs with `jit=off`: RLS subplans
+  inflated cost estimates past `jit_above_cost`, and JIT compilation cost 0.2–0.8 s per card lookup.
+
+SPEC-GAP: the embedding threshold is uncalibrated; credit notes are not recognised (no doc type);
+reminders without the invoice number are only excluded via the doc type; the model never proposes a
+parent tag; colour has an API but no picker.
+
 ## 17. Open questions
 
 - German handwriting: which model actually works? → needs an eval set from real pages (phase 7, but
