@@ -9,7 +9,7 @@ import { useMe } from '../components/useMe';
 import { usageShare, worstLevel } from '../lib/quota';
 
 /**
- * The chips in the head: at most two problems that need you (overdue, deadlines in 14 days), each
+ * The chips in the head: at most two problems that need you (overdue, deadlines within the reminder horizon), each
  * a button to its card. Zero counts are not shown. System trouble (blocked files, AI service
  * offline, processing errors) is one "System" chip, and only for the people who can fix it. Your
  * own storage or document limit at 90 % or more is a chip too (to the inbox, to clean up).
@@ -22,7 +22,7 @@ export function LageChips({ a, d }: { a: Attention | undefined; d: Dashboard | u
   if (!a || !d) return <span className="lage" aria-hidden="true" />;
   const overdue = a.tasks.filter((x) => x.bucket === 'overdue');
   const overdueSum = overdue.reduce((s, x) => s + (x.amount ?? 0), 0);
-  const soon = a.tasks.filter((x) => x.due && x.bucket !== 'overdue' && daysTo(x.due) <= 14).length;
+  const soon = a.tasks.filter((x) => x.due && x.bucket !== 'overdue' && daysTo(x.due) <= a.reminders.days).length;
   const admin = !!auth.data && (!auth.data.authEnabled || !!auth.data.user?.superadmin);
   const quarantined = d.status.quarantined ?? 0;
   const failed = d.status.failed ?? 0;
@@ -45,8 +45,8 @@ export function LageChips({ a, d }: { a: Attention | undefined; d: Dashboard | u
         </button>
       )}
       {soon > 0 && (
-        <button type="button" className="lage-chip warn" onClick={() => show('feed')} title={t('dash.lage.soonTitle')}>
-          <Hourglass /> {t('dash.lage.soon', { count: soon })}
+        <button type="button" className="lage-chip warn" onClick={() => show('feed')} title={t('dash.lage.soonTitle', { days: a.reminders.days })}>
+          <Hourglass /> {t('dash.lage.soon', { count: soon, days: a.reminders.days })}
         </button>
       )}
       {usage && worstLevel(usage) !== 'ok' && (

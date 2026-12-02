@@ -20,6 +20,7 @@ import {
   Settings2,
   ShieldCheck,
   Sparkles,
+  WandSparkles,
   TrendingUp,
   X,
   type LucideIcon,
@@ -35,7 +36,7 @@ import { domainColor, useDomain } from './domain';
 import { useDropActions } from './drop';
 import { Fab } from './Fab';
 import { Onboarding } from './Onboarding';
-import { SetupAssistantHost } from './onboarding/SetupAssistant';
+import { SetupAssistantHost, openSetupAssistant } from './onboarding/SetupAssistant';
 import { Ambient, Brand, LanguageSwitch, useDismiss } from './ui';
 import { AccountRow } from './AuthGate';
 import { useUpload } from './useUpload';
@@ -307,6 +308,10 @@ export function Shell({ children }: { children: ReactNode }) {
                 )}
                 <button type="button" className="nav-item" onClick={() => { setDrawer(false); setShowOnboarding(true); }}>
                   <Layers /> <span className="label">{t('nav.domainsSetup')}</span>
+                </button>
+                {/* Also the way back into the assistant when login is off (no account dialog then). */}
+                <button type="button" className="nav-item" onClick={() => { setDrawer(false); openSetupAssistant(); }}>
+                  <WandSparkles /> <span className="label">{t('nav.setupAssistant')}</span>
                 </button>
                 {/* Pipeline and Super-Admin are for operators (everyone when login is off), or with ?debug. */}
                 {isOperator && (

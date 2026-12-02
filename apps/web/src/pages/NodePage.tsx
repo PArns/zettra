@@ -37,6 +37,7 @@ import { VersionPanels } from '../components/VersionDiff';
 import { SummaryEditor } from '../components/editor/SummaryEditor';
 import { canPreview, DownloadLink, MailClassPanel, SecurityBanner } from '../components/MailSecurity';
 import { DocumentViewer } from '../components/viewer/DocumentViewer';
+import { FromNoteBanner, NoteAttachments } from '../components/NoteFiles';
 import { iconFor, MoreMenu, NodeIcon, PageSkeleton, StatusPill, TitleField, Track, useToast } from '../components/ui';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
 import { currentLocale, useT } from '../i18n';
@@ -133,12 +134,14 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
       {linking && <LinkPicker source={target} onClose={() => setLinking(false)} />}
       {newCase && <NewCaseDialog nodeIds={[d.node.id]} onClose={() => setNewCase(false)} />}
       <CaseBanner d={d} />
+      <FromNoteBanner d={d} />
       <VersionPanels d={d} />
       <SecurityBanner d={d} />
       {d.node.type === 'event' && <EventPanel d={d} />}
       {d.node.type === 'email' && d.node.mail_class !== undefined && <MailClassPanel d={d} />}
       {isEntity && <Properties d={d} />}
       {isNote && <NoteMeta d={d} />}
+      {isNote && <NoteAttachments d={d} />}
 
       {!isNote && (
       <Track className="tabs" role="tablist">

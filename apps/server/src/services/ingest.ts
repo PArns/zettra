@@ -13,6 +13,8 @@ export interface IngestInput {
   parent?: { nodeId: string; kind: 'attachment_of' | 'derived_from' };
   type?: 'document' | 'note' | 'email';
   title?: string;
+  /** Shown until the pipeline names the node (not a user title, so the pipeline may replace it). */
+  provisionalTitle?: string;
   /** Extra props (e.g. the connector account and folder the item came from). */
   props?: Record<string, unknown>;
   /** Edge from the new node to an existing node, created by the user (e.g. "note for this event"). */
@@ -65,7 +67,7 @@ export async function ingestInTx(ctx: AppContext, tx: Tx, actor: Actor, input: I
       space_id: actor.spaceId,
       owner_id: actor.userId,
       type: input.type ?? 'document',
-      title: input.title ?? input.filename ?? null,
+      title: input.title ?? input.provisionalTitle ?? input.filename ?? null,
       source: input.source,
       source_ref: input.sourceRef ?? null,
       blob_sha256: stored.sha256,

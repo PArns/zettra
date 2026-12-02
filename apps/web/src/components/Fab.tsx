@@ -1,10 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Brain, Briefcase, Mic, NotebookPen, Plus, StickyNote, Upload, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, Brain, Briefcase, Camera, Mic, NotebookPen, Paperclip, Plus, StickyNote, Upload, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import { captureState } from '../lib/capture';
+import { useDropTarget } from '../lib/dnd';
 import { useT } from '../i18n';
 import { NewCaseDialog } from './cases';
+import { CaptureList, useCaptureFiles } from './NoteFiles';
 import { useNewNote } from './editor/NewNote';
 import { pageApi } from './editor/pageApi';
 import { StatusPill, useToast } from './ui';
@@ -154,23 +157,43 @@ function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void 
   const navigate = useNavigate();
   const [text, setText] = useState('');
   const fail = useErrorToast();
+  const files = useCaptureFiles();
+  const pickFile = useRef<HTMLInputElement>(null);
+  const pickPhoto = useRef<HTMLInputElement>(null);
+  const state = captureState(text, files.files);
+  // Saving waits for uploads still running; a file that failed meanwhile keeps the sheet open.
+  const ready = async () => {
+    const after = captureState(text, await files.settled());
+    if (after.failed) throw new Error(t('fab.fixFailed'));
+    return after.ids;
+  };
   const save = useMutation({
-    mutationFn: () => api.note(text),
+    mutationFn: async () => {
+      const ids = await ready();
+      // Files without text are a capture on their own; an empty note around them adds nothing.
+      if (!text.trim()) return { nodeId: ids[0] ?? null, duplicate: false, filesOnly: ids.length };
+      return { ...(await api.note(text, ids)), filesOnly: 0 };
+    },
     onSuccess: (r) => {
       // The same text again is not a second note: say so and offer the existing one.
-      toast(r.duplicate ? t('fab.noteDuplicate') : t('fab.noteSaved'), { label: t('fab.openItem'), run: () => navigate(`/n/${r.nodeId}`) });
+      const msg = r.filesOnly ? t('fab.uploaded', { count: r.filesOnly }) : r.duplicate ? t('fab.noteDuplicate') : t('fab.noteSaved');
+      toast(msg, r.nodeId ? { label: t('fab.openItem'), run: () => navigate(r.filesOnly > 1 ? '/inbox' : `/n/${r.nodeId}`) } : undefined);
       void qc.invalidateQueries();
       onDone();
     },
     onError: (e) => fail(e),
   });
-  // What was typed so far moves into a real note, opened in the editor.
+  // What was typed so far (and the files) moves into a real note, opened in the editor.
   const toEditor = useMutation({
-    mutationFn: () =>
-      pageApi.createNote(undefined, {
-        type: 'doc',
-        content: text.split(/\n{2,}/).map((p) => ({ type: 'paragraph', content: p.trim() ? [{ type: 'text', text: p.trim() }] : [] })),
-      }),
+    mutationFn: async () =>
+      pageApi.createNote(
+        undefined,
+        {
+          type: 'doc',
+          content: text.split(/\n{2,}/).map((p) => ({ type: 'paragraph', content: p.trim() ? [{ type: 'text', text: p.trim() }] : [] })),
+        },
+        await ready(),
+      ),
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ['notes'] });
       onDone();
@@ -178,10 +201,26 @@ function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void 
     },
     onError: (e) => fail(e),
   });
-  const submit = () => text.trim() && !save.isPending && save.mutate();
+  const busy = save.isPending || toEditor.isPending;
+  const submit = () => state.canSave && !busy && save.mutate();
+  const drop = useDropTarget({ files: { label: t('fab.attachDrop'), run: files.add } });
+  const picker = (ref: typeof pickFile, extra: React.InputHTMLAttributes<HTMLInputElement>) => (
+    <input
+      ref={ref}
+      type="file"
+      multiple
+      hidden
+      {...extra}
+      onChange={(e) => {
+        files.add([...(e.target.files ?? [])]);
+        e.target.value = '';
+      }}
+    />
+  );
   return (
     <form
-      className="fab-panel"
+      className={`fab-panel qn ${drop.over ? 'over' : ''}`}
+      {...drop.props}
       onSubmit={(e) => {
         e.preventDefault();
         submit();
@@ -196,6 +235,13 @@ function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void 
         placeholder={t('fab.notePlaceholder')}
         aria-label={t('fab.note')}
         onChange={(e) => setText(e.target.value)}
+        onPaste={(e) => {
+          // A pasted screenshot or copied files become attachments; text pastes as usual.
+          const pasted = [...e.clipboardData.files];
+          if (pasted.length === 0) return;
+          e.preventDefault();
+          files.add(pasted);
+        }}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
             e.preventDefault();
@@ -203,12 +249,23 @@ function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void 
           }
         }}
       />
+      <CaptureList files={files.files} onRemove={files.remove} />
+      {picker(pickFile, {})}
+      {picker(pickPhoto, { accept: 'image/*', capture: 'environment' })}
       <div className="fab-foot">
-        <span className="faint key-hint">{t('fab.saveHint')}</span>
-        <button type="button" className="btn ghost" disabled={toEditor.isPending} onClick={() => toEditor.mutate()}>
+        <span className="qn-tools">
+          <button type="button" className="icon-btn" aria-label={t('fab.attach')} title={t('fab.attach')} onClick={() => pickFile.current?.click()}>
+            <Paperclip />
+          </button>
+          <button type="button" className="icon-btn qn-camera" aria-label={t('fab.photo')} title={t('fab.photo')} onClick={() => pickPhoto.current?.click()}>
+            <Camera />
+          </button>
+          <span className="faint key-hint">{state.pending ? t('fab.uploading') : t('fab.saveHint')}</span>
+        </span>
+        <button type="button" className="btn ghost" disabled={busy || state.failed > 0} onClick={() => toEditor.mutate()}>
           {t('fab.openEditor')}
         </button>
-        <button type="submit" className="btn primary" disabled={!text.trim() || save.isPending}>
+        <button type="submit" className="btn primary" disabled={!state.canSave || busy}>
           {t('fab.save')}
         </button>
       </div>

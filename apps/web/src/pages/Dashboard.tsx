@@ -37,6 +37,7 @@ import { api, type AskResult, type Attention, type Dashboard as DashboardData, t
 import { useDomain } from '../components/domain';
 import { useDropActions } from '../components/drop';
 import { MiniCalendar } from '../components/MiniCalendar';
+import { useSoonDays } from '../components/ReminderFields';
 import { CaseStatusChip } from '../components/cases';
 import { dueForBucket, nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
 import { currentLocale, useT, type MessageKey } from '../i18n';
@@ -130,7 +131,7 @@ function DashboardView() {
             ) : (
               <MoreMenu
                 items={[
-                  ...(speech.supported && brief.data ? [{ icon: Volume2, label: t('dash.lage.readAloud'), onSelect: () => speech.speak(brief.data!.text) }] : []),
+                  ...(speech.supported && brief.data?.text ? [{ icon: Volume2, label: t('dash.lage.readAloud'), onSelect: () => speech.speak(brief.data!.text) }] : []),
                   { icon: SlidersHorizontal, label: t('dash.layout.customise'), onSelect: () => cards.setEditing(true) },
                 ]}
               />
@@ -176,7 +177,7 @@ function Bento({ a, d }: { a: Attention; d: DashboardData }) {
       mails: <MailsCard a={a} />,
       recent: <RecentCard />,
       contracts: <ContractsCard a={a} />,
-      calendar: <MiniCalendar events={a.events} />,
+      calendar: <MiniCalendar events={a.events} ahead={a.reminders.days} />,
       cases: <ActiveCasesCard />,
       ledger: <LedgerCard a={a} />,
       links: <LinksCard a={a} />,
@@ -779,13 +780,14 @@ function SystemCard({ d }: { d: DashboardData }) {
 function FeedGroup({ bucket, children }: { bucket: TaskItem['bucket']; children: React.ReactNode }) {
   const t = useT();
   const actions = useDropActions();
+  const soonDays = useSoonDays();
   const movable = bucket === 'today' || bucket === 'week' || bucket === 'later';
   const drop = useDropTarget(
     movable
       ? {
           node: (n) =>
             n.bucket && n.bucket !== bucket
-              ? { label: t(BUCKET_LABEL[bucket]), run: () => actions.reschedule(n, dueForBucket(bucket), t(`zia.feed.buckets.${bucket}`)) }
+              ? { label: t(BUCKET_LABEL[bucket]), run: () => actions.reschedule(n, dueForBucket(bucket, soonDays), t(`zia.feed.buckets.${bucket}`)) }
               : null,
         }
       : null,

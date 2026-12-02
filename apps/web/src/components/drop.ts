@@ -61,8 +61,12 @@ export function useDropActions() {
       if (target.type === 'case') return ontoCase(target);
       const title = name(target);
       const kind: DropLinkKind = target.type === 'event' ? 'notes_of' : target.type === 'topic' ? 'about_topic' : target.type === 'tag' ? 'tagged_with' : 'related';
+      // Files dropped on a note become its attachments, like files captured with a quick note.
+      const fileKind: DropLinkKind = target.type === 'note' ? 'attachment_of' : kind;
       const filesLabel =
-        kind === 'notes_of'
+        fileKind === 'attachment_of'
+          ? t('dnd.uploadAttach', { title })
+          : kind === 'notes_of'
           ? t('dnd.uploadNotes', { title })
           : kind === 'about_topic'
             ? t('dnd.uploadTopic', { title })
@@ -70,7 +74,7 @@ export function useDropActions() {
               ? t('dnd.uploadTag', { title })
               : t('dnd.uploadLink', { title });
       return {
-        files: { label: filesLabel, run: (files) => upload(files, { linkTo: target.id, linkKind: kind }, filesLabel) },
+        files: { label: filesLabel, run: (files) => upload(files, { linkTo: target.id, linkKind: fileKind }, filesLabel) },
         node: (n) => {
           if (n.id === target.id) return null;
           const label =

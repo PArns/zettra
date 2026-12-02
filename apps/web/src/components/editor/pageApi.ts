@@ -10,7 +10,7 @@ export interface PageState {
   authorId: string | null;
   origin: string | null;
   updatedAt: string | null;
-  seed?: { text: string; extractionId: string };
+  seed?: { text: string; extractionId?: string };
 }
 
 export interface PageVersionInfo {
@@ -54,6 +54,6 @@ export const pageApi = {
   version: (id: string, v: number) => call<{ version: number; doc: JSONContent }>(`/api/nodes/${id}/page/versions/${v}`),
   restore: (id: string, version: number, baseVersion: number) =>
     call<{ version: number }>(`/api/nodes/${id}/page/restore`, { method: 'POST', body: JSON.stringify({ version, baseVersion }) }),
-  createNote: (title?: string, doc?: JSONContent) =>
-    call<{ nodeId: string }>('/api/notes', { method: 'POST', body: JSON.stringify({ ...(title ? { title } : {}), ...(doc ? { doc } : {}) }) }),
+  createNote: (title?: string, doc?: JSONContent, attachments: string[] = []) =>
+    call<{ nodeId: string }>('/api/notes', { method: 'POST', body: JSON.stringify({ ...(title ? { title } : {}), ...(doc ? { doc } : {}), ...(attachments.length ? { attachments } : {}) }) }),
 };

@@ -4,6 +4,7 @@ import {
   chunkText,
   contentKindOf,
   deriveTitle,
+  noteTitle,
   extractDates,
   extractFields,
   heuristicEnrichment,
@@ -158,6 +159,9 @@ describe('heuristicEnrichment', () => {
     expect(deriveTitle('IMG_2034.jpg', 'Arztbrief')).toBe('Arztbrief');
     expect(deriveTitle(undefined, 'Anruf mit Autohaus Meier wegen Inspektion.')).toBe('Anruf mit Autohaus Meier wegen Inspektion');
     expect(deriveTitle(undefined, 'Mal sehen ...')).toBe('Mal sehen ...');
+    expect(noteTitle('# Einkauf\n\nMilch, Brot.')).toBe('Einkauf');
+    expect(noteTitle('Anruf Autohaus.\nTermin Montag')).toBe('Anruf Autohaus');
+    expect(noteTitle('ok')).toBe('ok');
   });
 });
 

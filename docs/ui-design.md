@@ -75,7 +75,8 @@ toasts, the "+" sheet, the ask box and the command bar) has the same layers:
    `blur(24px)`.
 3. **Grain:** `--grain`, an inline SVG `feTurbulence` noise at about 7 % alpha. It is rasterised
    once and tiled, and it gives the frosted texture.
-4. **Edge and shadow:** a single 1 px bright inner edge (`--edge`) and a soft shadow:
+4. **Glow:** one radial light in a fixed corner (see "Surface glow").
+5. **Edge and shadow:** a single 1 px bright inner edge (`--edge`) and a soft shadow:
    - `--shadow-1` for panels;
    - `--shadow-2` for floating chrome;
    - `--shadow-pop` for popovers.
@@ -90,6 +91,36 @@ Fallbacks:
 - Without `backdrop-filter` support, or under `prefers-reduced-transparency: reduce`, every frost
   token switches to its solid twin, and the blur and the grain are off.
 - Under reduced transparency the light field is hidden as well.
+
+## Surface glow
+
+Boxes and dialogs are never plain white or one flat colour: each carries one soft radial light in
+a fixed corner. It is one shared rule at the end of `styles.css` ("Surface glow"), a
+`radial-gradient` stacked over the fill and under the grain:
+- **No extra DOM, no layout, no motion:** it is a background image only, so it cannot shift
+  anything and works under the backdrop blur. It is never animated.
+- **Hue:** `--glow-color`, a light cyan-blue in light mode (`oklch(0.86 0.11 220)`) and a deep
+  blue in dark mode (`oklch(0.34 0.12 245)`), which adds colour without lifting the luminance
+  under light text. A surface with its own meaning glows in that colour: case cards in their
+  status colour (`--st`), review groups in their node type colour (`--tc`).
+- **Strength per tier** (alpha of the hue at the brightest spot):
+
+  | Tier | Surfaces | Corner | Light | Dark |
+  | --- | --- | --- | --- | --- |
+  | Dialog | quick search, account, onboarding, setup, modals, confirm dialogs, history drawer | top left (behind the title) | `--glow-dialog` 40 % | 48 % |
+  | Sheet | the "+" sheet | bottom right (where it grows from) | 40 % | 48 % |
+  | Card | panels, `.glass` cards, case cards and banner, summary box, security banner | top right | `--glow-card` 30 % | 12 % |
+  | Chrome | sidebar | bottom left | 30 % | 12 % |
+  | Pop | menus, map popovers, toasts | top left, small | `--glow-pop` 16 % | 16 % |
+  | None | table rows and list rows, search results, timeline items, the inbox table, document text, preview, calendar grid, the peek panel, tooltips, fields | | | |
+
+- **Contrast:** the strengths are capped so that `--ink-3` keeps WCAG AA (≥ 4.5:1) on the
+  brightest spot. Measured with Playwright on the brightest 6 × 6 px spot (light / dark):
+  dialog `--ink` 13.1 / 12.9, `--ink-3` 5.4 / 5.4; card `--ink` 11.6 / 10.7, `--ink-3` 4.8 / 4.5;
+  "+" sheet `--ink-3` 5.7 / 5.6; sidebar `--ink-3` 5.9 / 6.4. Dark cards are weakest because
+  their translucent fill already shows the light field.
+- **Adding a surface:** put its class in the shared selector, and in the tier rule if it is not a
+  card. Do not paint gradients per component.
 
 ## Light field
 
@@ -144,6 +175,13 @@ It opens a frosted sheet:
 - **Schnelle Notiz:** a textarea. ⌘/Ctrl+Enter saves via `POST /api/inbox/note`, and a toast
   offers "Öffnen"; the same text again says "Gibt es schon". "Im Editor öffnen" moves the text into
   a real note. The key hint is hidden on touch screens.
+  Files come along: drop them on the sheet, paste a screenshot, use the paperclip, or (on touch
+  screens) the camera button (`accept="image/*" capture`). Each file uploads right away with its
+  own row (real upload progress in %, from XHR upload events, on a fixed-height row; "In Quarantäne"; error); a failed row must be removed before saving, and ⌘↵
+  waits for running uploads. Saving links the files to the note as `attachment_of`; files without
+  text are just uploads. The note page lists its files as thumbnail chips (open, × detaches), and
+  each file shows "aus Notiz …". Files dropped or pasted into a note's text attach the same way and
+  leave an `@` link in their own paragraph.
 - **Datei hochladen:** a file picker, or drop files on the sheet (`/api/inbox`). Progress shows
   while uploading, then the live status of each file.
 - **Meeting aufnehmen:** links to `/meeting/new`. The row has a slot (`.fab-item-aside`,
@@ -242,9 +280,10 @@ The **link picker** ("Verknüpfen …", "Eintrag hinzufügen …") follows the q
 
 ## Account
 
-The account dialog has three sections:
+The account dialog has four sections:
 - **Profil:** name and language (Automatisch, Deutsch, English). The language is saved per user
   (`PATCH /api/account/profile {locale}`) and applied on sign-in from `user.locale`.
+- **Erinnerungen:** reminder horizon and daily summary (see "Setup assistant").
 - **Sicherheit:** password.
 - **Personen:** owners only. "(du)" sits inline after your name. The invite form offers the
   group when the tenant has more than one.
@@ -268,9 +307,9 @@ theirs.
 ## Setup assistant
 
 After a person's first sign-in Zia opens a setup assistant (`components/onboarding/`), once per
-person (`app_user.onboarded_at`). Seven screens, one question each, every one optional:
-Hallo (name, language) · Bereiche · Über dich · Postfach & Kalender · KI & Datenschutz · Erste
-Dokumente · Rundgang.
+person (`app_user.onboarded_at`). Eight screens, one question each, every one optional:
+Hallo (name, language) · Bereiche · Über dich · Postfach & Kalender · Erinnerungen · KI &
+Datenschutz · Erste Dokumente · Rundgang.
 
 - **Frame:** a fixed-size frosted dialog (full screen on phones) with a progress bar of 36 px
   targets, Zia's orb and speech bubble, and a footer (Zurück · Überspringen · Weiter). Steps slide
@@ -280,8 +319,15 @@ Dokumente · Rundgang.
 - **Über dich:** what the person types is saved as confirmed, personal memories (origin `user`).
 - **KI & Datenschutz:** everyone sees where the model runs; only operators change the policy
   (`PUT /api/ai/policy`) or load example data (`POST /api/demo`).
+- **Erinnerungen:** per person (`app_user.remind_days`, `daily_brief`; `GET/PUT
+  /api/account/reminders`): how early payments, deadlines and appointments count as "bald fällig"
+  (3 Tage · 1 Woche · 2 Wochen · 1 Monat) and whether Zia prepares the daily summary. The horizon
+  drives the "Zu erledigen" buckets (Bald fällig / Später), the deadline chip, the appointments card
+  and the drop dates; with the summary off, "Briefing vorlesen" disappears. The same fields sit in
+  the account dialog ("Erinnerungen"), saved on every change.
 - **Resume:** the current step is saved (`onboarding_step`). × or Escape puts it aside; the account
-  dialog offers "Einrichtung fortsetzen" (or "erneut öffnen" once finished).
+  dialog offers "Einrichtung fortsetzen" (or "erneut öffnen" once finished), and "Einstellungen →
+  Einrichtungsassistent" opens it for everyone — the way back when login is off.
 
 ## Cases: recognition and suggestions
 
@@ -337,6 +383,10 @@ Dokumente · Rundgang.
     tags, topic, area and kind stay unreviewed but out of the queue. The badge and the page count
     the same rows (one server definition);
   - grouped by entry, with "Alle bestätigen" per group;
+  - a meeting's suggested to-dos are grouped under the meeting (the title links to the meeting
+    page): ✓ takes one over as a task, ✗ discards it, the pencil opens the same edit form as on
+    the meeting page (title, due date, "Wer" through the link picker limited to people) and sends
+    at once;
   - a sticky progress bar ("12 / 136 geprüft");
   - every decision waits six seconds before it is sent, so "Rückgängig" in the toast simply
     cancels it.
@@ -350,6 +400,15 @@ Dokumente · Rundgang.
   The editor's bubble has four 36 px buttons (B, I, Überschrift, Link) and "…"; the slash menu leads
   with Überschrift, Liste, To-do, Verweis, Tabelle, Trennlinie, knows German synonyms ("aufgabe"),
   and its popups stay inside the viewport.
+  "Handschrift" (`/hand`, `/zeichnen`) inserts a drawing sheet (`components/editor/InkBlock.tsx`
+  around `InkCanvas`): pen with pressure, colours, widths, eraser; Pointer Events, so pen, finger
+  and mouse draw, and once a pen is seen touches are ignored. The page JSON keeps only the block's
+  id; the strokes are stored per note and block (`ink_stroke`, `/api/nodes/:id/ink/:block`). Where
+  the page is read-only the sheet shows without tools. The default navy ink is drawn light on the
+  dark sheet.
+- **A fresh quick note:** it is titled from its first line at once and its page starts from the
+  typed text, so opening it from the toast never shows "note.md" or an empty editor while Zia is
+  still processing; the pipeline may later refine the title (it is not a user title).
 - **Status:** "Fertig" is never shown; only "Wird verarbeitet …" and "Fehler".
 - **Node page:**
   - documents lead with Betrag, Fällig am, Aussteller, IBAN and the GiroCode; everything else

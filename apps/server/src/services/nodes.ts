@@ -1,5 +1,6 @@
 import { isSingleValuedSlot } from '@zettra/core';
 import { NOT_CONNECTIONS } from './node-meta.js';
+import { actionSuggestions, reviewActionWhere } from '../pipeline/meeting-actions.js';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
@@ -44,6 +45,10 @@ export async function getNode(ctx: AppContext, actor: Actor, id: string) {
       .orderBy('key')
       .execute();
 
+    // What a chip for the other end needs: its kind, security state and whether a thumbnail exists.
+    const otherMeta = sql`n.content_kind as other_kind, n.security as other_security,
+      coalesce(n.blob_sha256 is not null and n.security in ('clean', 'unscanned')
+       and (n.content_kind in ('pdf', 'image', 'scan') or n.mime like 'image/%' or n.mime = 'application/pdf'), false) as other_thumb`;
     const edges = await sql<{
       id: string;
       kind: string;
@@ -55,14 +60,17 @@ export async function getNode(ctx: AppContext, actor: Actor, id: string) {
       other_id: string;
       other_type: string;
       other_title: string | null;
+      other_kind: string | null;
+      other_security: string | null;
+      other_thumb: boolean;
     }>`
       select e.id, e.kind, 'out' as direction, e.origin, e.confidence, e.review, e.evidence,
-             n.id as other_id, n.type as other_type, n.title as other_title
+             n.id as other_id, n.type as other_type, n.title as other_title, ${otherMeta}
       from edge e join node n on n.id = e.dst and n.deleted_at is null
       where e.src = ${id}
       union all
       select e.id, e.kind, 'in' as direction, e.origin, e.confidence, e.review, e.evidence,
-             n.id as other_id, n.type as other_type, n.title as other_title
+             n.id as other_id, n.type as other_type, n.title as other_title, ${otherMeta}
       from edge e join node n on n.id = e.src and n.deleted_at is null
       where e.dst = ${id}
       order by kind, other_title
@@ -134,8 +142,9 @@ export async function updateNode(
 
 /**
  * Moves a node to the trash (soft delete: the original stays, invariant 1) together with what
- * only exists because of it: its attachments (and theirs) and the open machine tasks derived from
- * it. Everything gets the same `deleted_at`, so `restoreNode` brings back exactly this batch.
+ * only exists because of it: its attachments (and theirs), the open machine tasks derived from it,
+ * and the open to-dos of a note or meeting (written in it, or accepted from its recording). Tasks the
+ * user created elsewhere and only linked to it stay. Everything gets the same `deleted_at`, so `restoreNode` brings back exactly this batch.
  */
 export async function deleteNode(ctx: AppContext, actor: Actor, id: string) {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
@@ -152,8 +161,8 @@ export async function deleteNode(ctx: AppContext, actor: Actor, id: string) {
       )
       update node set deleted_at = ${at} where deleted_at is null and (
         id in (select id from parts)
-        or (type = 'task' and source = 'action' and coalesce((props->>'done')::boolean, false) = false
-            and coalesce((props->>'userEdited')::boolean, false) = false
+        or (type = 'task' and coalesce((props->>'done')::boolean, false) = false
+            and ((source = 'action' and coalesce((props->>'userEdited')::boolean, false) = false) or source in ('note', 'meeting'))
             and id in (select e.src from edge e where e.kind = 'due_for' and (e.dst = ${id} or e.dst in (select id from parts))))
       )`.execute(tx);
     return true;
@@ -295,6 +304,31 @@ export async function addEdge(ctx: AppContext, actor: Actor, src: string, dst: s
   });
 }
 
+/** True when every id is a live node of this tenant (RLS) — checked before a capture is written. */
+export async function allExist(ctx: AppContext, actor: Actor, ids: string[]): Promise<boolean> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return true;
+  const rows = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('id', 'in', unique).where('deleted_at', 'is', null).execute());
+  return rows.length === unique.length;
+}
+
+/**
+ * Files captured together with a note hang on it as `attachment_of` (file → note), like mail
+ * attachments. The user picked them, so the edges are user-made and confirmed; attaching a file
+ * again after removing it is an explicit act and confirms the edge again.
+ */
+export async function attachToNote(ctx: AppContext, actor: Actor, noteId: string, fileIds: string[]) {
+  const ids = [...new Set(fileIds)].filter((f) => f !== noteId);
+  if (ids.length === 0) return;
+  await withTenant(ctx.db, actor.tenantId, (tx) =>
+    tx
+      .insertInto('edge')
+      .values(ids.map((src) => ({ id: newId(), tenant_id: actor.tenantId, src, dst: noteId, kind: 'attachment_of', origin: 'user', confidence: 1, review: 'confirmed' })))
+      .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doUpdateSet({ review: 'confirmed', origin: 'user', updated_at: new Date() }))
+      .execute(),
+  );
+}
+
 /** Tags a node by tag name (created if new) — an explicit user action, so confirmed. */
 export async function tagNode(ctx: AppContext, actor: Actor, nodeId: string, name: string): Promise<{ tagId: string } | undefined> {
   const tag = name.trim().toLowerCase();
@@ -334,11 +368,12 @@ export const reviewEdgeWhere = sql<boolean>`e.review = 'unreviewed' and e.origin
 export const reviewFieldWhere = sql<boolean>`f.review = 'unreviewed' and (n.type <> 'note' or f.value_num is not null or f.value_date is not null)`;
 
 /** Number of decisions waiting in the Prüfen queue (the badge). */
-export async function reviewCounts(tx: Tx): Promise<{ edges: number; fields: number }> {
-  const r = await sql<{ edges: number; fields: number }>`
+export async function reviewCounts(tx: Tx): Promise<{ edges: number; fields: number; actions: number }> {
+  const r = await sql<{ edges: number; fields: number; actions: number }>`
     select (select count(*)::int from edge e join node s on s.id = e.src and s.deleted_at is null join node d on d.id = e.dst and d.deleted_at is null
               where ${reviewEdgeWhere}) as edges,
-           (select count(*)::int from node_field f join node n on n.id = f.node_id and n.deleted_at is null where ${reviewFieldWhere}) as fields`.execute(tx);
+           (select count(*)::int from node_field f join node n on n.id = f.node_id and n.deleted_at is null where ${reviewFieldWhere}) as fields,
+           (select count(*)::int from action_item a where ${reviewActionWhere}) as actions`.execute(tx);
   return r.rows[0]!;
 }
 
@@ -368,7 +403,7 @@ export async function reviewQueue(ctx: AppContext, actor: Actor, limit = 50) {
       where ${reviewFieldWhere}
       order by f.confidence asc, f.created_at desc
       limit ${limit}`.execute(tx);
-    return { edges: edges.rows, fields: fields.rows, counts: await reviewCounts(tx) };
+    return { edges: edges.rows, fields: fields.rows, actions: await actionSuggestions(tx, { limit }), counts: await reviewCounts(tx) };
   });
 }
 

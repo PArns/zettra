@@ -15,6 +15,7 @@ import {
   listQuestions,
   meetingSettings,
   personStatements,
+  reviewActionItem,
   setSpeakerRecognition,
 } from '../services/meetings.js';
 import { setMailClass } from '../services/mail.js';
@@ -38,7 +39,7 @@ import {
   setupRequired,
   type SessionUser,
 } from '../services/auth.js';
-import { builtinTitle, EDGE_KINDS, FIELD_TYPES, KEY_RE, fmtDay, guessMemoryKind, MAIL_CLASSES, resolveLocale, type Locale } from '@zettra/core';
+import { builtinTitle, EDGE_KINDS, noteTitle, FIELD_TYPES, KEY_RE, fmtDay, guessMemoryKind, MAIL_CLASSES, resolveLocale, validTimeZone, type Locale } from '@zettra/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { getConnInfo } from '@hono/node-server/conninfo';
@@ -57,6 +58,8 @@ import { dashboard, getLayout, importantMails, recentJobs, setLayout, setNodeSta
 import { ingest, reprocess } from '../services/ingest.js';
 import {
   addEdge,
+  allExist,
+  attachToNote,
   deleteNode,
   restoreNode,
   getNode,
@@ -85,6 +88,7 @@ import {
   updateSupertag,
 } from '../services/supertags.js';
 import { handleMcp } from '../mcp.js';
+import { addInk, deleteInk, listInk } from '../services/ink.js';
 import { createAdminApi } from './admin.js';
 import { accountInput, createAccount, deleteAccount, domainMode, listAccounts, updateAccount } from '../connectors/accounts.js';
 import { upcomingEvents } from '../connectors/calendar.js';
@@ -105,7 +109,7 @@ import {
   setDomain,
   updateDomainRules,
 } from '../services/domains.js';
-import { attention, brief, cancellationDraft, contracts, createTask, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../services/assistant.js';
+import { attention, brief, reminderPrefs, setReminderPrefs, cancellationDraft, contracts, createTask, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../services/assistant.js';
 
 const uuid = z.string().uuid();
 
@@ -251,7 +255,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({
       authEnabled: authOn,
       setupRequired: authOn ? await setupRequired(ctx) : false,
-      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin, locale: user.locale, onboardedAt: user.onboardedAt, onboardingStep: user.onboardingStep } : null,
+      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin, locale: user.locale, timezone: user.timezone, onboardedAt: user.onboardedAt, onboardingStep: user.onboardingStep } : null,
     });
   });
 
@@ -296,6 +300,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       z.object({
         displayName: z.string().max(80).optional(),
         locale: z.enum(['de', 'en']).nullable().optional(),
+        timezone: z.string().max(64).refine(validTimeZone, 'unknown time zone').optional(),
         onboardingStep: z.string().regex(/^[a-z]{2,20}$/).nullable().optional(),
         onboarded: z.boolean().optional(),
       }),
@@ -304,10 +309,19 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     await updateProfile(ctx, user.actor, {
       ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
       ...(input.locale !== undefined ? { locale: input.locale } : {}),
+      ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
       ...(input.onboardingStep !== undefined ? { onboardingStep: input.onboardingStep } : {}),
       ...(input.onboarded !== undefined ? { onboarded: input.onboarded } : {}),
     });
     return c.json({ ok: true });
+  });
+
+  /** Reminder preferences of the person behind the request (also without login: the owner). */
+  app.get('/api/account/reminders', async (c) => c.json(await reminderPrefs(ctx, actor)));
+  app.put('/api/account/reminders', async (c) => {
+    const input = parse(z.object({ days: z.number().int().min(1).max(60).optional(), dailyBrief: z.boolean().optional() }), await c.req.json());
+    await setReminderPrefs(ctx, actor, input);
+    return c.json(await reminderPrefs(ctx, actor));
   });
 
   app.post('/api/account/password', async (c) => {
@@ -698,8 +712,13 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({ results }, 201);
   });
 
+  /** A quick note, optionally with files uploaded beforehand (`attachments`): one capture. */
   app.post('/api/inbox/note', async (c) => {
-    const input = parse(z.object({ text: z.string().min(1).max(1_000_000), title: z.string().max(300).optional() }), await c.req.json());
+    const input = parse(
+      z.object({ text: z.string().min(1).max(1_000_000), title: z.string().max(300).optional(), attachments: z.array(uuid).max(50).optional() }),
+      await c.req.json(),
+    );
+    if (input.attachments && !(await allExist(ctx, actor, input.attachments))) throw new HttpError(404, 'attachment not found');
     const bytes = new TextEncoder().encode(input.text);
     const r = await ingest(ctx, actor, {
       bytes,
@@ -707,8 +726,10 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       mime: 'text/markdown',
       source: 'note',
       type: 'note',
-      ...(input.title ? { title: input.title } : {}),
+      ...(input.title ? { title: input.title } : { provisionalTitle: noteTitle(input.text) }),
     });
+    // The same text again is the existing note (dedupe); the files join that one.
+    if (input.attachments) await attachToNote(ctx, actor, r.nodeId, input.attachments);
     return c.json(r, 201);
   });
 
@@ -1181,6 +1202,24 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const input = parse(z.object({ ids: z.array(uuid).min(1).max(500) }), await c.req.json());
     return c.json({ deleted: await deleteMarks(ctx, actor, parse(uuid, c.req.param('noteId')), input.ids) });
   });
+  // ---- Handwriting blocks on a page (strokes per node and block) -----------------------------
+  const inkPayload = z.object({ points: z.array(point).min(1).max(5000), color: z.string().regex(/^#[0-9a-fA-F]{3,8}$/), width: z.number().min(0.1).max(100) });
+  app.get('/api/nodes/:id/ink/:block', async (c) => {
+    const r = await listInk(ctx, actor, parse(uuid, c.req.param('id')), parse(uuid, c.req.param('block')));
+    if (!r) throw new HttpError(404, 'node not found');
+    return c.json(r);
+  });
+  app.post('/api/nodes/:id/ink/:block', async (c) => {
+    const input = parse(z.object({ strokes: z.array(z.object({ id: uuid.optional(), payload: inkPayload })).min(1).max(200) }), await c.req.json());
+    const ids = await addInk(ctx, actor, parse(uuid, c.req.param('id')), parse(uuid, c.req.param('block')), input.strokes);
+    if (!ids) throw new HttpError(404, 'node not found');
+    return c.json({ ids }, 201);
+  });
+  app.delete('/api/nodes/:id/ink', async (c) => {
+    const input = parse(z.object({ ids: z.array(uuid).min(1).max(500) }), await c.req.json());
+    return c.json({ deleted: await deleteInk(ctx, actor, parse(uuid, c.req.param('id')), input.ids) });
+  });
+
   app.get('/api/meetings/:noteId', async (c) => {
     const m = await getMeeting(ctx, actor, parse(uuid, c.req.param('noteId')));
     if (!m) throw new HttpError(404, 'meeting note not found');
@@ -1205,6 +1244,21 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     if (r === 'not_found') throw new HttpError(404, 'utterance not found');
     if (r === 'bad_person') throw new HttpError(400, 'unknown person');
     return c.json({ ok: true });
+  });
+  /** Accept (optionally edited) or reject an action item the recording suggested. */
+  app.post('/api/action-items/:id/review', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(
+      z.union([
+        z.object({ accept: z.literal(true), title: z.string().trim().min(1).max(300).optional(), due: z.iso.date().nullable().optional(), assigneeId: uuid.nullable().optional() }),
+        z.object({ accept: z.literal(false) }),
+      ]),
+      await c.req.json(),
+    );
+    const r = await reviewActionItem(ctx, actor, id, input);
+    if (r === 'not_found') throw new HttpError(404, 'no open action item');
+    if (r === 'bad_person') throw new HttpError(400, 'unknown person');
+    return c.json(r);
   });
   app.get('/api/people/:id/statements', async (c) => {
     const limit = parse(z.coerce.number().int().min(1).max(1000).default(200), c.req.query('limit'));

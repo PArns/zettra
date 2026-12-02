@@ -153,6 +153,13 @@ export function useDropTarget(spec: DropSpec | null) {
       setDropHint(null);
     },
     onDrop: (e: DragEvent) => {
+      // Something inside already took the drop (files dropped into a note's text).
+      if (e.defaultPrevented) {
+        e.stopPropagation();
+        setOver(false);
+        setDragMode(null);
+        return;
+      }
       const s = specRef.current;
       if (!s || !preview(e)) return;
       e.preventDefault();
@@ -188,11 +195,12 @@ export function isoDay(offset = 0): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/** The due dates a task gets when it is dropped on a feed bucket. */
-export function dueForBucket(bucket: 'today' | 'week' | 'later'): string {
+/** The due dates a task gets when it is dropped on a feed bucket; `soonDays` is the reminder horizon. */
+export function dueForBucket(bucket: 'today' | 'week' | 'later', soonDays = 7): string {
   if (bucket === 'today') return isoDay(0);
-  if (bucket === 'later') return isoDay(14);
-  // End of this week (Sunday); on a Sunday, tomorrow, so the task leaves "today".
+  // Past the horizon, or the task would land in "soon" again.
+  if (bucket === 'later') return isoDay(Math.max(14, soonDays + 1));
+  // End of this week (Sunday), but inside the horizon; on a Sunday, tomorrow, so the task leaves "today".
   const dow = new Date().getDay();
-  return isoDay(dow === 0 ? 1 : 7 - dow);
+  return isoDay(Math.min(dow === 0 ? 1 : 7 - dow, soonDays));
 }

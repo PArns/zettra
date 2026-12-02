@@ -1,4 +1,5 @@
-import { pageMentions, pageText, pageTodos, type PageDoc } from '@zettra/core';
+import { findDuePhrase, localDay, pageMentions, pageText, pageTodos, parseDuePhrase, type PageDoc } from '@zettra/core';
+import { timezoneOf } from '../pipeline/meeting-actions.js';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
@@ -18,7 +19,8 @@ export interface PageState {
   origin: string | null;
   updatedAt: Date | null;
   /** Without a page: the extracted text, so the editor can start from it (note body / working copy). */
-  seed?: { text: string; extractionId: string } | undefined;
+  /** `extractionId` is missing while a fresh note is still being processed (text from its original). */
+  seed?: { text: string; extractionId?: string } | undefined;
 }
 
 export type SaveResult = { status: 'saved'; version: number } | { status: 'conflict'; current: PageState } | { status: 'not_found' };
@@ -33,7 +35,7 @@ export interface SaveInput {
 }
 
 async function liveNode(tx: Tx, id: string) {
-  return tx.selectFrom('node').select(['id', 'type']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
+  return tx.selectFrom('node').select(['id', 'type', 'occurred_at', 'created_at']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
 }
 
 async function stateInTx(tx: Tx, nodeId: string): Promise<PageState> {
@@ -61,7 +63,21 @@ async function stateInTx(tx: Tx, nodeId: string): Promise<PageState> {
 
 /** The current page of a node (version 0 and an optional seed when nothing was written yet). */
 export async function getPage(ctx: AppContext, actor: Actor, nodeId: string): Promise<PageState | undefined> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => ((await liveNode(tx, nodeId)) ? stateInTx(tx, nodeId) : undefined));
+  const r = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    if (!(await liveNode(tx, nodeId))) return undefined;
+    const state = await stateInTx(tx, nodeId);
+    const blob = state.version === 0 && !state.seed
+      ? await tx.selectFrom('node').select(['blob_sha256', 'mime']).where('id', '=', nodeId).where('type', '=', 'note').executeTakeFirst()
+      : undefined;
+    return { state, blob };
+  });
+  if (!r) return undefined;
+  // A note that was just captured has no extraction yet: its typed text is the original itself.
+  if (r.blob?.blob_sha256 && r.blob.mime?.startsWith('text/')) {
+    const text = (await ctx.blobs.get(r.blob.blob_sha256)).toString('utf8').trim();
+    if (text) return { ...r.state, seed: { text } };
+  }
+  return r.state;
 }
 
 /**
@@ -96,21 +112,47 @@ async function savePageInTx(ctx: AppContext, tx: Tx, actor: Actor, nodeId: strin
     })
     .execute();
   await syncMentions(tx, actor, nodeId, pageMentions(input.doc));
-  if (node.type === 'note') await syncNoteTodos(tx, actor, nodeId, input.doc);
+  if (node.type === 'note') await syncNoteTodos(tx, actor, nodeId, input.doc, node.occurred_at ?? node.created_at);
   await tx.updateTable('node').set({ updated_at: new Date() }).where('id', '=', nodeId).execute();
   await ctx.queue.enqueuePageIndex(tx, { tenantId: actor.tenantId, nodeId });
   return { status: 'saved', version };
+}
+
+/** A to-do the user wrote, with what the note says about it (meeting notes: "@Anna … bis Freitag"). */
+export interface NoteTodo {
+  text: string;
+  checked: boolean;
+  due?: string | undefined;
+  assigneeId?: string | undefined;
+  assigneeName?: string | undefined;
+  /** Meeting notes: seconds into the recording when it was written. */
+  at?: number | undefined;
 }
 
 /**
  * A note's checkboxes are real tasks in "Zu erledigen": the user wrote them, so they are
  * `origin: user`, confirmed, and linked to the note (`due_for`). Ticking the box in the note marks
  * the task done (and back); finishing the task elsewhere is kept until the box itself changes.
- * A to-do removed from the note leaves the list.
- * SPEC-GAP: a date in the to-do text ("bis Freitag") does not become the task's due date yet.
+ * A to-do removed from the note leaves the list. A resolved `@name` is the machine's reading of
+ * the user's text, so its `assigned_to` edge is unreviewed.
+ * A due phrase in the to-do ("bis Freitag") becomes the due date when the to-do is first written,
+ * counted from the note's date in the person's zone.
  */
-async function syncNoteTodos(tx: Tx, actor: Actor, nodeId: string, doc: PageDoc): Promise<void> {
-  const todos = pageTodos(doc).slice(0, 200);
+async function syncNoteTodos(tx: Tx, actor: Actor, nodeId: string, doc: PageDoc, noteDate: Date): Promise<void> {
+  const ref = localDay(noteDate, await timezoneOf(tx, actor));
+  await syncTodos(
+    tx,
+    actor,
+    nodeId,
+    pageTodos(doc).map((x) => {
+      const phrase = findDuePhrase(x.text);
+      return { ...x, due: phrase ? parseDuePhrase(phrase, ref) : undefined };
+    }),
+  );
+}
+
+export async function syncTodos(tx: Tx, actor: Actor, nodeId: string, all: NoteTodo[], extraProps: Record<string, unknown> = {}): Promise<void> {
+  const todos = all.slice(0, 200);
   const refOf = (text: string) => `${nodeId}:${text.toLowerCase().slice(0, 300)}`;
   const existing = await tx
     .selectFrom('node')
@@ -141,16 +183,34 @@ async function syncNoteTodos(tx: Tx, actor: Actor, nodeId: string, doc: PageDoc)
         owner_id: actor.userId || null,
         type: 'task',
         title: todo.text.slice(0, 300),
+        occurred_at: todo.due ? new Date(`${todo.due}T00:00:00Z`) : null,
         source: 'note',
         source_ref: ref,
         status: 'ready',
-        props: json({ kind: 'todo', done: todo.checked, ...(todo.checked ? { doneAt: now.toISOString() } : {}), noteChecked: todo.checked, confidence: 1, origin: 'user', userEdited: true }),
+        props: json({
+          kind: 'todo',
+          done: todo.checked,
+          ...(todo.checked ? { doneAt: now.toISOString() } : {}),
+          noteChecked: todo.checked,
+          confidence: 1,
+          origin: 'user',
+          userEdited: true,
+          ...(todo.assigneeName ? { assigneeName: todo.assigneeName } : {}),
+          ...(todo.at !== undefined ? { at: todo.at } : {}),
+          ...extraProps,
+        }),
       })
       .execute();
     await tx
       .insertInto('edge')
       .values({ id: newId(), tenant_id: actor.tenantId, src: id, dst: nodeId, kind: 'due_for', origin: 'user', confidence: 1, review: 'confirmed', evidence: json([{ source: 'page', reason: 'To-do in der Notiz' }]), extraction_id: null })
       .execute();
+    if (todo.assigneeId) {
+      await tx
+        .insertInto('edge')
+        .values({ id: newId(), tenant_id: actor.tenantId, src: id, dst: todo.assigneeId, kind: 'assigned_to', origin: 'heuristic', confidence: 0.9, review: 'unreviewed', evidence: json([{ quote: todo.text, reason: `@${todo.assigneeName ?? ''}` }]), extraction_id: null })
+        .execute();
+    }
   }
   const keep = new Set(todos.map((x) => refOf(x.text)));
   const gone = existing.filter((e) => !e.deleted_at && !keep.has(e.source_ref!)).map((e) => e.id);

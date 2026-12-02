@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Briefcase, CalendarDays, Car, Check, Cloud, Cpu, Home, Inbox, Landmark, Mail, Plus, Search, ShieldCheck, Sparkles, Users, type LucideIcon } from 'lucide-react';
 import { useRef, useState, type MutableRefObject } from 'react';
-import { api } from '../../api';
+import { api, type ReminderPrefs } from '../../api';
 import { browserLocale, useI18n, useT } from '../../i18n';
 import { AddAccount, GoogleConnect } from '../../pages/Connections';
 import { UploadDrop } from '../Fab';
 import { DomainChips, useDomainChoice } from '../Onboarding';
+import { ReminderFields } from '../ReminderFields';
 import { Track, useToast } from '../ui';
 
 /** A step's "save what I entered" action, run by "Weiter" (and skipped by "Überspringen"). */
@@ -183,7 +184,32 @@ export function ConnectStep({ commit }: { commit: Commit }) {
   );
 }
 
-/** 5 — AI and privacy: where the model runs (everyone) and the privacy policy (operators). */
+/** 5 — Reminders: how early payments, deadlines and appointments count as "soon"; the daily summary. */
+export function RemindersStep({ commit }: { commit: Commit }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const saved = useQuery({ queryKey: ['reminders'], queryFn: api.reminders });
+  const [patch, setPatch] = useState<Partial<ReminderPrefs>>({});
+  commit.current = async () => {
+    if (!Object.keys(patch).length) return;
+    qc.setQueryData(['reminders'], await api.setReminders(patch));
+    void qc.invalidateQueries({ queryKey: ['attention'] });
+  };
+  return (
+    <>
+      <StepHead say={t('setup.reminders.say')} title={t('setup.reminders.title')} />
+      {saved.data ? (
+        <div className="setup-reminders">
+          <ReminderFields value={{ ...saved.data, ...patch }} onChange={(p) => setPatch((old) => ({ ...old, ...p }))} rowClass="setup-remind-row" />
+        </div>
+      ) : (
+        <div className="skeleton" style={{ height: 132 }} />
+      )}
+    </>
+  );
+}
+
+/** 6 — AI and privacy: where the model runs (everyone) and the privacy policy (operators). */
 export function AiStep({ commit }: { commit: Commit }) {
   const t = useT();
   const toast = useToast();
@@ -238,7 +264,7 @@ export function AiStep({ commit }: { commit: Commit }) {
   );
 }
 
-/** 6 — First documents: the "+" sheet's upload with live status, or example data (operators). */
+/** 7 — First documents: the "+" sheet's upload with live status, or example data (operators). */
 export function DocsStep({ commit }: { commit: Commit }) {
   const t = useT();
   const toast = useToast();
@@ -273,7 +299,7 @@ export function DocsStep({ commit }: { commit: Commit }) {
   );
 }
 
-/** 7 — A three-point tour, then the dashboard. */
+/** 8 — A three-point tour, then the dashboard. */
 export function TourStep({ commit }: { commit: Commit }) {
   const t = useT();
   commit.current = null;

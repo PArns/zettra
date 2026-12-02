@@ -16,6 +16,7 @@ export interface TenantTable {
   name: string;
   plan: Generated<string>;
   settings: JsonDefault;
+  timezone: Generated<string>;
   created_at: DefaultTimestamp;
   /** The group new people join (migration 0021). */
   default_group_id: ColumnType<string | null, string | null | undefined, string | null>;
@@ -64,11 +65,14 @@ export interface AppUserTable {
   created_at: DefaultTimestamp;
   last_login_at: Timestamp | null;
   locale: string | null;
+  timezone: string | null;
   dashboard: JsonNullable;
   onboarded_at: Timestamp | null;
   onboarding_step: string | null;
   /** Filled from tenant.default_group_id by a trigger when not given. */
   group_id: ColumnType<string, string | undefined, string>;
+  remind_days: Generated<number>;
+  daily_brief: Generated<boolean>;
 }
 
 export interface NodeUserStateTable {
@@ -343,6 +347,15 @@ export interface NoteMarkTable {
   created_at: DefaultTimestamp;
 }
 
+export interface InkStrokeTable {
+  id: string;
+  tenant_id: string;
+  node_id: string;
+  block_id: string;
+  payload: Json;
+  created_at: DefaultTimestamp;
+}
+
 export interface SpeakerQuestionTable {
   id: string;
   tenant_id: string;
@@ -358,6 +371,32 @@ export interface SpeakerQuestionTable {
   answered_by: 'user' | 'auto' | null;
   created_at: DefaultTimestamp;
   answered_at: Timestamp | null;
+}
+
+export interface ActionItemTable {
+  id: string;
+  tenant_id: string;
+  meeting_id: string;
+  recording_id: string;
+  utterance_id: string | null;
+  at: number;
+  speaker: string | null;
+  quote: string;
+  key: string;
+  title: string;
+  assignee_id: string | null;
+  assignee_name: string | null;
+  assignee_self: Generated<boolean>;
+  due: ColumnType<Date | null, string | null | undefined, string | null>;
+  due_phrase: string | null;
+  origin: string;
+  review: Generated<string>;
+  confidence: Generated<number>;
+  extraction_id: string | null;
+  model_run_id: string | null;
+  task_id: string | null;
+  created_at: DefaultTimestamp;
+  updated_at: DefaultTimestamp;
 }
 
 export interface DB {
@@ -381,6 +420,7 @@ export interface DB {
   utterance: UtteranceTable;
   voiceprint: VoiceprintTable;
   note_mark: NoteMarkTable;
+  ink_stroke: InkStrokeTable;
   speaker_question: SpeakerQuestionTable;
   page_version: PageVersionTable;
   node_user_state: NodeUserStateTable;
@@ -388,4 +428,5 @@ export interface DB {
   group_feature: GroupFeatureTable;
   user_usage: UserUsageTable;
   mcp_token: McpTokenTable;
+  action_item: ActionItemTable;
 }

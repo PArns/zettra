@@ -26,6 +26,7 @@ import { applyEnrichment } from './apply.js';
 import { applyGraph } from './graph.js';
 import { assignCases } from '../services/cases.js';
 import { linkNotesForEvent } from './meetings.js';
+import { meetingActionsStep } from './meeting-actions.js';
 import { speakerStep, type MeetingRecordingProps } from './speakers.js';
 import { meetingNoteText } from '../services/meetings.js';
 import { upsertEvents } from '../connectors/calendar.js';
@@ -179,6 +180,10 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
       const r = await speakerStep(ctx, actor, { id: nodeId, blob_sha256: node.blob_sha256, original_name: node.original_name, props: meeting }, { extractionId, segments: out.segments }, report, force);
       pages = r.pages;
       outcome.steps.push({ step: 'speakers', status: 'succeeded', note: r.note });
+      if (meeting.meeting.noteId) {
+        const a = await meetingActionsStep(ctx, actor, { id: nodeId, noteId: meeting.meeting.noteId, startedAt: meeting.meeting.startedAt }, (r, id) => logModelRun(ctx, tenantId, r, id), force);
+        outcome.steps.push({ step: 'meeting_actions', status: 'succeeded', note: a.note, ...(a.reused ? { reused: true } : {}) });
+      }
     }
   }
   if (meeting.meetingNote && !node.blob_sha256) pages = [{ text: await withTenant(ctx.db, tenantId, (tx) => meetingNoteText(tx, nodeId)) }];
@@ -621,12 +626,12 @@ async function personFor(tx: Tx, actor: Actor, party: { address: string; name?: 
   return existing.id;
 }
 
-async function logModelRun(ctx: AppContext, tenantId: string, r: ModelCallReport): Promise<void> {
+async function logModelRun(ctx: AppContext, tenantId: string, r: ModelCallReport, id = newId()): Promise<void> {
   await withTenant(ctx.db, tenantId, (tx) =>
     tx
       .insertInto('model_run')
       .values({
-        id: newId(),
+        id,
         tenant_id: tenantId,
         purpose: r.purpose,
         provider: r.provider,
