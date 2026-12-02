@@ -1,3 +1,4 @@
+import { seedGroups } from './services/groups.js';
 import { DEFAULT_TOPICS } from '@zettra/core';
 import { json, newId, withTenant, type Db } from './db/db.js';
 import type { Actor } from './context.js';
@@ -37,13 +38,15 @@ export async function tenantActor(db: Db, tenantId: string): Promise<Actor | und
 export async function createTenant(db: Db, name: string, displayName = ''): Promise<Actor> {
   const tenantId = newId();
   await db.insertInto('tenant').values({ id: tenantId, name }).execute();
-  const actor = await withTenant(db, tenantId, async (tx) => {
+  const { actor, standard } = await withTenant(db, tenantId, async (tx) => {
     const userId = newId();
     const spaceId = newId();
-    await tx.insertInto('app_user').values({ id: userId, tenant_id: tenantId, email: null, display_name: displayName }).execute();
+    const { standard } = await seedGroups(tx, tenantId);
+    await tx.insertInto('app_user').values({ id: userId, tenant_id: tenantId, email: null, display_name: displayName, group_id: standard }).execute();
     await tx.insertInto('space').values({ id: spaceId, tenant_id: tenantId, name: 'Persönlich' }).execute();
-    return { tenantId, userId, spaceId };
+    return { actor: { tenantId, userId, spaceId }, standard };
   });
+  await db.updateTable('tenant').set({ default_group_id: standard }).where('id', '=', tenantId).execute();
   await seedTopics(db, actor);
   return actor;
 }

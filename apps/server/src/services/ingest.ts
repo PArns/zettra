@@ -1,3 +1,4 @@
+import { sha256Hex } from '../blob/blob-store.js';
 import { newId, withTenant, type Tx } from '../db/db.js';
 import type { Actor, AppContext } from '../context.js';
 
@@ -26,19 +27,15 @@ export interface IngestResult {
 /**
  * The Briefkasten entry point (design doc §6.1): stores the original immutably, creates the node
  * immediately (status `ingesting`) and enqueues the pipeline in the same transaction.
+ * Throws a `ZQ001`/`ZQ002` database error (see `quotaError`) when the owner's limit is reached;
+ * the bytes are written only after the node passed that check.
  */
 export async function ingest(ctx: AppContext, actor: Actor, input: IngestInput): Promise<IngestResult> {
-  const stored = await ctx.blobs.put(input.bytes);
-  return withTenant(ctx.db, actor.tenantId, (tx) => ingestInTx(ctx, tx, actor, input, stored));
+  return withTenant(ctx.db, actor.tenantId, (tx) => ingestInTx(ctx, tx, actor, input));
 }
 
-export async function ingestInTx(
-  ctx: AppContext,
-  tx: Tx,
-  actor: Actor,
-  input: IngestInput,
-  stored: { sha256: string; size: number },
-): Promise<IngestResult> {
+export async function ingestInTx(ctx: AppContext, tx: Tx, actor: Actor, input: IngestInput): Promise<IngestResult> {
+  const stored = { sha256: sha256Hex(input.bytes), size: input.bytes.byteLength };
   await tx
     .insertInto('blob')
     .values({ tenant_id: actor.tenantId, sha256: stored.sha256, size_bytes: stored.size, mime: input.mime ?? null })
@@ -78,6 +75,9 @@ export async function ingestInTx(
       props: JSON.stringify({ ...(input.props ?? {}), ...(input.title ? { titleSource: 'user' } : {}) }),
     })
     .execute();
+  // The quota trigger has accepted the node; now the original is written (a no-op if it exists).
+  // A failed commit after this leaves an unreferenced, content-addressed file, never a dangling node.
+  await ctx.blobs.put(input.bytes);
   if (input.link) {
     await tx
       .insertInto('edge')

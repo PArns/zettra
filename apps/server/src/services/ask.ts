@@ -1,3 +1,4 @@
+import { can } from './groups.js';
 import {
   buildZiaPrompt,
   extractRememberTags,
@@ -215,7 +216,7 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
   }
 
   // Privacy per fact (§18 #12): sources about local-only topics never go to a cloud model.
-  const policy: PrivacyPolicy = sources.some((s) => s.restricted) ? 'local_only' : ctx.platform.policyFor(actor.tenantId);
+  const policy: PrivacyPolicy = sources.some((s) => s.restricted) || !(await can(ctx, actor, 'cloud_ai')) ? 'local_only' : ctx.platform.policyFor(actor.tenantId);
   const toCitations = (used: number[], quoteFor?: (n: number) => string | undefined) =>
     used.map((n) => {
       const s = sources.find((x) => x.n === n)!;

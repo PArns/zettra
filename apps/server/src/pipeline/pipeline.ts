@@ -17,7 +17,10 @@ import {
 import type { ModelCallReport, PrivacyPolicy } from '../ai/model-router.js';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, vectorLiteral, withTenant, type Tx } from '../db/db.js';
-import { ingestInTx } from '../services/ingest.js';
+import { sha256Hex } from '../blob/blob-store.js';
+import { ingestInTx, type IngestInput } from '../services/ingest.js';
+import { quotaError, roomFor } from '../services/quota.js';
+import { can } from '../services/groups.js';
 import { currentPageText } from '../services/pages.js';
 import { applyEnrichment } from './apply.js';
 import { applyGraph } from './graph.js';
@@ -31,7 +34,7 @@ import { sql } from 'kysely';
 import { EXTRACT_VERSION, extractContent, identify, type ExtractResult } from './extract.js';
 import { ScannerUnavailable, securityStep } from './security.js';
 import { applyMailClass, type MailSignals } from './mail-class.js';
-import type { MailClass } from '@zettra/core';
+import { takeWithinRoom, type MailClass } from '@zettra/core';
 
 const CHUNK_VERSION = 'chunk-v1';
 /** Plain text derived from the user's page (design doc §16j). */
@@ -255,7 +258,8 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
   const fullText = pages.map((p) => p.text).join('\n\n');
   // Privacy per fact: documents about local-only topics (health …) never reach a cloud model.
   const sensitive = matchHints(fullText, DEFAULT_TOPICS).some((m) => ctx.config.LOCAL_ONLY_TOPICS.includes(m.key));
-  const llmPolicy: PrivacyPolicy = sensitive ? 'local_only' : ctx.platform.policyFor(tenantId);
+  // The owner's group may also rule out cloud models (feature `cloud_ai`).
+  const llmPolicy: PrivacyPolicy = sensitive || !(await can(ctx, actor, 'cloud_ai')) ? 'local_only' : ctx.platform.policyFor(tenantId);
   const useLlm = ctx.router.llmAvailable(llmPolicy) && fullText.trim().length > 0;
   const enrichHash = hash(fullText, useLlm ? ctx.router.describeLlm().model ?? '' : 'heuristic');
   let enrichment: Enrichment | undefined;
@@ -475,7 +479,7 @@ async function claimChildren(ctx: AppContext, actor: Actor, nodeId: string, want
   });
 }
 
-async function noteDropped(ctx: AppContext, actor: Actor, nodeId: string, dropped: number, reason: 'spam' | 'nesting' | 'limits'): Promise<void> {
+async function noteDropped(ctx: AppContext, actor: Actor, nodeId: string, dropped: number, reason: 'spam' | 'nesting' | 'limits' | 'quota'): Promise<void> {
   await withTenant(ctx.db, actor.tenantId, (tx) =>
     tx
       .updateTable('node')
@@ -491,14 +495,43 @@ async function noteDropped(ctx: AppContext, actor: Actor, nodeId: string, droppe
  */
 async function applyArchive(ctx: AppContext, actor: Actor, nodeId: string, all: NonNullable<ExtractResult['archive']>): Promise<void> {
   const { depth, granted } = await claimChildren(ctx, actor, nodeId, all.length);
-  const entries = all.slice(0, granted);
-  if (granted < all.length) await noteDropped(ctx, actor, nodeId, all.length - granted, depth >= MAIL_LIMITS.maxNesting ? 'nesting' : 'limits');
-  for (const e of entries) {
-    const stored = await ctx.blobs.put(e.bytes);
-    await withTenant(ctx.db, actor.tenantId, (tx) =>
-      ingestInTx(ctx, tx, actor, { bytes: e.bytes, filename: e.filename, source: 'archive', props: { archivePath: e.path }, parent: { nodeId, kind: 'attachment_of' } }, stored),
-    );
+  // Each extracted file counts against the owner's quota; what does not fit is not unpacked.
+  const fit = await withinQuota(ctx, actor, all.slice(0, granted));
+  let overQuota = fit.dropped;
+  for (const e of fit.take) {
+    const ok = await ingestChild(ctx, actor, { bytes: e.bytes, filename: e.filename, source: 'archive', props: { archivePath: e.path }, parent: { nodeId, kind: 'attachment_of' } });
+    if (!ok) overQuota++;
   }
+  const limited = all.length - granted;
+  if (overQuota > 0) await noteDropped(ctx, actor, nodeId, limited + overQuota, 'quota');
+  else if (limited > 0) await noteDropped(ctx, actor, nodeId, limited, depth >= MAIL_LIMITS.maxNesting ? 'nesting' : 'limits');
+}
+
+/** Ingests a child (archive entry, attachment); false when the owner's quota refused it. */
+async function ingestChild(ctx: AppContext, actor: Actor, input: IngestInput): Promise<boolean> {
+  try {
+    await withTenant(ctx.db, actor.tenantId, (tx) => ingestInTx(ctx, tx, actor, input));
+    return true;
+  } catch (err) {
+    if (quotaError(err)) return false;
+    throw err;
+  }
+}
+
+/**
+ * The children that still fit the owner's quota. Bytes already stored in the tenant are free (ingest
+ * links to the existing node), so a re-run of a big archive does not drop what it unpacked before.
+ */
+async function withinQuota<T extends { bytes: Uint8Array }>(ctx: AppContext, actor: Actor, items: T[]): Promise<{ take: T[]; dropped: number }> {
+  const room = await roomFor(ctx, actor);
+  if (items.length === 0 || (room.bytes === null && room.docs === null)) return { take: items, dropped: 0 };
+  const shas = items.map((i) => sha256Hex(i.bytes));
+  const known = new Set(
+    (await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('blob_sha256').where('blob_sha256', 'in', shas).where('deleted_at', 'is', null).execute())).map((r) => r.blob_sha256),
+  );
+  const fits = new Set(takeWithinRoom(items.filter((_, i) => !known.has(shas[i]!)), (i) => i.bytes.length, room).take);
+  const take = items.filter((it, i) => known.has(shas[i]!) || fits.has(it));
+  return { take, dropped: items.length - take.length };
 }
 
 async function applyEmail(ctx: AppContext, actor: Actor, nodeId: string, extract: ExtractResult, mailClass: MailClass): Promise<void> {
@@ -509,21 +542,15 @@ async function applyEmail(ctx: AppContext, actor: Actor, nodeId: string, extract
   // Spam attachments are not imported at all (marking the mail "not spam" re-runs this).
   const wanted = mailClass === 'spam' ? [] : email.attachments.slice(0, MAIL_LIMITS.maxAttachments).filter((a) => (budget -= a.bytes.length) >= 0);
   const { depth, granted } = await claimChildren(ctx, actor, nodeId, wanted.length);
-  const accepted = wanted.slice(0, granted);
-  const dropped = email.attachments.length - accepted.length;
-  if (dropped > 0) await noteDropped(ctx, actor, nodeId, dropped, mailClass === 'spam' ? 'spam' : depth >= MAIL_LIMITS.maxNesting ? 'nesting' : 'limits');
-  for (const att of accepted) {
-    const stored = await ctx.blobs.put(att.bytes);
-    await withTenant(ctx.db, actor.tenantId, (tx) =>
-      ingestInTx(ctx, tx, actor, {
-        bytes: att.bytes,
-        filename: att.filename,
-        mime: att.mime,
-        source: 'email-attachment',
-        parent: { nodeId, kind: 'attachment_of' },
-      }, stored),
-    );
+  const fit = await withinQuota(ctx, actor, wanted.slice(0, granted));
+  let overQuota = fit.dropped;
+  for (const att of fit.take) {
+    const ok = await ingestChild(ctx, actor, { bytes: att.bytes, filename: att.filename, mime: att.mime, source: 'email-attachment', parent: { nodeId, kind: 'attachment_of' } });
+    if (!ok) overQuota++;
   }
+  const limited = email.attachments.length - wanted.slice(0, granted).length;
+  if (overQuota > 0) await noteDropped(ctx, actor, nodeId, limited + overQuota, 'quota');
+  else if (limited > 0) await noteDropped(ctx, actor, nodeId, limited, mailClass === 'spam' ? 'spam' : depth >= MAIL_LIMITS.maxNesting ? 'nesting' : 'limits');
   await withTenant(ctx.db, actor.tenantId, async (tx) => {
     if (email.messageId) {
       await tx

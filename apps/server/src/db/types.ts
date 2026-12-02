@@ -17,6 +17,42 @@ export interface TenantTable {
   plan: Generated<string>;
   settings: JsonDefault;
   created_at: DefaultTimestamp;
+  /** The group new people join (migration 0021). */
+  default_group_id: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
+/** A user group: limits (null = unlimited) and, in group_feature, the enabled features. */
+export interface UserGroupTable {
+  id: string;
+  tenant_id: string;
+  name: string;
+  max_bytes: ColumnType<string | null, number | null | undefined, number | null>;
+  max_docs: ColumnType<number | null, number | null | undefined, number | null>;
+  created_at: DefaultTimestamp;
+}
+
+export interface GroupFeatureTable {
+  tenant_id: string;
+  group_id: string;
+  feature: string;
+}
+
+/** Per-user usage counters, kept by a trigger on node. */
+export interface UserUsageTable {
+  user_id: string;
+  tenant_id: string;
+  used_bytes: ColumnType<string, number | undefined, number>;
+  used_docs: Generated<number>;
+  updated_at: DefaultTimestamp;
+}
+
+export interface McpTokenTable {
+  token_hash: string;
+  user_id: string;
+  tenant_id: string;
+  name: Generated<string>;
+  created_at: DefaultTimestamp;
+  last_used_at: Timestamp | null;
 }
 
 export interface AppUserTable {
@@ -31,6 +67,8 @@ export interface AppUserTable {
   dashboard: JsonNullable;
   onboarded_at: Timestamp | null;
   onboarding_step: string | null;
+  /** Filled from tenant.default_group_id by a trigger when not given. */
+  group_id: ColumnType<string, string | undefined, string>;
 }
 
 export interface NodeUserStateTable {
@@ -75,6 +113,7 @@ export interface AuthTokenTable {
   created_at: DefaultTimestamp;
   expires_at: Timestamp;
   used_at: Timestamp | null;
+  group_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface ZiaMemoryTable {
@@ -345,4 +384,8 @@ export interface DB {
   speaker_question: SpeakerQuestionTable;
   page_version: PageVersionTable;
   node_user_state: NodeUserStateTable;
+  user_group: UserGroupTable;
+  group_feature: GroupFeatureTable;
+  user_usage: UserUsageTable;
+  mcp_token: McpTokenTable;
 }
