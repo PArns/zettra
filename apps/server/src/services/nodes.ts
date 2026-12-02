@@ -1,5 +1,6 @@
 import { isSingleValuedSlot } from '@zettra/core';
 import { NOT_CONNECTIONS } from './node-meta.js';
+import { actionSuggestions, reviewActionWhere } from '../pipeline/meeting-actions.js';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
@@ -141,8 +142,9 @@ export async function updateNode(
 
 /**
  * Moves a node to the trash (soft delete: the original stays, invariant 1) together with what
- * only exists because of it: its attachments (and theirs) and the open machine tasks derived from
- * it. Everything gets the same `deleted_at`, so `restoreNode` brings back exactly this batch.
+ * only exists because of it: its attachments (and theirs), the open machine tasks derived from it,
+ * and the open to-dos of a note or meeting (written in it, or accepted from its recording). Tasks the
+ * user created elsewhere and only linked to it stay. Everything gets the same `deleted_at`, so `restoreNode` brings back exactly this batch.
  */
 export async function deleteNode(ctx: AppContext, actor: Actor, id: string) {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
@@ -159,8 +161,8 @@ export async function deleteNode(ctx: AppContext, actor: Actor, id: string) {
       )
       update node set deleted_at = ${at} where deleted_at is null and (
         id in (select id from parts)
-        or (type = 'task' and source = 'action' and coalesce((props->>'done')::boolean, false) = false
-            and coalesce((props->>'userEdited')::boolean, false) = false
+        or (type = 'task' and coalesce((props->>'done')::boolean, false) = false
+            and ((source = 'action' and coalesce((props->>'userEdited')::boolean, false) = false) or source in ('note', 'meeting'))
             and id in (select e.src from edge e where e.kind = 'due_for' and (e.dst = ${id} or e.dst in (select id from parts))))
       )`.execute(tx);
     return true;
@@ -366,11 +368,12 @@ export const reviewEdgeWhere = sql<boolean>`e.review = 'unreviewed' and e.origin
 export const reviewFieldWhere = sql<boolean>`f.review = 'unreviewed' and (n.type <> 'note' or f.value_num is not null or f.value_date is not null)`;
 
 /** Number of decisions waiting in the Prüfen queue (the badge). */
-export async function reviewCounts(tx: Tx): Promise<{ edges: number; fields: number }> {
-  const r = await sql<{ edges: number; fields: number }>`
+export async function reviewCounts(tx: Tx): Promise<{ edges: number; fields: number; actions: number }> {
+  const r = await sql<{ edges: number; fields: number; actions: number }>`
     select (select count(*)::int from edge e join node s on s.id = e.src and s.deleted_at is null join node d on d.id = e.dst and d.deleted_at is null
               where ${reviewEdgeWhere}) as edges,
-           (select count(*)::int from node_field f join node n on n.id = f.node_id and n.deleted_at is null where ${reviewFieldWhere}) as fields`.execute(tx);
+           (select count(*)::int from node_field f join node n on n.id = f.node_id and n.deleted_at is null where ${reviewFieldWhere}) as fields,
+           (select count(*)::int from action_item a where ${reviewActionWhere}) as actions`.execute(tx);
   return r.rows[0]!;
 }
 
@@ -400,7 +403,7 @@ export async function reviewQueue(ctx: AppContext, actor: Actor, limit = 50) {
       where ${reviewFieldWhere}
       order by f.confidence asc, f.created_at desc
       limit ${limit}`.execute(tx);
-    return { edges: edges.rows, fields: fields.rows, counts: await reviewCounts(tx) };
+    return { edges: edges.rows, fields: fields.rows, actions: await actionSuggestions(tx, { limit }), counts: await reviewCounts(tx) };
   });
 }
 

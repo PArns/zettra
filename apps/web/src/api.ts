@@ -1,5 +1,5 @@
 import { currentLocale } from './i18n';
-import type { StrokePayload } from './lib/meeting';
+import type { ActionSuggestion, StrokePayload } from './lib/meeting';
 /** Thin typed client for the Zettra REST API. */
 
 export interface NodeSummary {
@@ -162,7 +162,9 @@ export interface ReviewQueue {
     id: string; key: string; value_text: string | null; value_num: string | null; value_date: string | null;
     origin: string; confidence: number; evidence: Array<{ quote?: string }>; node_id: string; node_title: string | null; node_type: string;
   }>;
-  counts: { edges: number; fields: number };
+  /** Action items a meeting recording suggested (older servers omit them). */
+  actions?: Array<ActionSuggestion & { meetingId: string; meetingTitle: string | null }>;
+  counts: { edges: number; fields: number; actions?: number };
 }
 
 export interface Topic {
@@ -429,6 +431,8 @@ export interface AuthStatus {
     role: string;
     superadmin?: boolean;
     locale?: 'de' | 'en' | null;
+    /** IANA zone due phrases are counted in; null until the browser reported it. */
+    timezone?: string | null;
     /** Set once the person finished or put aside the setup assistant. */
     onboardedAt?: string | null;
     /** The assistant step to resume at. */
@@ -662,7 +666,7 @@ export const api = {
   setup: (input: { code: string; email: string; password: string; displayName?: string }) => request<{ ok: true }>('/api/auth/setup', { method: 'POST', ...jsonBody(input) }),
   login: (email: string, password: string) => request<{ ok: true }>('/api/auth/login', { method: 'POST', ...jsonBody({ email, password }) }),
   logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST', ...jsonBody({}) }),
-  updateProfile: (patch: { displayName?: string; locale?: 'de' | 'en' | null; onboardingStep?: string | null; onboarded?: boolean }) =>
+  updateProfile: (patch: { displayName?: string; locale?: 'de' | 'en' | null; timezone?: string; onboardingStep?: string | null; onboarded?: boolean }) =>
     request<{ ok: true }>('/api/account/profile', { method: 'PATCH', ...jsonBody(patch) }),
   reminders: () => request<ReminderPrefs>('/api/account/reminders'),
   setReminders: (patch: Partial<ReminderPrefs>) => request<ReminderPrefs>('/api/account/reminders', { method: 'PUT', ...jsonBody(patch) }),

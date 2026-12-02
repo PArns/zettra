@@ -29,6 +29,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved]);
 
+  // "bis Freitag" counts in the person's zone: tell the server once where the browser is.
+  const signedIn = !!status.data?.user;
+  const zone = status.data?.user?.timezone;
+  useEffect(() => {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (signedIn && !zone && tz) void api.updateProfile({ timezone: tz }).catch(() => undefined);
+  }, [signedIn, zone]);
+
   useEffect(() => {
     const onUnauthorized = () => void qc.invalidateQueries({ queryKey: ['auth'] });
     window.addEventListener('zettra:unauthorized', onUnauthorized);

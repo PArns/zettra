@@ -931,6 +931,33 @@ questions and diarization extractions. Deleting a person deletes their voiceprin
 restores the person, not the voice); `DELETE /api/people/:id/voiceprint` forgets only the voice.
 Transcript *text* follows the normal enrichment policy (a cloud LLM only with `cloud_allowed`).
 
+**Action items.** Two sources, two trust levels:
+- *Typed to-dos* in a meeting ("[ ] …", "TODO: @Anna … bis Freitag") and checkboxes in an ordinary
+  note are the user's own words: `syncTodos` turns them into `task` nodes (`source = 'note'`,
+  `origin = user`, confirmed, `due_for` → the note). A resolved `@name` is an unreviewed
+  `assigned_to` edge (the machine's reading of the text). A due phrase (`findDuePhrase` /
+  `parseDuePhrase`: "bis Freitag", "morgen", "nächste Woche", "15.12.") sets the due date when the
+  to-do is first written, counted from the note's date (`occurred_at`, else `created_at`) as a
+  calendar day in the person's time zone (`app_user.timezone`, set once from the browser, else
+  `tenant.timezone`, default `Europe/Berlin`; `localDay`), so a meeting at 00:30 belongs to that
+  day, not to UTC's.
+- *The transcript* yields suggestions (pipeline step `meeting_actions`, prompt
+  `ACTION_ITEMS_PROMPT_VERSION`, a heuristic when no model is usable), counted from the recording
+  start in the same zone. They are stored in `action_item` with provenance (`model_run_id`,
+  `extraction_id`, utterance, quote) and typed state, assignee and due date; they are unreviewed
+  and never become tasks on their own. They appear on the meeting page and in the global Prüfen
+  queue (`reviewActionWhere`: unreviewed, meeting not deleted — one definition for the queue's
+  list, its counts and the sidebar badge). `POST /api/action-items/:id/review` accepts (optionally
+  with a corrected title, due date and assignee — `assignee_id` plus a confirmed `assigned_to`
+  edge, `null` = nobody) or rejects. An accepted item becomes a `task` (`source = 'meeting'`,
+  `due_for` → the meeting); a rejected one stays and suppresses the same wording
+  (`unique (meeting_id, key)`) on every later run. Both decisions are logged as `feedback`.
+
+Deleting a note or meeting moves its open derived tasks (typed to-dos, accepted suggestions, open
+machine tasks) to the trash with the same `deleted_at`, so undo restores them together; done tasks
+and tasks the user created elsewhere and only linked to it stay. Its open suggestions leave the
+queue while it is in the trash.
+
 SPEC-GAP: handwriting recognition of ink → text (phase 7; ink is stored as strokes only);
 diarization model choice and a verified container image; multiple recordings per note (the API
 shows the latest); diarization for audio that is not a meeting recording; a voiceprint per

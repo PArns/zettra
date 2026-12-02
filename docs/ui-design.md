@@ -75,7 +75,8 @@ toasts, the "+" sheet, the ask box and the command bar) has the same layers:
    `blur(24px)`.
 3. **Grain:** `--grain`, an inline SVG `feTurbulence` noise at about 7 % alpha. It is rasterised
    once and tiled, and it gives the frosted texture.
-4. **Edge and shadow:** a single 1 px bright inner edge (`--edge`) and a soft shadow:
+4. **Glow:** one radial light in a fixed corner (see "Surface glow").
+5. **Edge and shadow:** a single 1 px bright inner edge (`--edge`) and a soft shadow:
    - `--shadow-1` for panels;
    - `--shadow-2` for floating chrome;
    - `--shadow-pop` for popovers.
@@ -90,6 +91,36 @@ Fallbacks:
 - Without `backdrop-filter` support, or under `prefers-reduced-transparency: reduce`, every frost
   token switches to its solid twin, and the blur and the grain are off.
 - Under reduced transparency the light field is hidden as well.
+
+## Surface glow
+
+Boxes and dialogs are never plain white or one flat colour: each carries one soft radial light in
+a fixed corner. It is one shared rule at the end of `styles.css` ("Surface glow"), a
+`radial-gradient` stacked over the fill and under the grain:
+- **No extra DOM, no layout, no motion:** it is a background image only, so it cannot shift
+  anything and works under the backdrop blur. It is never animated.
+- **Hue:** `--glow-color`, a light cyan-blue in light mode (`oklch(0.86 0.11 220)`) and a deep
+  blue in dark mode (`oklch(0.34 0.12 245)`), which adds colour without lifting the luminance
+  under light text. A surface with its own meaning glows in that colour: case cards in their
+  status colour (`--st`), review groups in their node type colour (`--tc`).
+- **Strength per tier** (alpha of the hue at the brightest spot):
+
+  | Tier | Surfaces | Corner | Light | Dark |
+  | --- | --- | --- | --- | --- |
+  | Dialog | quick search, account, onboarding, setup, modals, confirm dialogs, history drawer | top left (behind the title) | `--glow-dialog` 40 % | 48 % |
+  | Sheet | the "+" sheet | bottom right (where it grows from) | 40 % | 48 % |
+  | Card | panels, `.glass` cards, case cards and banner, summary box, security banner | top right | `--glow-card` 30 % | 12 % |
+  | Chrome | sidebar | bottom left | 30 % | 12 % |
+  | Pop | menus, map popovers, toasts | top left, small | `--glow-pop` 16 % | 16 % |
+  | None | table rows and list rows, search results, timeline items, the inbox table, document text, preview, calendar grid, the peek panel, tooltips, fields | | | |
+
+- **Contrast:** the strengths are capped so that `--ink-3` keeps WCAG AA (≥ 4.5:1) on the
+  brightest spot. Measured with Playwright on the brightest 6 × 6 px spot (light / dark):
+  dialog `--ink` 13.1 / 12.9, `--ink-3` 5.4 / 5.4; card `--ink` 11.6 / 10.7, `--ink-3` 4.8 / 4.5;
+  "+" sheet `--ink-3` 5.7 / 5.6; sidebar `--ink-3` 5.9 / 6.4. Dark cards are weakest because
+  their translucent fill already shows the light field.
+- **Adding a surface:** put its class in the shared selector, and in the tier rule if it is not a
+  card. Do not paint gradients per component.
 
 ## Light field
 
@@ -338,6 +369,10 @@ Datenschutz · Erste Dokumente · Rundgang.
     tags, topic, area and kind stay unreviewed but out of the queue. The badge and the page count
     the same rows (one server definition);
   - grouped by entry, with "Alle bestätigen" per group;
+  - a meeting's suggested to-dos are grouped under the meeting (the title links to the meeting
+    page): ✓ takes one over as a task, ✗ discards it, the pencil opens the same edit form as on
+    the meeting page (title, due date, "Wer" through the link picker limited to people) and sends
+    at once;
   - a sticky progress bar ("12 / 136 geprüft");
   - every decision waits six seconds before it is sent, so "Rückgängig" in the toast simply
     cancels it.
