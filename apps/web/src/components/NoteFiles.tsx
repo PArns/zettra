@@ -149,7 +149,7 @@ export function NoteAttachments({ d }: { d: NodeDetail }) {
         const quarantined = e.other_security === 'quarantined';
         return (
           <li key={e.id} className={`note-file ${quarantined ? 'quarantined' : ''}`}>
-            <Link to={`/n/${e.other_id}`} className="note-file-open" title={e.other_title ?? undefined}>
+            <Link to={quarantined ? `/quarantine?id=${e.other_id}` : `/n/${e.other_id}`} className="note-file-open" title={e.other_title ?? undefined}>
               <Thumb id={e.other_id} type={e.other_type} kind={e.other_kind ?? null} available={!!e.other_thumb} className="note-file-thumb" />
               <span className="note-file-text">
                 <span className="note-file-name">{e.other_title ?? t('common.untitled')}</span>

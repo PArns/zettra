@@ -23,6 +23,7 @@ import { CasePage } from './pages/CasePage';
 import { Connections } from './pages/Connections';
 import { AdminPage } from './pages/AdminPage';
 import { MemoryPage } from './pages/MemoryPage';
+import { QuarantinePage } from './pages/QuarantinePage';
 import { NodePage } from './pages/NodePage';
 import { NotesPage } from './pages/NotesPage';
 import { MeetingPage, NewMeetingPage } from './pages/MeetingPage';
@@ -100,6 +101,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/admin" element={<AdminPage />} />
               <Route path="/meeting/new" element={<FeatureGate feature="meetings"><NewMeetingPage /></FeatureGate>} />
               <Route path="/meeting/:id" element={<FeatureGate feature="meetings"><MeetingPage /></FeatureGate>} />
+              <Route path="/quarantine" element={<QuarantinePage />} />
               <Route path="/memory" element={<FeatureGate feature="memory"><MemoryPage /></FeatureGate>} />
               <Route path="*" element={<NotFound />} />
             </Routes>

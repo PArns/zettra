@@ -52,6 +52,7 @@ import type { Actor, AppContext } from '../context.js';
 import { sql } from 'kysely';
 import { newId, withTenant } from '../db/db.js';
 import { accountUsage, quotaError } from '../services/quota.js';
+import { canRelease, listQuarantine, purge, quarantineCount, release, rescan, type QuarantineScope } from '../services/quarantine.js';
 import { FEATURES, FeatureDisabled, featuresOf, groupNames, requireFeature, type Feature } from '../services/groups.js';
 import { createMcpToken, listMcpTokens, revokeMcpToken } from '../services/mcp-tokens.js';
 import { dashboard, getLayout, importantMails, recentJobs, setLayout, setNodeState } from '../services/dashboard.js';
@@ -747,6 +748,35 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
 
   registerPageRoutes(app, ctx, actor);
 
+  // ---- Quarantine: blocked files, why, and what to do with them ------------------------------
+  const quarantineScope = (c: { get: (k: 'user') => SessionUser | undefined }): QuarantineScope => {
+    const user = c.get('user');
+    if (!authOn || !user) return { admin: true, superadmin: true }; // single user without login
+    return { admin: user.role === 'owner' || user.superadmin, superadmin: user.superadmin };
+  };
+  app.get('/api/quarantine', async (c) => {
+    const scope = quarantineScope(c);
+    return c.json({ admin: scope.admin, items: await listQuarantine(ctx, actor, scope) });
+  });
+  app.get('/api/quarantine/count', async (c) => c.json({ count: await quarantineCount(ctx, actor, quarantineScope(c)) }));
+  app.post('/api/quarantine/:id/rescan', async (c) => {
+    const r = await rescan(ctx, actor, quarantineScope(c), parse(uuid, c.req.param('id')));
+    if (!r) throw new HttpError(404, 'not in quarantine');
+    return c.json(r);
+  });
+  app.post('/api/quarantine/:id/release', async (c) => {
+    parse(z.object({ confirm: z.literal(true) }), await c.req.json());
+    const r = await release(ctx, actor, quarantineScope(c), parse(uuid, c.req.param('id')));
+    if (r === 'not_found') throw new HttpError(404, 'not in quarantine');
+    if (r === 'forbidden') throw new HttpError(403, 'only an admin (a virus signature: a super admin) can release this file');
+    return c.json({ ok: true });
+  });
+  app.delete('/api/quarantine/:id', async (c) => {
+    parse(z.object({ confirm: z.literal(true) }), await c.req.json());
+    if (!(await purge(ctx, actor, quarantineScope(c), parse(uuid, c.req.param('id'))))) throw new HttpError(404, 'not in quarantine');
+    return c.json({ ok: true });
+  });
+
   // ---- Nodes -----------------------------------------------------------------------------
   app.get('/api/nodes', async (c) => {
     const q = parse(
@@ -840,7 +870,8 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     );
     if (!node?.blob_sha256) throw new HttpError(404, 'no file');
     // Quarantined files are only handed out on explicit request, and then always as a download.
-    if (node.security === 'quarantined' && c.req.query('confirm') !== 'quarantined') throw new HttpError(403, 'file is quarantined');
+    // A blocked file is not served; only an admin may still fetch it, explicitly (forensics).
+    if (node.security === 'quarantined' && (c.req.query('confirm') !== 'quarantined' || !quarantineScope(c).admin)) throw new HttpError(403, 'file is quarantined');
     const bytes = await ctx.blobs.get(node.blob_sha256);
     const risky = node.security === 'quarantined' || node.security === 'suspicious' || node.security === 'unscanned' || node.security === 'released';
     const mime = risky ? 'application/octet-stream' : (node.mime ?? 'application/octet-stream');
@@ -892,8 +923,12 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const id = parse(uuid, c.req.param('id'));
     const input = parse(z.object({ action: z.enum(['release', 'quarantine']) }), await c.req.json());
     const ok = await withTenant(ctx.db, actor.tenantId, async (tx) => {
-      const node = await tx.selectFrom('node').select(['security', 'blob_sha256']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
+      const node = await tx.selectFrom('node').select(['security', 'blob_sha256', 'props']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
       if (!node?.blob_sha256) return false;
+      // Releasing a blocked file is an admin decision (a scanner hit: super admin), see quarantine.ts.
+      if (input.action === 'release' && node.security === 'quarantined' && !canRelease(quarantineScope(c), (node.props as { security?: { av?: { status?: string } } }).security?.av)) {
+        throw new HttpError(403, 'only an admin can release a blocked file');
+      }
       await tx
         .updateTable('node')
         .set({

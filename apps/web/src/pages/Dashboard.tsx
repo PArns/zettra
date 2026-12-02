@@ -770,6 +770,11 @@ function SystemCard({ d }: { d: DashboardData }) {
             {t('zia.system.reviewDecisions', { count: d.reviewPending })} <ArrowRight size={12} />
           </button>
         )}
+        {quarantined > 0 && (
+          <button type="button" className="more" onClick={() => navigate('/quarantine')}>
+            {t('dash.system.quarantined', { count: quarantined })} <ArrowRight size={12} />
+          </button>
+        )}
       </div>
     </DashCard>
   );

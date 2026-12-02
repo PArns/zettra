@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { AlertTriangle, Download, MailWarning, ShieldAlert, ShieldCheck, ShieldOff, ShieldQuestion } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, type MailClass, type NodeDetail, type NodeSummary, type SecurityInfo } from '../api';
@@ -140,7 +141,13 @@ export function SecurityBanner({ d }: { d: NodeDetail }) {
           </ul>
         )}
         <div className="sec-actions">
-          {(sec === 'quarantined' || sec === 'suspicious') && (
+          {/* Blocked files are handled in the quarantine (why, check again, delete, admin release). */}
+          {sec === 'quarantined' && (
+            <Link className="btn" to={`/quarantine?id=${d.node.id}`}>
+              <ShieldOff /> {t('security.openQuarantine')}
+            </Link>
+          )}
+          {sec === 'suspicious' && (
             <button type="button" className="btn danger" onClick={() => setConfirming(true)}>
               {t('security.release')}
             </button>
@@ -150,7 +157,7 @@ export function SecurityBanner({ d }: { d: NodeDetail }) {
               <ShieldOff /> {t('security.quarantine')}
             </button>
           )}
-          <DownloadLink id={d.node.id} quarantined={sec === 'quarantined'} />
+          {sec !== 'quarantined' && <DownloadLink id={d.node.id} quarantined={false} />}
         </div>
       </div>
       {confirming && <ReleaseDialog virus={virus} onCancel={() => setConfirming(false)} onConfirm={() => act.mutate('release')} busy={act.isPending} />}

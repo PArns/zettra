@@ -373,6 +373,25 @@ export interface Account {
   shared?: boolean;
 }
 
+/** A security-blocked file (server: services/quarantine.ts). */
+export interface QuarantineItem {
+  id: string;
+  name: string;
+  mime: string | null;
+  sizeBytes: number | null;
+  sha256: string | null;
+  receivedAt: string;
+  ownerId: string | null;
+  owner: string | null;
+  source: 'upload' | 'email' | 'archive' | 'folder' | 'connector' | 'agent' | 'other';
+  parent: { id: string; type: string; title: string | null; from: string | null } | null;
+  flags: string[];
+  reasons: string[];
+  av: { status: string; signature?: string; engine?: string; version?: string } | null;
+  scannedAt: string | null;
+  canRelease: boolean;
+}
+
 export interface ConnectionTest {
   ok: boolean;
   message: string;
@@ -641,6 +660,11 @@ const dq = (domain?: string) => (domain && domain !== 'all' ? `domain=${encodeUR
 export const api = {
   accounts: () => request<Account[]>('/api/accounts'),
   createAccount: (input: Record<string, unknown>) => request<Account>('/api/accounts', { method: 'POST', ...jsonBody(input) }),
+  quarantine: () => request<{ admin: boolean; items: QuarantineItem[] }>('/api/quarantine'),
+  quarantineCount: () => request<{ count: number }>('/api/quarantine/count'),
+  rescanQuarantined: (id: string) => request<{ verdict: 'clean' | 'suspicious' | 'quarantined' }>(`/api/quarantine/${id}/rescan`, { method: 'POST', ...jsonBody({}) }),
+  releaseQuarantined: (id: string) => request<{ ok: true }>(`/api/quarantine/${id}/release`, { method: 'POST', ...jsonBody({ confirm: true }) }),
+  purgeQuarantined: (id: string) => request<{ ok: true }>(`/api/quarantine/${id}`, { method: 'DELETE', ...jsonBody({ confirm: true }) }),
   folderWatch: () => request<{ enabled: boolean; blocked: 'bytes' | 'docs' | null; waiting: number; failing: number }>('/api/folder-watch'),
   googleStatus: () => request<{ configured: boolean }>('/api/oauth/google/status'),
   googleStart: (input: { mail: boolean; calendar: boolean; domains?: string[]; domainMode?: DomainMode; name?: string }) =>

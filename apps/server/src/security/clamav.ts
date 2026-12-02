@@ -6,6 +6,8 @@ export interface AvResult {
   status: AvStatus;
   signature?: string;
   engine?: string;
+  /** Engine and signature database, e.g. "ClamAV 1.4.3/27482/Mon Dec  1 08:00:00 2026". */
+  version?: string;
   message?: string;
 }
 
@@ -25,6 +27,15 @@ export class ClamAv {
     return (await this.command('zVERSION\0')).trim();
   }
 
+  private version_: { at: number; value: string | undefined } | undefined;
+  /** The signature version, asked at most once an hour (it changes with freshclam updates). */
+  private async cachedVersion(): Promise<string | undefined> {
+    if (!this.version_ || Date.now() - this.version_.at > 3_600_000) {
+      this.version_ = { at: Date.now(), value: await this.version().catch(() => undefined) };
+    }
+    return this.version_.value;
+  }
+
   async scan(bytes: Uint8Array): Promise<AvResult> {
     let reply: string;
     try {
@@ -34,8 +45,9 @@ export class ClamAv {
     }
     const text = reply.replace(/\0/g, '').trim();
     const found = text.match(/^stream: (.+) FOUND$/);
-    if (found) return { status: 'infected', signature: found[1]!, engine: 'clamav' };
-    if (/^stream: OK$/.test(text)) return { status: 'clean', engine: 'clamav' };
+    const version = await this.cachedVersion();
+    if (found) return { status: 'infected', signature: found[1]!, engine: 'clamav', ...(version ? { version } : {}) };
+    if (/^stream: OK$/.test(text)) return { status: 'clean', engine: 'clamav', ...(version ? { version } : {}) };
     // e.g. "INSTREAM size limit exceeded. ERROR" — too big to scan is not "clean".
     return { status: 'error', engine: 'clamav', message: text.slice(0, 200) };
   }
