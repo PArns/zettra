@@ -2177,6 +2177,8 @@ table.grid tbody tr.leaving td { animation: leave 0.22s ease-in forwards; }
 .menu, .map-pop, .map-start-list, .toast, .tooltip { background-color: color-mix(in oklab, var(--panel-solid) 94%, transparent); }
 @keyframes sheet-in { from { opacity: 0; transform: translateY(8px) scale(0.92); } }
 .account-dialog { width: min(480px, calc(100vw - 32px)); }
+/* A long zone ("Automatisch (Browser) · America/Argentina/Buenos_Aires") ends in "…", not mid-letter. */
+.tz-field { text-overflow: ellipsis; }
 
 /* =====================================================================
    CRITIC PASS — layout, contrast, targets, phone

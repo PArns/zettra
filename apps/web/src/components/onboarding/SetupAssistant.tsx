@@ -112,6 +112,8 @@ function SetupAssistant({ start, signedIn, onClose }: { start: number; signedIn:
     void leave(false);
   };
   useDialog(ref, later);
+  // Open on the question, not on the first progress dot (which showed its ring and tooltip).
+  useEffect(() => heading.current?.querySelector<HTMLElement>('h2')?.focus(), []);
 
   // Enter in a plain answer field moves on (fields of embedded forms keep their own Enter).
   const onKeyDown = (e: KeyboardEvent) => {
