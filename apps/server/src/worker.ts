@@ -7,7 +7,8 @@ import { withTenant, asSystem } from './db/db.js';
 import { quotaError, roomFor } from './services/quota.js';
 import { backfillCases } from './services/cases.js';
 import { runPipeline } from './pipeline/pipeline.js';
-import { PIPELINE_QUEUE, type PipelineJob } from './queue.js';
+import { MENTIONERS_QUEUE, PIPELINE_QUEUE, type PipelineJob } from './queue.js';
+import { reindexMentioners } from './services/pages.js';
 import { ingest } from './services/ingest.js';
 import { enqueueAllSyncs, SYNC_QUEUE, syncAccount, type SyncJob } from './connectors/sync.js';
 
@@ -16,6 +17,10 @@ export async function startWorker(ctx: AppContext, actor: Actor): Promise<() => 
     if (!job) return;
     const outcome = await runPipeline(ctx, job.data.tenantId, job.data.nodeId, job.data.force ?? false);
     return outcome;
+  });
+  await ctx.queue.boss.work<PipelineJob>(MENTIONERS_QUEUE, { batchSize: 1 }, async ([job]) => {
+    if (!job) return;
+    return { pages: await reindexMentioners(ctx, job.data.tenantId, job.data.nodeId) };
   });
   await ctx.queue.boss.work<SyncJob>(SYNC_QUEUE, { batchSize: 1 }, async ([job]) => {
     if (!job) return;

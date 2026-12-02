@@ -1,7 +1,7 @@
 import { isSingleValuedSlot } from '@zettra/core';
 import { NOT_CONNECTIONS } from './node-meta.js';
 import { can } from './groups.js';
-import { reindexMentioners } from './pages.js';
+import { titleChanged } from './pages.js';
 import { actionSuggestions, reviewActionWhere } from '../pipeline/meeting-actions.js';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
@@ -141,7 +141,7 @@ export async function updateNode(
     return { renamed: patch.title !== undefined && patch.title !== node.title };
   });
   if (!ok) return false;
-  if (ok.renamed) await reindexMentioners(ctx, actor.tenantId, id);
+  if (ok.renamed) await titleChanged(ctx, actor.tenantId, id);
   return true;
 }
 

@@ -208,6 +208,33 @@ describe('M2: personal accounts are private on every read path', () => {
     expect((await call('GET', `/api/nodes/${noteId}/page`, undefined, L)).text).not.toContain(SECRET);
   });
 
+  it("live titles: a personal page indexes only what its owner may see, never a target's later secret name", async () => {
+    const lee = await actorOf(L);
+    const noteOf = async (title: string, cookie: string, doc?: unknown) => (JSON.parse((await call('POST', '/api/notes', { title, ...(doc ? { doc } : {}) }, cookie)).text) as { nodeId: string }).nodeId;
+    const kims = await noteOf('Gartenplan', K);
+    const own = await noteOf('Einkaufsliste', L);
+    const mention = (id: string, label: string) => ({ type: 'mention', attrs: { id, label } });
+    const page = await noteOf('Meine Woche', L, { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Siehe ' }, mention(kims, 'Gartenplan'), { type: 'text', text: ' und ' }, mention(own, 'Einkaufsliste')] }] });
+    // Lee's page becomes personal; Kim's note becomes hers alone and gets a secret name; Lee renames her own note.
+    await withTenant(ctx.db, asSystem(lee.tenantId), async (tx) => {
+      await tx.updateTable('node').set({ visibility: 'personal', owner_id: lee.userId }).where('id', 'in', [page, own]).execute();
+      await tx.updateTable('node').set({ visibility: 'personal', owner_id: kim.userId, title: `${SECRET} Gartenplan` }).where('id', '=', kims).execute();
+      await tx.updateTable('node').set({ title: 'Wochenmarkt' }).where('id', '=', own).execute();
+    });
+    await runPipeline(ctx, lee.tenantId, page); // as the system, like the queue
+    const indexed = await withTenant(ctx.db, asSystem(lee.tenantId), async (tx) => {
+      const chunks = await tx.selectFrom('chunk').select('text').where('node_id', '=', page).execute();
+      const n = await tx.selectFrom('node').select('summary').where('id', '=', page).executeTakeFirstOrThrow();
+      return chunks.map((c) => c.text).join(' ') + ' ' + (n.summary ?? '');
+    });
+    expect(indexed).not.toContain(SECRET);
+    expect(indexed).toContain('🔒');
+    expect(indexed).toContain('Wochenmarkt'); // her own personal target is live
+    expect((await call('GET', `/api/search?q=${SECRET}`, undefined, L)).text).not.toContain(page);
+    expect((await call('GET', `/api/nodes/${page}/page`, undefined, L)).text).not.toContain(SECRET);
+    expect((await call('GET', `/api/nodes/refs?ids=${kims}`, undefined, L)).text).toBe('[]');
+  });
+
   it('gap 2: a shared case with a personal member is described by its shared members only', async () => {
     const doc = (await ingest(ctx, owner, { bytes: new TextEncoder().encode('Gemeinsamer Brief der Praxis'), filename: 'brief.txt', source: 'upload' })).nodeId;
     const caseId = await withTenant(ctx.db, asSystem(kim.tenantId), async (tx) => {

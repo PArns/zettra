@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import type { PageDoc } from '@zettra/core';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { HIDDEN_LABEL, keepStoredLabels, relabelRefs } from '../src/services/pages.js';
+import { HIDDEN_LABEL, keepStoredLabels, reindexMentioners, relabelRefs, titleChangedInTx } from '../src/services/pages.js';
+import { updateTask } from '../src/services/assistant.js';
+import { updateCase } from '../src/services/cases.js';
 import { createApi } from '../src/api/app.js';
 import { createTenant } from '../src/bootstrap.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { withTenant, asSystem } from '../src/db/db.js';
+import { newId, withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { ask } from '../src/services/ask.js';
 import { ingest } from '../src/services/ingest.js';
@@ -286,9 +288,15 @@ describe('pages (§16j)', () => {
     const before = await taskIds();
     const labels = (d: unknown) => JSON.stringify(d).match(/"label":"[^"]*"/g);
 
-    const enqueued = vi.spyOn(ctx.queue, 'enqueuePageIndex');
+    // A rename queues one `mentioners` job (after the commit); the same title again queues none.
+    const job = vi.spyOn(ctx.queue, 'enqueueMentioners');
     expect(await updateNode(ctx, actor, a, { title: 'Frau Neumann' })).toBe(true);
-    // The page that mentions it re-indexes (system scope: any owner's page), the renamed note itself does not.
+    expect(await updateNode(ctx, actor, a, { title: 'Frau Neumann' })).toBe(true);
+    expect(job.mock.calls.map(([j, tx]) => [j.nodeId, tx])).toEqual([[a, undefined]]);
+    job.mockRestore();
+    // The job: the page that mentions it re-indexes (as system: any owner's page), the node itself does not.
+    const enqueued = vi.spyOn(ctx.queue, 'enqueuePageIndex');
+    expect(await reindexMentioners(ctx, actor.tenantId, a)).toBe(1);
     expect(enqueued.mock.calls.map(([, j]) => j.nodeId)).toEqual([id]);
     enqueued.mockRestore();
 
@@ -302,6 +310,17 @@ describe('pages (§16j)', () => {
     expect(labels(await stored())).toEqual(['"label":"Herr Altmann"', '"label":"Herr Altmann"', '"label":"Herr Altmann"']);
     expect(await taskIds()).toEqual(before);
 
+    // A to-do typed after the rename carries the new name (a new block: nothing to restore).
+    const fresh = { type: 'taskList', content: [{ type: 'taskItem', attrs: { checked: false }, content: [para('Termin mit ', { id: a, label: 'Frau Neumann' })] }] };
+    const served2 = (await (await req(`/api/nodes/${id}/page`)).json()) as { version: number; doc: { content: unknown[] } };
+    expect((await put(id, { ...served2.doc, content: [...served2.doc.content, fresh] }, served2.version)).status).toBe(200);
+    const titles = (await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('title').where('source_ref', 'like', `${id}:%`).where('deleted_at', 'is', null).execute())).map((r) => r.title).sort();
+    expect(titles).toEqual(['Rückruf Herr Altmann', 'Termin mit Frau Neumann']);
+    expect((await taskIds()).filter((x) => before.includes(x))).toEqual(before);
+
+    // History reads as it was written: an old version keeps its labels.
+    expect(labels(((await (await req(`/api/nodes/${id}/page/versions/1`)).json()) as { doc: unknown }).doc)).toEqual(['"label":"Herr Altmann"', '"label":"Herr Altmann"', '"label":"Herr Altmann"']);
+
     // The index follows the live title (same idempotent pipeline run the queue would make).
     await runPipeline(ctx, actor.tenantId, id);
     expect((await search(ctx, actor, { q: 'Neumann Anruf' })).hits.map((h) => h.node.id)).toContain(id);
@@ -310,8 +329,31 @@ describe('pages (§16j)', () => {
     expect(await (await req(`/api/nodes/refs?ids=${a},00000000-0000-7000-8000-000000000009`)).json()).toEqual([{ id: a, type: 'note', title: 'Frau Neumann' }]);
     expect((await req('/api/nodes/refs?ids=nope')).status).toBe(400);
     await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.updateTable('node').set({ deleted_at: new Date() }).where('id', '=', a).execute());
-    expect(labels(((await (await req(`/api/nodes/${id}/page`)).json()) as { doc: unknown }).doc)).toEqual(['"label":"Herr Altmann"', '"label":"Herr Altmann"', '"label":"Herr Altmann"']);
+    expect(labels(((await (await req(`/api/nodes/${id}/page`)).json()) as { doc: unknown }).doc)).toEqual(['"label":"Herr Altmann"', '"label":"Herr Altmann"', '"label":"Herr Altmann"', '"label":"Frau Neumann"']);
     expect(await (await req(`/api/nodes/refs?ids=${a}`)).json()).toEqual([]);
+  });
+
+  it('only a real title change queues the mentioners job; machine renames queue it in their transaction', async () => {
+    const insert = (type: string, title: string, props: object = {}) =>
+      withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => {
+        const id = newId();
+        await tx.insertInto('node').values({ id, tenant_id: actor.tenantId, space_id: actor.spaceId, owner_id: null, type, title, source: type, status: 'ready', props: JSON.stringify(props) }).execute();
+        return id;
+      });
+    const task = await insert('task', 'Steuer machen', { kind: 'todo' });
+    const kase = await insert('case', 'Umzug', { titleSource: 'user' });
+    const job = vi.spyOn(ctx.queue, 'enqueueMentioners');
+    await updateTask(ctx, actor, task, { title: 'Steuer machen' });
+    await updateTask(ctx, actor, task, { done: true });
+    await updateCase(ctx, actor, kase, { title: 'Umzug' });
+    expect(job).not.toHaveBeenCalled();
+    await updateTask(ctx, actor, task, { title: 'Steuererklärung 2026' });
+    await updateCase(ctx, actor, kase, { title: 'Umzug Berlin' });
+    expect(job.mock.calls.map(([j, tx]) => [j.nodeId, tx])).toEqual([[task, undefined], [kase, undefined]]);
+    job.mockClear();
+    await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => titleChangedInTx(tx, actor.tenantId, kase));
+    expect(job.mock.calls[0]?.[1]).toBeDefined();
+    job.mockRestore();
   });
 });
 
@@ -325,9 +367,24 @@ describe('relabelRefs', () => {
     expect(JSON.stringify(out).match(/"label":"[^"]*"/g)).toEqual(['"label":"neu"', `"label":"${HIDDEN_LABEL}"`, '"label":"neu"', `"label":"${HIDDEN_LABEL}"`]);
     expect(relabelRefs(d, new Map(), new Set([A, B, 'x']))).toEqual(d);
   });
-  it('a save restores the stored label of refs the page already had; new refs keep theirs', () => {
-    const stored = { type: 'doc', content: [ref('mention', A, 'alt')] } as PageDoc;
-    const incoming = { type: 'doc', content: [ref('mention', A, 'neu'), ref('mention', B, 'B jetzt'), ref('embed', A, HIDDEN_LABEL)] } as PageDoc;
-    expect(keepStoredLabels(incoming, stored)).toEqual({ type: 'doc', content: [ref('mention', A, 'alt'), ref('mention', B, 'B jetzt'), ref('embed', A, 'alt')] });
+  const p = (...c: unknown[]) => ({ type: 'paragraph', content: c });
+  const t = (text: string) => ({ type: 'text', text });
+  it('a save restores stored labels per occurrence where a block still reads as served', () => {
+    // One node under two old labels (two to-dos written at different times), served under its new name.
+    const stored = { type: 'doc', content: [p(t('Ruf '), ref('mention', A, 'Herr A')), p(t('Mail an '), ref('mention', A, 'Dr. A'))] } as PageDoc;
+    const served = relabelRefs(stored, new Map([[A, 'Frau B']]), new Set([A]));
+    expect(keepStoredLabels(served, stored, served)).toEqual(stored);
+    // An edited block and a new one keep what they arrive with; an untouched block gets its labels back.
+    const edited = { type: 'doc', content: [p(t('Ruf bald '), ref('mention', A, 'Frau B')), p(t('Mail an '), ref('mention', A, 'Frau B')), p(t('Neu: '), ref('mention', A, 'Frau B'))] } as PageDoc;
+    expect(keepStoredLabels(edited, stored, served)).toEqual({
+      type: 'doc',
+      content: [p(t('Ruf bald '), ref('mention', A, 'Frau B')), p(t('Mail an '), ref('mention', A, 'Dr. A')), p(t('Neu: '), ref('mention', A, 'Frau B'))],
+    });
+  });
+  it('a ref still showing the lock gets its stored label back, also in an edited block', () => {
+    const stored = { type: 'doc', content: [p(t('Siehe '), ref('mention', B, 'geheim'))] } as PageDoc;
+    const served = relabelRefs(stored, new Map(), new Set());
+    const edited = { type: 'doc', content: [p(t('Siehe auch '), ref('mention', B, HIDDEN_LABEL))] } as PageDoc;
+    expect(keepStoredLabels(edited, stored, served)).toEqual({ type: 'doc', content: [p(t('Siehe auch '), ref('mention', B, 'geheim'))] });
   });
 });

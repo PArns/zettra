@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { invalidateNode, loadRef } from './refs';
+import { invalidateNode, loadRef, seedRefs } from './refs';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -20,5 +20,18 @@ describe('live refs', () => {
     await invalidateNode(qc, 'a');
     const stale = qc.getQueryCache().getAll().filter((q) => q.state.isInvalidated).map((q) => q.queryKey.join(':'));
     expect(stale.sort()).toEqual(['card:c', 'ref:a', 'search:x']);
+  });
+
+  it('seeds the refs from a page the server already relabelled, except hidden ones', () => {
+    const qc = new QueryClient();
+    seedRefs(qc, {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'mention', attrs: { id: 'a', label: 'Anna' } }, { type: 'mention', attrs: { id: 'b', label: '🔒' } }] }, { type: 'embed', attrs: { id: 'c', label: 'Vertrag' } }],
+    });
+    expect([qc.getQueryData(['ref', 'a']), qc.getQueryData(['ref', 'b']), qc.getQueryData(['ref', 'c'])]).toEqual([
+      { id: 'a', type: 'mention', title: 'Anna' },
+      undefined,
+      { id: 'c', type: 'embed', title: 'Vertrag' },
+    ]);
   });
 });

@@ -9,7 +9,7 @@ import { inDomainSql } from './domains.js';
 import { upcomingEvents } from '../connectors/calendar.js';
 import { importantMails } from './dashboard.js';
 import { checkMeetingTodo } from './meetings.js';
-import { checkPageTodo, reindexMentioners } from './pages.js';
+import { checkPageTodo, titleChanged } from './pages.js';
 import { placeOnBoard, type BoardStatus, type OpenStatus } from './board.js';
 
 /**
@@ -126,12 +126,20 @@ export async function updateTask(
   input: { done?: boolean; dismissed?: boolean; snoozeDays?: number; title?: string; due?: string | null; status?: BoardStatus; rank?: string },
   opts: { agent?: boolean } = {},
 ): Promise<boolean | 'placed_by_user'> {
-  const r = await updateTaskInTx(ctx, actor, id, input, opts);
-  if (r === true && input.title !== undefined) await reindexMentioners(ctx, actor.tenantId, id);
+  let renamed = false;
+  const r = await updateTaskInTx(ctx, actor, id, input, opts, () => (renamed = true));
+  if (renamed) await titleChanged(ctx, actor.tenantId, id);
   return r;
 }
 
-function updateTaskInTx(ctx: AppContext, actor: Actor, id: string, input: Parameters<typeof updateTask>[3], opts: { agent?: boolean }): Promise<boolean | 'placed_by_user'> {
+function updateTaskInTx(
+  ctx: AppContext,
+  actor: Actor,
+  id: string,
+  input: Parameters<typeof updateTask>[3],
+  opts: { agent?: boolean },
+  onRename: () => void,
+): Promise<boolean | 'placed_by_user'> {
   return withTenant(ctx.db, actor, async (tx) => {
     const t = await tx.selectFrom('node').select(['props', 'title', 'source', 'source_ref', 'owner_id']).where('id', '=', id).where('type', '=', 'task').executeTakeFirst();
     if (!t) return false;
@@ -174,6 +182,7 @@ function updateTaskInTx(ctx: AppContext, actor: Actor, id: string, input: Parame
       })
       .where('id', '=', id)
       .execute();
+    if (patch.title !== undefined && patch.title !== t.title) onRename();
     // A to-do written in a note (or a meeting's notes): its box there follows (two-way). The source
     // ref is "<note id>:<text key>"; the note's resync then records the box state on the task.
     if (patch.done !== undefined && t.source === 'note' && t.source_ref) {

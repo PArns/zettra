@@ -4,6 +4,8 @@ import type pg from 'pg';
 import type { Db, Tx } from './db/db.js';
 
 export const PIPELINE_QUEUE = 'pipeline';
+/** A node's title changed: re-index the pages that mention it (one job per node at a time). */
+export const MENTIONERS_QUEUE = 'mentioners';
 
 /** Seconds between pipeline runs triggered by page saves of the same node. */
 export const PAGE_INDEX_DEBOUNCE_S = 10;
@@ -20,6 +22,12 @@ export interface PipelineJob {
  */
 export class JobQueue {
   readonly boss: PgBoss;
+  /**
+   * The started queue of this process, for code deep inside a transaction that has no context at
+   * hand (machine renames in cases / pipeline). shortcut: one queue per process; pass the queue
+   * explicitly if that ever changes.
+   */
+  static current: JobQueue | undefined;
 
   constructor(connectionString: string) {
     this.boss = new PgBoss({ connectionString, schema: 'pgboss', max: 5 });
@@ -28,12 +36,16 @@ export class JobQueue {
 
   async start(db: Db): Promise<void> {
     await this.boss.start();
+    JobQueue.current = this;
     await this.boss.createQueue(PIPELINE_QUEUE, {
       retryLimit: 3,
       retryDelay: 20,
       retryBackoff: true,
       expireInSeconds: 3600,
     }).catch((err: Error) => {
+      if (!/exists/i.test(err.message)) throw err;
+    });
+    await this.boss.createQueue(MENTIONERS_QUEUE, { retryLimit: 3, retryDelay: 30, expireInSeconds: 600 }).catch((err: Error) => {
       if (!/exists/i.test(err.message)) throw err;
     });
     await this.boss.createQueue('sync', { retryLimit: 1, expireInSeconds: 1800 }).catch((err: Error) => {
@@ -65,5 +77,13 @@ export class JobQueue {
   /** After a page edit: at most one pipeline run per node per slot, so autosave does not flood it. */
   async enqueuePageIndex(tx: Tx, job: PipelineJob): Promise<void> {
     await this.boss.sendDebounced(PIPELINE_QUEUE, job, { db: fromKysely(tx) }, PAGE_INDEX_DEBOUNCE_S, `page:${job.nodeId}`);
+  }
+
+  /**
+   * A title changed: one `mentioners` job per node per slot, however often it is renamed. With `tx`
+   * it is part of that transaction (machine renames); without, it is sent after the commit.
+   */
+  async enqueueMentioners(job: PipelineJob, tx?: Tx): Promise<void> {
+    await this.boss.sendDebounced(MENTIONERS_QUEUE, job, tx ? { db: fromKysely(tx) } : {}, PAGE_INDEX_DEBOUNCE_S, `mentioners:${job.nodeId}`);
   }
 }

@@ -20,7 +20,7 @@ import {
 import { sql, type RawBuilder } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
-import { reindexMentioners } from './pages.js';
+import { titleChanged } from './pages.js';
 
 /**
  * Supertags (design doc §16i). A definition is `node(type='supertag')`; applying it is a
@@ -199,11 +199,11 @@ export async function createSupertag(ctx: AppContext, actor: Actor, input: Defin
 }
 
 export async function updateSupertag(ctx: AppContext, actor: Actor, id: string, patch: DefinitionPatch) {
-  await updateSupertagInTx(ctx, actor, id, patch);
-  if (patch.name !== undefined) await reindexMentioners(ctx, actor.tenantId, id);
+  if (await updateSupertagInTx(ctx, actor, id, patch)) await titleChanged(ctx, actor.tenantId, id);
 }
 
-function updateSupertagInTx(ctx: AppContext, actor: Actor, id: string, patch: DefinitionPatch) {
+/** True when the name changed. */
+function updateSupertagInTx(ctx: AppContext, actor: Actor, id: string, patch: DefinitionPatch): Promise<boolean> {
   return withTenant(ctx.db, actor, async (tx) => {
     const defs = await loadDefs(tx, actor);
     const d = defs.find((x) => x.id === id);
@@ -221,6 +221,7 @@ function updateSupertagInTx(ctx: AppContext, actor: Actor, id: string, patch: De
     if (errors.length) throw new SupertagError(400, errors.join('; '));
     const { id: _id, name, ...props } = next;
     await tx.updateTable('node').set({ title: name, props: json(props satisfies SupertagProps), updated_at: new Date() }).where('id', '=', id).execute();
+    return name !== d.name;
   });
 }
 

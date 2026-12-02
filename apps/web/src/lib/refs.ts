@@ -1,3 +1,4 @@
+import type { JSONContent } from '@tiptap/core';
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { request } from '../api';
 
@@ -42,6 +43,22 @@ export function loadRef(id: string): Promise<NodeRef | null> {
 export function useRefTitle(id: string): string | undefined {
   const q = useQuery({ queryKey: ['ref', id], queryFn: () => loadRef(id), enabled: !!id, staleTime: 30_000, retry: false });
   return q.data?.title ?? undefined;
+}
+
+/**
+ * The page arrives with live labels already (the server relabels it for this person): those
+ * become the refs' cached titles, so opening a page costs no second lookup. Hidden (🔒) refs
+ * are left to the lookup, which finds nothing and keeps the lock.
+ */
+export function seedRefs(qc: QueryClient, doc: JSONContent) {
+  const walk = (n: JSONContent) => {
+    const id = n.attrs?.id;
+    const label = n.attrs?.label;
+    if ((n.type === 'mention' || n.type === 'embed') && typeof id === 'string' && typeof label === 'string' && label && label !== '🔒')
+      qc.setQueryData<NodeRef | null>(['ref', id], () => ({ id, type: String(n.type), title: label }));
+    n.content?.forEach(walk);
+  };
+  walk(doc);
 }
 
 /** Queries that never show another node's title or tags (settings, status, admin). */

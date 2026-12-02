@@ -1,10 +1,11 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Banknote, Briefcase, Building2, Calendar, Car, Check, FileText, Hash, House, Landmark, ListChecks, Receipt, Rocket, ShieldCheck, User, X, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useToast } from '../components/ui';
 import { useT } from '../i18n';
 import { confidenceLabel } from '../lib/format';
+import { invalidateNode } from '../lib/refs';
 import { stApi, type NodeSupertag } from './api';
 import { FieldValueEdit } from './FieldValue';
 
@@ -62,10 +63,12 @@ function AddSupertag({ nodeId, applied }: { nodeId: string; applied: string[] })
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
+  const qc = useQueryClient();
   const all = useQuery({ queryKey: ['supertags'], queryFn: () => stApi.list(), enabled: open, staleTime: 30_000 });
   const add = useMutation({
     mutationFn: (id: string) => stApi.apply(nodeId, id),
     onSuccess: () => {
+      void invalidateNode(qc, nodeId);
       setQ('');
       setOpen(false);
     },
@@ -122,9 +125,12 @@ export function NodeSupertags({ nodeId, nodeType }: { nodeId: string; nodeType: 
   const t = useT();
   const toast = useToast();
   const q = useQuery({ queryKey: ['node-supertags', nodeId], queryFn: () => stApi.ofNode(nodeId) });
+  const qc = useQueryClient();
   const onError = (e: unknown) => toast(t('common.error', { message: (e as Error).message }));
-  const confirm = useMutation({ mutationFn: (s: NodeSupertag) => stApi.apply(nodeId, s.id), onError });
-  const remove = useMutation({ mutationFn: (s: NodeSupertag) => stApi.unapply(nodeId, s.id), onError });
+  // A tag on or off: every chip, list and search hit of this node follows.
+  const onSuccess = () => void invalidateNode(qc, nodeId);
+  const confirm = useMutation({ mutationFn: (s: NodeSupertag) => stApi.apply(nodeId, s.id), onSuccess, onError });
+  const remove = useMutation({ mutationFn: (s: NodeSupertag) => stApi.unapply(nodeId, s.id), onSuccess, onError });
   if (nodeType === 'supertag' || !q.data) return null;
   const tags = q.data;
 

@@ -215,7 +215,8 @@ function Properties({ d }: { d: NodeDetail }) {
   const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
-  const refresh = () => qc.invalidateQueries();
+  // A confirmed or removed tag/topic shows (or goes) everywhere this node appears.
+  const refresh = () => invalidateNode(qc, d.node.id);
   const edgeReview = useMutation({
     mutationFn: ({ id, verdict }: { id: string; verdict: 'confirmed' | 'rejected' }) => api.reviewEdge(id, verdict),
     onSuccess: (_r, v) => {
@@ -876,7 +877,7 @@ function AddTag({ nodeId }: { nodeId: string }) {
     onSuccess: () => {
       setName('');
       setOpen(false);
-      void qc.invalidateQueries();
+      void invalidateNode(qc, nodeId);
     },
     onError: (e) => toast(t('common.error', { message: (e as Error).message })),
   });

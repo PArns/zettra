@@ -1,4 +1,5 @@
 import type { PageDoc, PageNode } from '@zettra/core';
+import { loc } from './app.js';
 import type { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
@@ -80,7 +81,7 @@ export function registerPageRoutes(app: Hono<any>, ctx: AppContext, actor: Actor
   });
 
   app.get('/api/nodes/:id/page', async (c) => {
-    const page = await getPage(ctx, actor, parse(uuid, c.req.param('id')));
+    const page = await getPage(ctx, actor, parse(uuid, c.req.param('id')), loc(c));
     if (!page) return c.json({ error: 'not found' }, 404);
     c.header('ETag', `"${page.version}"`);
     return c.json(page);
@@ -94,7 +95,7 @@ export function registerPageRoutes(app: Hono<any>, ctx: AppContext, actor: Actor
     );
     const baseVersion = ifMatch(c.req.header('if-match')) ?? input.baseVersion;
     if (baseVersion === undefined) return c.json({ error: 'If-Match or baseVersion required' }, 428);
-    return reply(c, await savePage(ctx, actor, id, { doc: input.doc as PageDoc, baseVersion, ...(input.origin ? { origin: input.origin } : {}), ...(input.basedOn ? { basedOn: input.basedOn } : {}) }));
+    return reply(c, await savePage(ctx, actor, id, { doc: input.doc as PageDoc, baseVersion, locale: loc(c), ...(input.origin ? { origin: input.origin } : {}), ...(input.basedOn ? { basedOn: input.basedOn } : {}) }));
   });
 
   app.get('/api/nodes/:id/page/versions', async (c) => c.json(await listPageVersions(ctx, actor, parse(uuid, c.req.param('id')))));

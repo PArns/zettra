@@ -5,7 +5,7 @@ import type { Locale } from '@zettra/core';
 import { tenantActor } from '../bootstrap.js';
 import { inDomainSql } from './domains.js';
 import { taskTitle } from './assistant.js';
-import { reindexMentioners } from './pages.js';
+import { titleChanged, titleChangedInTx } from './pages.js';
 
 /**
  * Cases ("Vorgänge", design doc §5.7 / §18 #8) assemble themselves from strong links between
@@ -218,7 +218,7 @@ export async function refreshCase(tx: Tx, caseId: string): Promise<void> {
   // Personal when all members are one person's personal items, else shared (decided over all
   // members, also those this transaction cannot see).
   await sql`select zettra_case_visibility(${caseId}::uuid)`.execute(tx);
-  const c = await tx.selectFrom('node').select(['props', 'visibility']).where('id', '=', caseId).executeTakeFirst();
+  const c = await tx.selectFrom('node').select(['props', 'visibility', 'title', 'tenant_id']).where('id', '=', caseId).executeTakeFirst();
   if (!c) return;
   const props = (c.props ?? {}) as CaseProps;
   // A shared case is described by its shared members only: a personal mail in it must not lend
@@ -241,6 +241,7 @@ export async function refreshCase(tx: Tx, caseId: string): Promise<void> {
     })
     .where('id', '=', caseId)
     .execute();
+  if (title && title !== c.title) await titleChangedInTx(tx, c.tenant_id, caseId);
 }
 
 /** Assigns every content node not yet in a case (backfill after an upgrade, or on demand). */
@@ -422,14 +423,15 @@ export async function getCase(ctx: AppContext, actor: Actor, id: string, locale:
 
 /** User edits: title and status become the user's (never overwritten by the machine). */
 export async function updateCase(ctx: AppContext, actor: Actor, id: string, patch: { title?: string | null; status?: CaseStatus | null }): Promise<boolean> {
-  const ok = await updateCaseInTx(ctx, actor, id, patch);
-  if (ok && patch.title !== undefined) await reindexMentioners(ctx, actor.tenantId, id);
-  return ok;
+  const r = await updateCaseInTx(ctx, actor, id, patch);
+  if (r === 'renamed') await titleChanged(ctx, actor.tenantId, id);
+  return r !== false;
 }
 
-function updateCaseInTx(ctx: AppContext, actor: Actor, id: string, patch: { title?: string | null; status?: CaseStatus | null }): Promise<boolean> {
+/** `renamed`: the user set a different title (a title handed back to the machine is `refreshCase`'s). */
+function updateCaseInTx(ctx: AppContext, actor: Actor, id: string, patch: { title?: string | null; status?: CaseStatus | null }): Promise<boolean | 'renamed'> {
   return withTenant(ctx.db, actor, async (tx) => {
-    const c = await tx.selectFrom('node').select('props').where('id', '=', id).where('type', '=', 'case').where('deleted_at', 'is', null).executeTakeFirst();
+    const c = await tx.selectFrom('node').select(['props', 'title']).where('id', '=', id).where('type', '=', 'case').where('deleted_at', 'is', null).executeTakeFirst();
     if (!c) return false;
     const props = { ...((c.props ?? {}) as CaseProps), userTouched: true };
     // `title: null` hands the title back to the machine.
@@ -449,7 +451,7 @@ function updateCaseInTx(ctx: AppContext, actor: Actor, id: string, patch: { titl
       .where('id', '=', id)
       .execute();
     if (patch.title === null) await refreshCase(tx, id);
-    return true;
+    return typeof patch.title === 'string' && patch.title !== c.title ? 'renamed' : true;
   });
 }
 

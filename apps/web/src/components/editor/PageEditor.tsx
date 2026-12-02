@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useT } from '../../i18n';
 import { relativeTime } from '../../lib/format';
+import { seedRefs } from '../../lib/refs';
 import { api } from '../../api';
 import { NODE_MIME, type DragNode } from '../../lib/dnd';
 import { Portal, useDialog, useToast } from '../ui';
@@ -30,7 +31,17 @@ const SAVE_DELAY_MS = 1500;
  */
 export function PageEditor({ nodeId, mode, workingCopy }: { nodeId: string; mode: 'note' | 'document'; workingCopy?: boolean }) {
   const t = useT();
-  const q = useQuery({ queryKey: ['page', nodeId], queryFn: () => pageApi.get(nodeId), staleTime: Infinity, gcTime: 0 });
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: ['page', nodeId],
+    queryFn: async () => {
+      const page = await pageApi.get(nodeId);
+      if (page.doc) seedRefs(qc, page.doc);
+      return page;
+    },
+    staleTime: Infinity,
+    gcTime: 0,
+  });
   const [open, setOpen] = useState(false);
   const [seedCopy, setSeedCopy] = useState(false);
   if (q.error) return <div className="error-box">{(q.error as Error).message}</div>;

@@ -5,6 +5,7 @@ import { json, newId, type Tx } from '../db/db.js';
 import { classifyDomain, DOMAIN_TYPES, listDomainsTx } from '../services/domains.js';
 import { linkMeetingForNode, NOTE_TYPES } from './meetings.js';
 import { linkVersions } from './versions.js';
+import { titleChangedInTx } from '../services/pages.js';
 
 /** Field keys whose equal values connect documents ("same contract", "same file reference"). */
 const REFERENCE_KEYS: Record<string, string> = {
@@ -231,7 +232,7 @@ async function applyTasks(
 
   const existing = await tx
     .selectFrom('node')
-    .select(['id', 'source_ref', 'props'])
+    .select(['id', 'source_ref', 'props', 'title'])
     // A task the person placed on the board is theirs now (invariant 5).
     .select((eb) => eb.exists(eb.selectFrom('task_board').select('task_board.node_id').whereRef('task_board.node_id', '=', 'node.id').where('task_board.origin', '=', 'user')).as('on_board'))
     .where('type', '=', 'task')
@@ -252,6 +253,7 @@ async function applyTasks(
         .set({ title: a.title, occurred_at: a.due ?? null, props: json({ ...props, kind: a.kind, confidence: a.confidence, quote: a.quote ?? null, titleParams: a.titleParams }), updated_at: new Date() })
         .where('id', '=', current.id)
         .execute();
+      if (current.title !== a.title) await titleChangedInTx(tx, actor.tenantId, current.id);
       continue;
     }
     const taskId = newId();

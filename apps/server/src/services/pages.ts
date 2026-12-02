@@ -1,5 +1,7 @@
-import { findDuePhrase, localDay, pageMentions, pageText, pageTodos, parseDuePhrase, setPageTodo, type PageDoc, type PageNode } from '@zettra/core';
+import { builtinTitle, findDuePhrase, localDay, pageMentions, pageText, pageTodos, parseDuePhrase, setPageTodo, type Locale, type PageDoc, type PageNode } from '@zettra/core';
 import { timezoneOf } from '../pipeline/meeting-actions.js';
+import { taskTitle } from './assistant.js';
+import { JobQueue } from '../queue.js';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { asSystem, json, newId, withTenant, type Tx } from '../db/db.js';
@@ -32,6 +34,8 @@ export interface SaveInput {
   origin?: 'user' | 'restore' | 'working_copy';
   restoredFrom?: number;
   basedOn?: string;
+  /** The language the page was served in (live labels of machine tasks, built-in topics). */
+  locale?: Locale | undefined;
 }
 
 async function liveNode(tx: Tx, id: string) {
@@ -42,18 +46,38 @@ async function liveNode(tx: Tx, id: string) {
 export const HIDDEN_LABEL = '🔒';
 
 /**
- * Mentions and embeds store the target's id and the title it had when linked; a page shows (and
- * indexes) the target's *current* title, so a rename reaches every link. Only people who may see
- * the target get it: `viewer` hides targets this transaction cannot see (RLS); `shared` (indexing
- * a shared page) also hides every personal target, since everyone who can read the page will see
- * the text. The stored doc is never rewritten; a deleted or untitled target keeps its stored label.
+ * Who a page's text is for: `viewer` — this transaction's person (RLS decides); `shared` — everyone
+ * in the tenant (indexing a shared page: only shared targets); `{ owner }` — indexing a personal
+ * page as the system: only what its owner may see (shared targets and the owner's own).
  */
-export async function redactRefs(tx: Tx, doc: PageDoc, mode: 'viewer' | 'shared'): Promise<PageDoc> {
+export type RefScope = 'viewer' | 'shared' | { owner: string | null };
+
+/** The title a ref shows: a machine task's title and a built-in topic's name in the UI language. */
+export function refTitle(r: { type: string; title: string | null; props: unknown }, locale: Locale): string | null {
+  if (!r.title) return null;
+  const props = (r.props ?? {}) as Record<string, unknown>;
+  return r.type === 'task' ? taskTitle(r.title, props, locale) : builtinTitle(typeof props.key === 'string' ? props.key : null, r.title, locale);
+}
+
+/**
+ * Mentions and embeds store the target's id and the title it had when linked; the current page
+ * shows (and indexes) the target's *current* title, so a rename reaches every link. Only those
+ * who may see the target (see `RefScope`) get it, everyone else the lock. The stored doc is never
+ * rewritten; a deleted or untitled target keeps its stored label. `live: false` (old versions in
+ * the history) only hides, so a past version keeps reading as it was written.
+ */
+export async function redactRefs(tx: Tx, doc: PageDoc, scope: RefScope, opts: { live?: boolean; locale?: Locale } = {}): Promise<PageDoc> {
   const ids = [...new Set(pageMentions(doc).filter((id) => UUID.test(id)))];
   if (!ids.length) return doc;
-  const rows = await tx.selectFrom('node').select(['id', 'visibility', 'title', 'deleted_at']).where('id', 'in', ids).execute();
-  const ok = rows.filter((r) => mode === 'viewer' || r.visibility === 'shared');
-  return relabelRefs(doc, new Map(ok.flatMap((r) => (!r.deleted_at && r.title ? [[r.id, r.title] as const] : []))), new Set(ok.map((r) => r.id)));
+  const rows = await tx.selectFrom('node').select(['id', 'type', 'visibility', 'owner_id', 'title', 'props', 'deleted_at']).where('id', 'in', ids).execute();
+  const ok = rows.filter((r) => scope === 'viewer' || r.visibility === 'shared' || (scope !== 'shared' && scope.owner !== null && r.owner_id === scope.owner));
+  const live = new Map<string, string>();
+  if (opts.live !== false)
+    for (const r of ok) {
+      const title = r.deleted_at ? null : refTitle(r, opts.locale ?? 'de');
+      if (title) live.set(r.id, title);
+    }
+  return relabelRefs(doc, live, new Set(ok.map((r) => r.id)));
 }
 
 /** The pure part of `redactRefs`: visible refs show their live title (if known), others the lock. */
@@ -71,42 +95,97 @@ export function relabelRefs(doc: PageDoc, live: Map<string, string>, visible: Se
   return walk(doc) as PageDoc;
 }
 
+const REINDEX_BATCH = 500;
+
 /**
- * A node's title changed: the pages that mention or embed it re-index with the new title — the
- * usual debounced pipeline run, keyed by the page text's hash (invariant 7), so only steps whose
- * input changed redo anything. The pages themselves are not rewritten. Runs as the system: another
- * person's page that mentions a shared node is outside the renamer's RLS view.
+ * The `mentioners` job: a node's title changed, so the pages that mention or embed it re-index
+ * with the new title — each the usual debounced pipeline run, keyed by the page text's hash
+ * (invariant 7), so only steps whose input changed redo anything. Pages are never rewritten.
+ * Runs as the system (another person's page may mention a shared node), in batches.
  */
-export async function reindexMentioners(ctx: AppContext, tenantId: string, nodeId: string): Promise<void> {
-  await withTenant(ctx.db, asSystem(tenantId), async (tx) => {
-    const pages = await tx
-      .selectFrom('edge')
-      .select('src')
-      .where('dst', '=', nodeId)
-      .where('kind', '=', 'mentions')
-      .where(sql<boolean>`evidence @> ${json([{ source: 'page' }])}::jsonb`)
-      .execute();
-    for (const { src } of pages) await ctx.queue.enqueuePageIndex(tx, { tenantId, nodeId: src });
-  });
+export async function reindexMentioners(ctx: AppContext, tenantId: string, nodeId: string): Promise<number> {
+  let after = '00000000-0000-0000-0000-000000000000';
+  let total = 0;
+  for (;;) {
+    const srcs = await withTenant(ctx.db, asSystem(tenantId), async (tx) => {
+      const rows = await tx
+        .selectFrom('edge')
+        .select('src')
+        .where('dst', '=', nodeId)
+        .where('kind', '=', 'mentions')
+        .where('src', '>', after)
+        .where(sql<boolean>`evidence @> ${json([{ source: 'page' }])}::jsonb`)
+        .orderBy('src')
+        .limit(REINDEX_BATCH)
+        .execute();
+      for (const { src } of rows) await ctx.queue.enqueuePageIndex(tx, { tenantId, nodeId: src });
+      return rows.map((r) => r.src);
+    });
+    total += srcs.length;
+    if (srcs.length < REINDEX_BATCH) return total;
+    after = srcs[srcs.length - 1]!;
+  }
 }
 
 /**
- * A page is served with live (or hidden) labels; a save puts back the label the stored page had
- * for each ref it already held. So a viewer's save never erases labels they saw hidden, a rename
- * never rewrites the user's document, and a to-do's text (its task's key) stays the same.
- * New refs keep the label they arrive with (the title when linked: the fallback once it is gone).
+ * A person renamed a node (their change is committed): queue the `mentioners` job. A failure is
+ * logged, never turned into an error for a rename that already happened.
  */
-export function keepStoredLabels(doc: PageDoc, stored: PageDoc | null): PageDoc {
-  if (!stored) return doc;
-  const labels = new Map<string, unknown>();
-  const collect = (n: PageNode) => {
-    if ((n.type === 'mention' || n.type === 'embed') && typeof n.attrs?.id === 'string' && n.attrs.label !== HIDDEN_LABEL) labels.set(n.attrs.id, n.attrs.label);
-    n.content?.forEach(collect);
-  };
-  collect(stored);
+export async function titleChanged(ctx: AppContext, tenantId: string, nodeId: string): Promise<void> {
+  await ctx.queue.enqueueMentioners({ tenantId, nodeId }).catch((e: unknown) => console.error('[mentioners]', nodeId, e));
+}
+
+/** The machine renamed a node inside `tx` (case title, sender name, action title): same job, in that transaction. */
+export async function titleChangedInTx(tx: Tx, tenantId: string, nodeId: string): Promise<void> {
+  await JobQueue.current?.enqueueMentioners({ tenantId, nodeId }, tx);
+}
+
+const isRef = (n: PageNode) => (n.type === 'mention' || n.type === 'embed') && typeof n.attrs?.id === 'string';
+/** How a block's refs read in place: its text and its refs (id + label), in order. */
+const reading = (n: PageNode) =>
+  (n.content ?? []).map((c) => (c.type === 'text' ? (c.text ?? '') : isRef(c) ? `\u0000${String(c.attrs!.id)}\u0001${String(c.attrs!.label ?? '')}\u0000` : '')).join('');
+/** The nodes that directly hold refs (paragraphs, headings, the doc for embeds), in document order. */
+function holders(n: PageNode, out: PageNode[] = []): PageNode[] {
+  if (n.content?.some(isRef)) out.push(n);
+  n.content?.forEach((c) => holders(c, out));
+  return out;
+}
+
+/**
+ * A page is served with live (or hidden) labels (`served` = the stored page as this person got
+ * it); a save puts the stored labels back, occurrence by occurrence, wherever a block still reads
+ * exactly as served. So a rename never rewrites the user's document and an untouched to-do keeps
+ * its text (= its task's key, invariant 5), even when one node is mentioned under two old labels.
+ * A block the person typed or changed keeps the labels it arrives with — a to-do written after a
+ * rename carries the new name. A ref still showing the lock gets its stored label back, so a save
+ * by someone who saw it hidden never erases it.
+ */
+export function keepStoredLabels(doc: PageDoc, stored: PageDoc | null, served: PageDoc | null): PageDoc {
+  if (!stored || !served) return doc;
+  const byReading = new Map<string, unknown[][]>();
+  const anyLabel = new Map<string, unknown>();
+  const s = holders(stored);
+  const v = holders(served); // same shape: relabelling keeps the structure
+  s.forEach((h, i) => {
+    const refs = h.content!.filter(isRef);
+    const key = reading(v[i]!);
+    byReading.set(key, [...(byReading.get(key) ?? []), refs.map((r) => r.attrs!.label)]);
+    for (const r of refs) if (r.attrs!.label !== HIDDEN_LABEL) anyLabel.set(String(r.attrs!.id), r.attrs!.label);
+  });
   const walk = (n: PageNode): PageNode => {
-    const restore = (n.type === 'mention' || n.type === 'embed') && labels.has(String(n.attrs?.id));
-    return { ...n, ...(restore ? { attrs: { ...n.attrs, label: labels.get(String(n.attrs!.id)) } } : {}), ...(n.content ? { content: n.content.map(walk) } : {}) };
+    if (!n.content) return n;
+    let content = n.content.map(walk);
+    if (n.content.some(isRef)) {
+      const labels = byReading.get(reading(n))?.shift();
+      let i = 0;
+      content = content.map((c) => {
+        if (!isRef(c)) return c;
+        const id = String(c.attrs!.id);
+        const label = labels ? labels[i++] : c.attrs!.label === HIDDEN_LABEL && anyLabel.has(id) ? anyLabel.get(id) : c.attrs!.label;
+        return { ...c, attrs: { ...c.attrs, label } };
+      });
+    }
+    return { ...n, content };
   };
   return walk(doc) as PageDoc;
 }
@@ -135,11 +214,11 @@ async function stateInTx(tx: Tx, nodeId: string): Promise<PageState> {
 }
 
 /** The current page of a node (version 0 and an optional seed when nothing was written yet). */
-export async function getPage(ctx: AppContext, actor: Actor, nodeId: string): Promise<PageState | undefined> {
+export async function getPage(ctx: AppContext, actor: Actor, nodeId: string, locale?: Locale): Promise<PageState | undefined> {
   const r = await withTenant(ctx.db, actor, async (tx) => {
     if (!(await liveNode(tx, nodeId))) return undefined;
     const raw = await stateInTx(tx, nodeId);
-    const state = raw.doc ? { ...raw, doc: await redactRefs(tx, raw.doc, 'viewer') } : raw;
+    const state = raw.doc ? { ...raw, doc: await redactRefs(tx, raw.doc, 'viewer', { locale }) } : raw;
     const blob = state.version === 0 && !state.seed
       ? await tx.selectFrom('node').select(['blob_sha256', 'mime']).where('id', '=', nodeId).where('type', '=', 'note').executeTakeFirst()
       : undefined;
@@ -168,9 +247,10 @@ async function savePageInTx(ctx: AppContext, tx: Tx, actor: Actor, nodeId: strin
   // Serialise saves of one page; the unique (node_id, version) is the final guard.
   await sql`select pg_advisory_xact_lock(hashtext(${nodeId}::text))`.execute(tx);
   const current = await stateInTx(tx, nodeId);
-  if (current.version !== input.baseVersion) return { status: 'conflict', current: current.doc ? { ...current, doc: await redactRefs(tx, current.doc, 'viewer') } : current };
+  const served = current.doc ? await redactRefs(tx, current.doc, 'viewer', { locale: input.locale }) : null;
+  if (current.version !== input.baseVersion) return { status: 'conflict', current: { ...current, doc: served } };
   const version = input.baseVersion + 1;
-  input = { ...input, doc: keepStoredLabels(input.doc, current.doc) };
+  input = { ...input, doc: keepStoredLabels(input.doc, current.doc, served) };
   await tx
     .insertInto('page_version')
     .values({
@@ -266,6 +346,11 @@ async function syncNoteTodos(tx: Tx, actor: Actor, nodeId: string, doc: PageDoc,
   );
 }
 
+// SPEC-GAP: a to-do task's title (and `assigneeName`) is the to-do's text with the mention labels
+// stored in the page, which is also the task's key (`source_ref`). After a rename the task still
+// reads the old name until the to-do is edited; following it needs a key that names the ref by id
+// (with a lookup by the old key while existing tasks migrate). Board cards already show the live
+// assignee from the `assigned_to` edge; `assigneeName` is only their fallback.
 export async function syncTodos(tx: Tx, actor: Actor, nodeId: string, all: NoteTodo[], extraProps: Record<string, unknown> = {}): Promise<void> {
   const todos = all.slice(0, 200);
   const refOf = (text: string) => `${nodeId}:${text.toLowerCase().slice(0, 300)}`;
@@ -410,7 +495,8 @@ export async function listPageVersions(ctx: AppContext, actor: Actor, nodeId: st
 export async function getPageVersion(ctx: AppContext, actor: Actor, nodeId: string, version: number) {
   return withTenant(ctx.db, actor, async (tx) => {
     const row = await tx.selectFrom('page_version').select(['version', 'doc', 'origin', 'author_id', 'created_at']).where('node_id', '=', nodeId).where('version', '=', version).executeTakeFirst();
-    return row ? { ...row, doc: await redactRefs(tx, row.doc as PageDoc, 'viewer') } : undefined;
+    // A past version reads as it was written: only what this person may not see is hidden.
+    return row ? { ...row, doc: await redactRefs(tx, row.doc as PageDoc, 'viewer', { live: false }) } : undefined;
   });
 }
 
@@ -451,9 +537,11 @@ export async function createNote(ctx: AppContext, actor: Actor, input: { title?:
 export async function currentPageText(tx: Tx, nodeId: string): Promise<{ version: number; text: string } | undefined> {
   const row = await tx.selectFrom('page_version').select(['version', 'doc']).where('node_id', '=', nodeId).orderBy('version', 'desc').limit(1).executeTakeFirst();
   if (!row) return undefined;
-  // Indexed text (chunks, search snippets, Ask) carries live titles — a shared page's never personal ones.
-  const node = await tx.selectFrom('node').select('visibility').where('id', '=', nodeId).executeTakeFirst();
-  return { version: row.version, text: pageText(await redactRefs(tx, row.doc as PageDoc, node?.visibility === 'personal' ? 'viewer' : 'shared')) };
+  // Indexed text (chunks, snippets, summary, Ask) carries live titles, but only those everyone who
+  // can read it may see: a shared page's shared targets; a personal page's, what its owner sees.
+  // (The pipeline runs as the system, so RLS would show it everything.)
+  const node = await tx.selectFrom('node').select(['visibility', 'owner_id']).where('id', '=', nodeId).executeTakeFirst();
+  return { version: row.version, text: pageText(await redactRefs(tx, row.doc as PageDoc, node?.visibility === 'personal' ? { owner: node.owner_id } : 'shared')) };
 }
 
 export interface RecentItem {
