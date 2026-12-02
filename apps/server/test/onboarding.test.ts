@@ -58,4 +58,38 @@ describe('setup assistant', () => {
     expect(ctx.platform.policyFor(actor.tenantId)).toBe('local_only');
     expect((await api().request('/api/ai/policy', send('PUT', { policy: 'anything' }, owner))).status).toBe(400);
   });
+
+  it('an instance from before 0016 that was never set up shows the assistant to its first owner (migration 0024)', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const { newId, withTenant } = await import('../src/db/db.js');
+    const fix = await readFile(new URL('../migrations/0024_onboarding_backfill_fix.sql', import.meta.url), 'utf8');
+    const backfill = (await ctx.db.selectFrom('schema_migration' as never).select('applied_at' as never).where('name' as never, '=', '0016_onboarding.sql' as never).executeTakeFirstOrThrow()) as { applied_at: Date };
+    const first = actor.userId;
+    const invited = newId();
+    const state = async () =>
+      withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('app_user').select(['id', 'onboarded_at']).where('id', 'in', [first, invited]).orderBy('created_at').execute());
+    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+      await tx.insertInto('app_user').values({ id: invited, tenant_id: actor.tenantId, email: 'bo@example.org' }).execute();
+    });
+    // Exactly the backfill value (microseconds; a JS Date would round it).
+    await sqlRun(`update app_user set onboarding_step = null, onboarded_at = (select applied_at from schema_migration where name = '0016_onboarding.sql') where id in ('${first}', '${invited}')`);
+    await ctx.db.updateTable('tenant').set({ settings: JSON.stringify({}) as never }).where('id', '=', actor.tenantId).execute();
+    const run = () => sqlRun(fix);
+    // Content of the owner: they used Zettra, nothing changes.
+    const noteId = newId();
+    await withTenant(ctx.db, actor.tenantId, (tx) =>
+      tx.insertInto('node').values({ id: noteId, tenant_id: actor.tenantId, space_id: actor.spaceId, owner_id: first, type: 'note', title: 'x', source: 'note', status: 'ready', props: '{}' as never }).execute(),
+    );
+    await run();
+    expect((await state()).map((u) => u.onboarded_at)).toEqual([backfill.applied_at, backfill.applied_at]);
+    // Without any content: the first owner gets the assistant, the invited person does not.
+    await withTenant(ctx.db, actor.tenantId, (tx) => tx.deleteFrom('node').where('id', '=', noteId).execute());
+    await run();
+    expect((await state()).map((u) => u.onboarded_at)).toEqual([null, backfill.applied_at]);
+  });
 });
+
+async function sqlRun(text: string) {
+  const { sql } = await import('kysely');
+  await sql.raw(text).execute(ctx.db); // as the migrator (owner connection)
+}
