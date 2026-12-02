@@ -14,7 +14,7 @@ import { syncTodos, type NoteTodo } from './pages.js';
  */
 
 export async function createMeeting(ctx: AppContext, actor: Actor, input: { title: string; eventId?: string }): Promise<{ noteId: string } | undefined> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     if (input.eventId) {
       const ev = await tx.selectFrom('node').select('id').where('id', '=', input.eventId).where('type', '=', 'event').where('deleted_at', 'is', null).executeTakeFirst();
       if (!ev) return undefined;
@@ -45,7 +45,7 @@ export async function addRecording(
   noteId: string,
   input: { bytes: Uint8Array; filename: string; mime?: string; startedAt: string },
 ): Promise<{ nodeId: string; duplicate: boolean } | undefined> {
-  const note = await withTenant(ctx.db, actor.tenantId, (tx) => meetingNote(tx, noteId));
+  const note = await withTenant(ctx.db, actor, (tx) => meetingNote(tx, noteId));
   if (!note) return undefined;
   const meeting = { noteId, startedAt: input.startedAt };
   const r = await ingest(ctx, actor, {
@@ -59,7 +59,7 @@ export async function addRecording(
   });
   if (r.duplicate) {
     // The same audio again: attach it to this note as well and re-run (cached steps are reused).
-    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    await withTenant(ctx.db, actor, async (tx) => {
       await tx
         .insertInto('edge')
         .values({ id: newId(), tenant_id: actor.tenantId, src: r.nodeId, dst: noteId, kind: 'transcript_of', origin: 'user', confidence: 1, review: 'confirmed', evidence: json([]) })
@@ -82,7 +82,7 @@ export interface MarkInput {
 
 /** Batched marks; client ids make a retried batch harmless. Typed text makes the note searchable. */
 export async function addMarks(ctx: AppContext, actor: Actor, noteId: string, marks: MarkInput[]): Promise<{ stored: number } | undefined> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     if (!(await meetingNote(tx, noteId))) return undefined;
     if (marks.length === 0) return { stored: 0 };
     const r = await tx
@@ -100,7 +100,7 @@ export async function addMarks(ctx: AppContext, actor: Actor, noteId: string, ma
 
 /** The eraser: the user removes their own marks. */
 export async function deleteMarks(ctx: AppContext, actor: Actor, noteId: string, ids: string[]): Promise<number> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const r = await tx.deleteFrom('note_mark').where('note_id', '=', noteId).where('id', 'in', ids).returning('kind').execute();
     if (r.some((m) => m.kind === 'text')) {
       await syncMeetingTodos(tx, actor, noteId);
@@ -195,7 +195,7 @@ async function shapeQuestions(tx: Tx, rows: QuestionRow[]) {
 const QUESTION_COLS = ['id', 'recording_id', 'speaker_label', 'snippet_start', 'snippet_end', 'candidates', 'seconds', 'created_at', 'status'] as const;
 
 export async function listQuestions(ctx: AppContext, actor: Actor, recordingId?: string) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     let q = tx
       .selectFrom('speaker_question')
       .innerJoin('node as rec', 'rec.id', 'speaker_question.recording_id')
@@ -208,7 +208,7 @@ export async function listQuestions(ctx: AppContext, actor: Actor, recordingId?:
 }
 
 export async function getMeeting(ctx: AppContext, actor: Actor, noteId: string) {
-  const data = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+  const data = await withTenant(ctx.db, actor, async (tx) => {
     const note = await meetingNote(tx, noteId);
     if (!note) return undefined;
     const event = await tx
@@ -309,7 +309,7 @@ export type ActionReview = { accept: true; title?: string | undefined; due?: str
  * pipeline run again. Rejecting keeps the row as `rejected`, so a re-run does not suggest it again.
  */
 export async function reviewActionItem(ctx: AppContext, actor: Actor, id: string, input: ActionReview): Promise<{ taskId?: string } | 'not_found' | 'bad_person'> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const a = await tx.selectFrom('action_item').selectAll().where('id', '=', id).where('review', '=', 'unreviewed').forUpdate().executeTakeFirst();
     if (!a) return 'not_found';
     const verdict = { id: newId(), tenant_id: actor.tenantId, user_id: actor.userId, target_type: 'action_item', target_id: id, previous: json({ title: a.title, due: a.due_phrase, assignee: a.assignee_name }), note: null };
@@ -394,7 +394,7 @@ export type Answer = { personId: string } | { newPerson: { name: string } } | { 
  * questions are then matched again and resolve on their own when now confident.
  */
 export async function answerQuestion(ctx: AppContext, actor: Actor, id: string, answer: Answer): Promise<{ ok: true; personId?: string; autoResolved: string[] } | 'not_found' | 'bad_person'> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const q = await tx.selectFrom('speaker_question').selectAll().where('id', '=', id).where('status', '=', 'open').forUpdate().executeTakeFirst();
     if (!q) return 'not_found';
     if ('skip' in answer) {
@@ -462,7 +462,7 @@ async function rematchOpenQuestions(tx: Tx, actor: Actor): Promise<Array<{ id: s
 
 /** The user names (or clears) the speaker of one utterance; pipeline re-runs never overwrite it. */
 export async function correctUtterance(ctx: AppContext, actor: Actor, id: string, personId: string | null): Promise<'ok' | 'not_found' | 'bad_person'> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const u = await tx.selectFrom('utterance').select(['id', 'recording_id']).where('id', '=', id).executeTakeFirst();
     if (!u) return 'not_found';
     if (personId && !(await personExists(tx, personId))) return 'bad_person';
@@ -475,7 +475,7 @@ export async function correctUtterance(ctx: AppContext, actor: Actor, id: string
 
 /** What a person said, across meetings (rejected attributions excluded). */
 export async function personStatements(ctx: AppContext, actor: Actor, personId: string, limit = 200) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const rows = await sql<{ id: string; start_s: number; end_s: number; text: string; review: string; recording_id: string; recorded_at: Date; note_id: string | null; note_title: string | null }>`
       select u.id, u.start_s, u.end_s, u.text, u.review, u.recording_id, r.created_at as recorded_at, n.id as note_id, n.title as note_title
       from utterance u
@@ -499,13 +499,13 @@ export async function personStatements(ctx: AppContext, actor: Actor, personId: 
 }
 
 export async function deleteVoiceprint(ctx: AppContext, actor: Actor, personId: string): Promise<boolean> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => Number((await tx.deleteFrom('voiceprint').where('person_id', '=', personId).executeTakeFirst()).numDeletedRows) > 0);
+  return withTenant(ctx.db, actor, async (tx) => Number((await tx.deleteFrom('voiceprint').where('person_id', '=', personId).executeTakeFirst()).numDeletedRows) > 0);
 }
 
 export async function meetingSettings(ctx: AppContext, actor: Actor) {
   const t = await ctx.db.selectFrom('tenant').select('settings').where('id', '=', actor.tenantId).executeTakeFirstOrThrow();
   const on = (t.settings as { meetings?: { speakerRecognition?: boolean } }).meetings?.speakerRecognition !== false;
-  const voiceprints = await withTenant(ctx.db, actor.tenantId, async (tx) => Number((await tx.selectFrom('voiceprint').select((eb) => eb.fn.countAll().as('n')).executeTakeFirstOrThrow()).n));
+  const voiceprints = await withTenant(ctx.db, actor, async (tx) => Number((await tx.selectFrom('voiceprint').select((eb) => eb.fn.countAll().as('n')).executeTakeFirstOrThrow()).n));
   return { speakerRecognition: on, diarizationConfigured: ctx.router.available('diarize'), voiceprints };
 }
 
@@ -520,7 +520,7 @@ export async function setSpeakerRecognition(ctx: AppContext, actor: Actor, on: b
     .where('id', '=', actor.tenantId)
     .execute();
   if (on) return;
-  await withTenant(ctx.db, actor.tenantId, async (tx) => {
+  await withTenant(ctx.db, actor, async (tx) => {
     await tx.deleteFrom('voiceprint').execute();
     await tx.updateTable('speaker_question').set({ embedding: null }).where('embedding', 'is not', null).execute();
     await tx.updateTable('extraction').set({ output: sql`output - 'embeddings'` }).where('step', '=', 'diarize').execute();

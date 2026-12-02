@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../src/api/app.js';
 import { createTenant } from '../src/bootstrap.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { newId, withTenant } from '../src/db/db.js';
+import { newId, withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { ingest } from '../src/services/ingest.js';
 import { exportZip, getQuarantined, listQuarantine, purge, quarantineCount, release, rescan, sourceKind } from '../src/services/quarantine.js';
@@ -29,7 +29,7 @@ async function drop(a: Actor, bytes: Uint8Array, filename: string) {
 }
 async function member(tenant: Actor = owner): Promise<Actor> {
   const id = newId();
-  await withTenant(ctx.db, tenant.tenantId, (tx) => tx.insertInto('app_user').values({ id, tenant_id: tenant.tenantId, email: `${id}@example.org`, role: 'member' }).execute());
+  await withTenant(ctx.db, asSystem(tenant.tenantId), (tx) => tx.insertInto('app_user').values({ id, tenant_id: tenant.tenantId, email: `${id}@example.org`, role: 'member' }).execute());
   return { ...tenant, userId: id };
 }
 
@@ -69,7 +69,7 @@ describe('quarantine', () => {
     expect(await rescan(ctx, owner, ADMIN, mine)).toEqual({ verdict: 'quarantined' });
     const text = await drop(owner, new TextEncoder().encode('Harmloser Brief'), 'brief.txt');
     // An old block (e.g. a scanner false positive of an earlier signature set).
-    await withTenant(ctx.db, owner.tenantId, (tx) => tx.updateTable('node').set({ security: 'quarantined', status: 'quarantined' }).where('id', '=', text).execute());
+    await withTenant(ctx.db, asSystem(owner.tenantId), (tx) => tx.updateTable('node').set({ security: 'quarantined', status: 'quarantined' }).where('id', '=', text).execute());
     expect(await rescan(ctx, owner, ADMIN, text)).toEqual({ verdict: 'clean' });
     const n = await ctx.db.selectFrom('node').select(['security', 'status']).where('id', '=', text).executeTakeFirstOrThrow();
     expect(n).toEqual({ security: 'clean', status: 'ingesting' });
@@ -79,7 +79,7 @@ describe('quarantine', () => {
   it('release is for admins, a scanner hit only for super admins, and it is logged and reversible', async () => {
     expect(await release(ctx, ana, MEMBER, theirs)).toBe('forbidden');
     // Pretend a virus scanner identified it.
-    await withTenant(ctx.db, owner.tenantId, (tx) =>
+    await withTenant(ctx.db, asSystem(owner.tenantId), (tx) =>
       tx.updateTable('node').set({ props: JSON.stringify({ security: { verdict: 'quarantined', flags: [], reasons: ['virus: Eicar-Test-Signature'], av: { status: 'infected', signature: 'Eicar-Test-Signature', engine: 'clamav' } } }) as never }).where('id', '=', theirs).execute(),
     );
     expect((await getQuarantined(ctx, owner, ADMIN, theirs))!.canRelease).toBe(false);

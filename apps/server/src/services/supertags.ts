@@ -120,7 +120,7 @@ export function findDef(defs: SupertagDef[], idOrKey: string): SupertagDef | und
 // ---- definitions ----------------------------------------------------------------------------
 
 export async function listSupertags(ctx: AppContext, actor: Actor, locale: Locale, opts: { includeHidden?: boolean } = {}) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const defs = await loadDefs(tx, actor);
     const counts = new Map(
       (
@@ -154,7 +154,7 @@ function present(defs: SupertagDef[], d: SupertagDef, locale: Locale) {
 }
 
 export async function getSupertag(ctx: AppContext, actor: Actor, id: string, locale: Locale) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const defs = await loadDefs(tx, actor);
     const d = findDef(defs, id);
     return d ? present(defs, d, locale) : undefined;
@@ -171,7 +171,7 @@ export interface DefinitionPatch {
 }
 
 export async function createSupertag(ctx: AppContext, actor: Actor, input: DefinitionPatch & { name: string; key?: string }) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const defs = await loadDefs(tx, actor);
     const key = input.key ?? slugKey(input.name);
     const fields = input.fields ?? [];
@@ -198,7 +198,7 @@ export async function createSupertag(ctx: AppContext, actor: Actor, input: Defin
 }
 
 export async function updateSupertag(ctx: AppContext, actor: Actor, id: string, patch: DefinitionPatch) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const defs = await loadDefs(tx, actor);
     const d = defs.find((x) => x.id === id);
     if (!d) throw new SupertagError(404, 'supertag not found');
@@ -220,7 +220,7 @@ export async function updateSupertag(ctx: AppContext, actor: Actor, id: string, 
 
 /** User-made supertags go to the trash (their edges stay as history); built-ins can only be hidden. */
 export async function deleteSupertag(ctx: AppContext, actor: Actor, id: string) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const d = (await loadDefs(tx, actor)).find((x) => x.id === id);
     if (!d) throw new SupertagError(404, 'supertag not found');
     if (d.builtin) throw new SupertagError(400, 'built-in supertags cannot be deleted — hide them instead');
@@ -254,7 +254,7 @@ async function target(tx: Tx, actor: Actor, nodeId: string, supertagId: string) 
  * unreviewed (invariant 13), unless the user rejected it before (invariant 4).
  */
 export async function applySupertag(ctx: AppContext, actor: Actor, nodeId: string, supertagId: string, by: By): Promise<'applied' | 'proposed' | 'exists' | 'rejected_before'> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const { node, def, edge } = await target(tx, actor, nodeId, supertagId);
     if (by.origin === 'agent') {
       if (edge?.review === 'rejected') return 'rejected_before';
@@ -279,7 +279,7 @@ export async function applySupertag(ctx: AppContext, actor: Actor, nodeId: strin
 
 /** Removing keeps the edge as `rejected`, so the pipeline never suggests it again (invariant 4). */
 export async function removeSupertag(ctx: AppContext, actor: Actor, nodeId: string, supertagId: string): Promise<void> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const { node, def, edge } = await target(tx, actor, nodeId, supertagId);
     if (!edge && def.nodeType === node.type) throw new SupertagError(400, `every ${node.type} is a ${def.key}`);
     if (!edge || edge.review === 'rejected') return;
@@ -352,7 +352,7 @@ async function storedFields(tx: Tx, nodeIds: string[], keys?: string[]): Promise
 
 /** The node's supertags (explicit and intrinsic) with their fields and current values. */
 export async function nodeSupertags(ctx: AppContext, actor: Actor, nodeId: string, locale: Locale) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const node = await tx.selectFrom('node').select(['id', 'type']).where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst();
     if (!node) return undefined;
     const defs = await loadDefs(tx, actor);
@@ -405,7 +405,7 @@ export async function setField(
   raw: unknown,
   by: By,
 ): Promise<'set' | 'proposed' | 'exists' | 'rejected_before'> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const node = await tx.selectFrom('node').select(['id', 'type']).where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst();
     if (!node) throw new SupertagError(404, 'node not found');
     const defs = await loadDefs(tx, actor);
@@ -451,7 +451,7 @@ export async function setField(
 /** Clears a field: every active value is rejected (kept, and the machine never re-creates it). */
 // SPEC-GAP: a later, different machine value for a cleared key can still appear.
 export async function clearField(ctx: AppContext, actor: Actor, nodeId: string, key: string): Promise<void> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const rows = (await storedFields(tx, [nodeId], [key])).filter((r) => r.review !== 'rejected');
     if (!rows.length) return;
     await tx.updateTable('node_field').set({ review: 'rejected', updated_at: new Date() }).where('id', 'in', rows.map((r) => r.id)).execute();
@@ -484,7 +484,7 @@ const BEST_ORDER = sql`(f.review = 'corrected' or f.origin = 'user') desc, (f.re
  * columns. Sorting and filtering run on the typed `node_field` columns (invariant 6).
  */
 export async function supertagInstances(ctx: AppContext, actor: Actor, supertagId: string, query: InstanceQuery, locale: Locale) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const defs = await loadDefs(tx, actor);
     const def = findDef(defs, supertagId);
     if (!def) return undefined;

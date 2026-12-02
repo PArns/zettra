@@ -11,7 +11,7 @@ import { syncImap } from '../src/connectors/imap.js';
 import { testConnection } from '../src/connectors/sync.js';
 import type { Actor, AppContext } from '../src/context.js';
 import { sql } from 'kysely';
-import { withTenant } from '../src/db/db.js';
+import { withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { chooseDomains, reclassifyAll } from '../src/services/domains.js';
 import { ingest } from '../src/services/ingest.js';
@@ -86,7 +86,7 @@ async function appendMail(raw: string) {
 /** Runs the pipeline until nothing is left in `ingesting` (attachments and events spawn more). */
 async function drain() {
   for (let round = 0; round < 6; round++) {
-    const pending = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('status', '=', 'ingesting').execute());
+    const pending = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('id').where('status', '=', 'ingesting').execute());
     if (pending.length === 0) return;
     for (const p of pending) await runPipeline(ctx, actor.tenantId, p.id);
   }
@@ -94,7 +94,7 @@ async function drain() {
 
 const domainOf = async (id: string) => (await getNode(ctx, actor, id))!.edges.find((e) => e.kind === 'in_domain' && e.review !== 'rejected')?.other_title;
 const byRef = (ref: string) =>
-  withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['id', 'title', 'props', 'source']).where('source_ref', '=', ref).where('deleted_at', 'is', null).executeTakeFirst());
+  withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select(['id', 'title', 'props', 'source']).where('source_ref', '=', ref).where('deleted_at', 'is', null).executeTakeFirst());
 
 beforeAll(async () => {
   ({ ctx, actor, close } = await setupTestApp('sync', { ZETTRA_SECRET_KEY: 'a'.repeat(64) }));
@@ -102,6 +102,9 @@ beforeAll(async () => {
   imap = hoodiecrow({ plugins: ['UIDPLUS', 'ESEARCH'] });
   await new Promise<void>((r) => imap.listen(0, r));
   imapPort = imap.address().port;
+  // The test servers run on localhost (a LAN install's opt-in) on a random port.
+  process.env.ALLOW_PRIVATE_CONNECTOR_HOSTS = 'true';
+  process.env.IMAP_EXTRA_PORTS = String(imapPort);
   http = createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/calendar' });
     res.end(icsBody);
@@ -127,12 +130,12 @@ describe('accounts', () => {
       config: { host: '127.0.0.1', port: imapPort, secure: false, user: 'testuser', folders: ['INBOX'], sinceDays: 30 },
     });
     const row = await loadAccount(ctx, actor, acc.id);
-    expect(row!.secret_ref).toMatch(/^enc:v1:/);
+    expect(row!.secret_ref).toMatch(/^enc:v2:/);
     expect(row!.secret_ref).not.toContain('testpass');
-    expect(ctx.secrets.decrypt(row!.secret_ref!)).toBe('testpass');
+    expect(ctx.secrets.decrypt(row!.secret_ref!, `account:${acc.id}`)).toBe('testpass');
     const listed = JSON.stringify(await listAccounts(ctx, actor));
     expect(listed).not.toContain('testpass');
-    expect(listed).not.toContain('enc:v1');
+    expect(listed).not.toContain('enc:v');
   });
 
   it('tests a connection and lists folders', async () => {
@@ -293,7 +296,7 @@ describe('calendar sync and meeting notes', () => {
     const jobActor = (await tenantActor(ctx.db, other.tenantId))!;
     expect([jobActor.userId, jobActor.spaceId]).toEqual([other.userId, other.spaceId]);
     await syncAccount(ctx, jobActor, acc);
-    const events = await withTenant(ctx.db, other.tenantId, (tx) => tx.selectFrom('node').select(['space_id', 'owner_id']).where('type', '=', 'event').execute());
+    const events = await withTenant(ctx.db, asSystem(other.tenantId), (tx) => tx.selectFrom('node').select(['space_id', 'owner_id']).where('type', '=', 'event').execute());
     expect(events.length).toBeGreaterThan(0);
     expect(events.every((e) => e.space_id === other.spaceId && e.owner_id === other.userId)).toBe(true);
   });
@@ -303,7 +306,7 @@ describe('calendar sync and meeting notes', () => {
     const { newId } = await import('../src/db/db.js');
     const { FEATURES, saveGroup } = await import('../src/services/groups.js');
     const bea = newId();
-    await withTenant(ctx.db, actor.tenantId, (tx) => tx.insertInto('app_user').values({ id: bea, tenant_id: actor.tenantId, email: 'bea@example.org' }).execute());
+    await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.insertInto('app_user').values({ id: bea, tenant_id: actor.tenantId, email: 'bea@example.org' }).execute());
     const asBea: Actor = { ...actor, userId: bea };
     const acc = await createAccount(ctx, asBea, { kind: 'ics', name: 'Beas Kalender', config: { url: `${icsUrl}?bea` } });
     expect(acc.shared).toBe(false);
@@ -317,7 +320,7 @@ describe('calendar sync and meeting notes', () => {
     // The worker's system actor syncs it as Bea: the events are hers.
     icsBody = calendar([{ uid: 'bea-1@example.org', title: 'Beas Zahnarzt', start: minutes(60 * 24), end: minutes(60 * 25) }]);
     await syncAccount(ctx, { tenantId: actor.tenantId, userId: '', spaceId: '' }, acc.id);
-    const owners = await withTenant(ctx.db, actor.tenantId, (tx) =>
+    const owners = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) =>
       tx.selectFrom('node').select('owner_id').where('type', '=', 'event').where(sql<boolean>`props->>'accountId' = ${acc.id}`).execute(),
     );
     expect(owners.length).toBeGreaterThan(0);
@@ -341,7 +344,7 @@ describe('calendar sync and meeting notes', () => {
 
     // Without the connectors feature a personal account does not sync.
     const g = (await saveGroup(ctx, actor.tenantId, { name: 'Ohne Konten', maxBytes: null, maxDocs: null, features: FEATURES.filter((f) => f !== 'connectors') })) as string;
-    await withTenant(ctx.db, actor.tenantId, (tx) => tx.updateTable('app_user').set({ group_id: g }).where('id', '=', bea).execute());
+    await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.updateTable('app_user').set({ group_id: g }).where('id', '=', bea).execute());
     const own = await createAccount(ctx, asBea, { kind: 'ics', name: 'Noch einer', config: { url: `${icsUrl}?bea2` } });
     expect(await syncAccount(ctx, { tenantId: actor.tenantId, userId: '', spaceId: '' }, own.id)).toEqual({ kind: 'ics', skipped: 'feature_disabled' });
   });

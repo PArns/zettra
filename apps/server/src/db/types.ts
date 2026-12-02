@@ -178,6 +178,8 @@ export interface NodeTable {
   tenant_id: string;
   space_id: string;
   owner_id: string | null;
+  /** 'shared' (whole tenant) | 'personal' (owner only; enforced by RLS, migration 0028). */
+  visibility: Generated<'shared' | 'personal'>;
   type: string;
   title: string | null;
   summary: string | null;

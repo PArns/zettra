@@ -19,7 +19,7 @@ import {
 import { sql } from 'kysely';
 import type { ModelCallReport, PrivacyPolicy } from '../ai/model-router.js';
 import type { Actor, AppContext } from '../context.js';
-import { json, newId, withTenant, type Tx } from '../db/db.js';
+import { json, newId, withTenant, asSystem, type Tx } from '../db/db.js';
 import { can } from '../services/groups.js';
 
 export const MEETING_ACTIONS_VERSION = ACTION_ITEMS_PROMPT_VERSION;
@@ -105,7 +105,7 @@ export async function meetingActionsStep(
   force: boolean,
 ): Promise<{ note: string; reused: boolean }> {
   const { tenantId } = actor;
-  const data = await withTenant(ctx.db, tenantId, async (tx) => {
+  const data = await withTenant(ctx.db, asSystem(tenantId), async (tx) => {
     const note = await tx.selectFrom('node').select(['occurred_at', 'created_at']).where('id', '=', recording.noteId).where('deleted_at', 'is', null).executeTakeFirst();
     const rows = await sql<{ id: string; start_s: number; text: string; label: string | null; name: string | null }>`
       select u.id, u.start_s, u.text, u.speaker_label as label, p.title as name
@@ -133,7 +133,7 @@ export async function meetingActionsStep(
 
   type Out = { items: TranscriptActionItem[]; modelRunId: string | null };
   const find = (h: string) =>
-    withTenant(ctx.db, tenantId, (tx) =>
+    withTenant(ctx.db, asSystem(tenantId), (tx) =>
       tx.selectFrom('extraction').select(['id', 'output', 'model']).where('node_id', '=', recording.id).where('step', '=', 'meeting_actions').where('step_version', '=', MEETING_ACTIONS_VERSION).where('input_hash', '=', h).where('status', '=', 'succeeded').executeTakeFirst(),
     );
   let cached = force ? undefined : await find(useLlm ? llmHash : heurHash);
@@ -169,7 +169,7 @@ export async function meetingActionsStep(
     }
     if (!extractionId) {
       const h = origin === 'model' ? llmHash : heurHash;
-      extractionId = await withTenant(ctx.db, tenantId, async (tx) =>
+      extractionId = await withTenant(ctx.db, asSystem(tenantId), async (tx) =>
         (
           await tx
             .insertInto('extraction')
@@ -185,7 +185,7 @@ export async function meetingActionsStep(
   const started = recording.startedAt ? new Date(recording.startedAt) : undefined;
   const ref = localDay(started && !Number.isNaN(started.getTime()) ? started : (data.note.occurred_at ?? data.note.created_at), data.tz);
   const byId = new Map(lines.map((l) => [l.id, l]));
-  const added = await withTenant(ctx.db, tenantId, async (tx) => {
+  const added = await withTenant(ctx.db, asSystem(tenantId), async (tx) => {
     const known = await tx.selectFrom('action_item').select(['id', 'title', 'at', 'review']).where('meeting_id', '=', recording.noteId).execute();
     // Keep a machine item only while the latest run still sees it; decided items always stay.
     const stale = known.filter((k) => k.review === 'unreviewed' && !out!.items.some((c) => sameAction(c, k))).map((k) => k.id);

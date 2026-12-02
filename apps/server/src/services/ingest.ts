@@ -33,7 +33,7 @@ export interface IngestResult {
  * the bytes are written only after the node passed that check.
  */
 export async function ingest(ctx: AppContext, actor: Actor, input: IngestInput): Promise<IngestResult> {
-  return withTenant(ctx.db, actor.tenantId, (tx) => ingestInTx(ctx, tx, actor, input));
+  return withTenant(ctx.db, actor, (tx) => ingestInTx(ctx, tx, actor, input));
 }
 
 export async function ingestInTx(ctx: AppContext, tx: Tx, actor: Actor, input: IngestInput): Promise<IngestResult> {
@@ -117,7 +117,7 @@ async function linkParent(tx: Tx, actor: Actor, childId: string, parent: NonNull
 
 /** Re-runs the pipeline for a node (e.g. after a model upgrade). */
 export async function reprocess(ctx: AppContext, actor: Actor, nodeId: string): Promise<void> {
-  await withTenant(ctx.db, actor.tenantId, async (tx) => {
+  await withTenant(ctx.db, actor, async (tx) => {
     await tx.updateTable('node').set({ status: 'ingesting', error: null }).where('id', '=', nodeId).execute();
     await ctx.queue.enqueuePipeline(tx, { tenantId: actor.tenantId, nodeId, force: true });
   });

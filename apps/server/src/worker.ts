@@ -1,8 +1,9 @@
-import { mkdir, readdir, readFile, rename, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, readdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Actor, AppContext } from './context.js';
 import { sql } from 'kysely';
-import { withTenant } from './db/db.js';
+import { withTenant, asSystem } from './db/db.js';
 import { quotaError, roomFor } from './services/quota.js';
 import { backfillCases } from './services/cases.js';
 import { runPipeline } from './pipeline/pipeline.js';
@@ -46,7 +47,7 @@ export async function enqueueUnscanned(ctx: AppContext, perTenant = 2000): Promi
   const tenants = await ctx.db.selectFrom('tenant').select('id').execute();
   let total = 0;
   for (const t of tenants) {
-    total += await withTenant(ctx.db, t.id, async (tx) => {
+    total += await withTenant(ctx.db, asSystem(t.id), async (tx) => {
       const rows = await tx
         .selectFrom('node')
         .select('id')
@@ -112,6 +113,36 @@ export function watchStatus(entries: Iterable<WatchEntry>): FolderWatchStatus {
  * (quota, error) stays and is retried with back-off; the reason is kept in the tenant settings
  * (`folderWatch`) for the Verbindungen page, written only when it changes.
  */
+/**
+ * Reads a dropped file without following symlinks: O_NOFOLLOW on open, and the opened file must
+ * be the regular file lstat saw (same inode), so a swap between lstat and open is caught.
+ */
+export async function readRegularFile(path: string, ino: number): Promise<Uint8Array | undefined> {
+  const fh = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => undefined);
+  if (!fh) return undefined;
+  try {
+    const st = await fh.stat();
+    if (!st.isFile() || st.ino !== ino) return undefined;
+    return new Uint8Array(await fh.readFile());
+  } finally {
+    await fh.close();
+  }
+}
+
+/** `.processed/YYYY-MM-DD` below the inbox — refused when any part of it is a symlink (no writes outside INBOX_DIR). */
+async function processedDir(dir: string): Promise<string> {
+  const parts = ['.processed', new Date().toISOString().slice(0, 10)];
+  let at = dir;
+  for (const part of parts) {
+    at = join(at, part);
+    await mkdir(at).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== 'EEXIST') throw err;
+    });
+    if (!(await lstat(at)).isDirectory()) throw new Error(`${at} is not a directory (symlink?)`);
+  }
+  return at;
+}
+
 export function startFolderWatcher(ctx: AppContext, actor: Actor, dir: string, intervalMs = 5000, backoffMs = intervalMs): () => void {
   let running = false;
   const pending = new Map<string, WatchEntry>();
@@ -148,13 +179,14 @@ export function startFolderWatcher(ctx: AppContext, actor: Actor, dir: string, i
         if (name.startsWith('.') || name.endsWith('.tmp') || name.endsWith('.part')) continue;
         if ((pending.get(name)?.nextAt ?? 0) > Date.now()) continue;
         const path = join(dir, name);
-        const info = await stat(path).catch(() => undefined);
+        // lstat: a symlink is not a file here (it could point at /etc/passwd or the secret key).
+        const info = await lstat(path).catch(() => undefined);
         if (!info?.isFile() || Date.now() - info.mtimeMs < 3000) continue;
         try {
-          const bytes = new Uint8Array(await readFile(path));
+          const bytes = await readRegularFile(path, info.ino);
+          if (!bytes) continue;
           await ingest(ctx, actor, { bytes, filename: name, source: 'folder', sourceRef: undefined });
-          const target = join(dir, '.processed', new Date().toISOString().slice(0, 10));
-          await mkdir(target, { recursive: true });
+          const target = await processedDir(dir);
           await rename(path, join(target, `${Date.now()}-${name}`));
           pending.delete(name);
           console.log(`[watcher] ingested ${name}`);

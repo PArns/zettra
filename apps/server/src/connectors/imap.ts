@@ -4,6 +4,7 @@ import { withTenant } from '../db/db.js';
 import { ingest } from '../services/ingest.js';
 import { quotaError } from '../services/quota.js';
 import { imapConfig, saveSyncState, type AccountRow } from './accounts.js';
+import { imapTarget } from '../security/net-guard.js';
 
 interface FolderCursor {
   uidValidity: string;
@@ -28,10 +29,9 @@ export async function syncImap(ctx: AppContext, actor: Actor, account: AccountRo
   const cfg = imapConfig.parse(account.config);
   if (!account.secret_ref) throw new Error('no password stored for this account');
   const client = new ImapFlow({
-    host: cfg.host,
-    port: cfg.port,
+    ...(await imapTarget(cfg.host, cfg.port)),
     secure: cfg.secure,
-    auth: { user: cfg.user, pass: ctx.secrets.decrypt(account.secret_ref) },
+    auth: { user: cfg.user, pass: ctx.secrets.decrypt(account.secret_ref, `account:${account.id}`) },
     logger: false,
     // Self-signed certificates are common on home servers; still encrypted, just not verified.
     tls: { rejectUnauthorized: process.env.ZETTRA_IMAP_INSECURE_TLS === '1' ? false : true },
@@ -69,7 +69,7 @@ export async function syncImap(ctx: AppContext, actor: Actor, account: AccountRo
           if (!msg || !msg.source) continue;
           const messageId = msg.envelope?.messageId?.trim();
           const known = messageId
-            ? await withTenant(ctx.db, actor.tenantId, (tx) =>
+            ? await withTenant(ctx.db, actor, (tx) =>
                 tx.selectFrom('node').select('id').where('type', '=', 'email').where('source_ref', '=', messageId).where('deleted_at', 'is', null).executeTakeFirst(),
               )
             : undefined;

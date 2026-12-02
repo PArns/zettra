@@ -862,7 +862,7 @@ export const en: Messages = {
       activeShort: 'active',
       pausedShort: 'paused',
       shared: 'Shared',
-      sharedTitle: 'Shared: everyone in this Zettra sees the account. Off: only you see it, imports count for you.',
+      sharedTitle: 'Shared: everyone in this Zettra sees the account and its mails and events. Off: only you see the account and everything it imports (attachments and tasks found in them too) — owners do not either. People and companies found in them stay visible to all, the mail itself does not. Imports count for you.',
       sharedLocked: 'Shared with everyone. Only whoever shared it, or an admin, can make it personal again.',
       syncNow: 'Sync now',
       removeTitle: 'Remove connection (data stays)',
@@ -1126,6 +1126,7 @@ export const en: Messages = {
     domains: {
       say: 'I keep the areas of your life apart, so you can filter everything by area later.',
       title: 'Which areas do you have?',
+      ownerOnly: 'An owner of the account sets up the areas. You can skip this step.',
     },
     about: {
       say: 'A few basics help me file letters correctly. I only remember what you enter here.',

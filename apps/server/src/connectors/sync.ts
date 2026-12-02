@@ -3,13 +3,14 @@ import { ImapFlow } from 'imapflow';
 import { createDAVClient } from 'tsdav';
 import type { Actor, AppContext } from '../context.js';
 import { tenantActor } from '../bootstrap.js';
-import { withTenant } from '../db/db.js';
+import { withTenant, asSystem } from '../db/db.js';
 import { can } from '../services/groups.js';
 import { reclassifyAll } from '../services/domains.js';
 import { caldavConfig, icsConfig, imapConfig, loadAccount, saveSyncState } from './accounts.js';
 import { syncCalendar, syncWindow } from './calendar.js';
 import { syncImap } from './imap.js';
 import { syncGoogle } from './google.js';
+import { imapTarget, publicConnectorError, safeFetch } from '../security/net-guard.js';
 
 export const SYNC_QUEUE = 'sync';
 
@@ -49,7 +50,7 @@ export async function enqueueSync(ctx: AppContext, actor: Actor, accountId: stri
 export async function enqueueAllSyncs(ctx: AppContext): Promise<number> {
   let total = 0;
   for (const t of await ctx.db.selectFrom('tenant').select('id').execute()) {
-    const ids = await withTenant(ctx.db, t.id, (tx) => tx.selectFrom('account').select(['id', 'config']).execute());
+    const ids = await withTenant(ctx.db, asSystem(t.id), (tx) => tx.selectFrom('account').select(['id', 'config']).execute());
     const enabled = ids.filter((a) => (a.config as { enabled?: boolean }).enabled !== false);
     for (const a of enabled) await ctx.queue.boss.send(SYNC_QUEUE, { tenantId: t.id, accountId: a.id } satisfies SyncJob, { singletonKey: a.id, retryLimit: 1 });
     total += enabled.length;
@@ -77,8 +78,7 @@ export async function testConnection(input: { kind: string; config: unknown; pas
     if (input.kind === 'imap') {
       const cfg = imapConfig.parse(input.config);
       const client = new ImapFlow({
-        host: cfg.host,
-        port: cfg.port,
+        ...(await imapTarget(cfg.host, cfg.port)),
         secure: cfg.secure,
         auth: { user: cfg.user, pass: input.password ?? '' },
         logger: false,
@@ -97,7 +97,7 @@ export async function testConnection(input: { kind: string; config: unknown; pas
     }
     if (input.kind === 'ics') {
       const cfg = icsConfig.parse(input.config);
-      const res = await fetch(cfg.url.replace(/^webcal:/i, 'https:'), { signal: AbortSignal.timeout(30_000) });
+      const res = await safeFetch(cfg.url.replace(/^webcal:/i, 'https:'), { signal: AbortSignal.timeout(30_000) });
       if (!res.ok) return { ok: false, message: `HTTP ${res.status}` };
       const events = parseIcs(await res.text(), syncWindow());
       return { ok: true, message: `Kalender gelesen – ${events.length} Termine im Zeitfenster`, events: events.length };
@@ -109,12 +109,14 @@ export async function testConnection(input: { kind: string; config: unknown; pas
         credentials: { username: cfg.user, password: input.password ?? '' },
         authMethod: 'Basic',
         defaultAccountType: 'caldav',
+        fetch: safeFetch,
       });
       const calendars = (await client.fetchCalendars()).map((c) => String(c.displayName ?? c.url));
       return { ok: true, message: `Verbunden – ${calendars.length} Kalender`, calendars };
     }
     return { ok: false, message: `unbekannter Kontotyp ${input.kind}` };
   } catch (err) {
-    return { ok: false, message: (err as Error).message.slice(0, 300) };
+    // Generic messages only: the test must not tell open ports from closed ones.
+    return { ok: false, message: publicConnectorError(err) };
   }
 }

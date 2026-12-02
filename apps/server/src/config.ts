@@ -8,6 +8,11 @@ const optionalUrl = z
 const schema = z.object({
   NODE_ENV: z.string().default('development'),
   DATABASE_URL: z.string().default('postgres://postgres@localhost:5432/zettra'),
+  /**
+   * Optional superuser connection for migrations and role setup. When set, the server itself
+   * connects as the (non-superuser) user in DATABASE_URL, which is created/updated on boot.
+   */
+  DATABASE_ADMIN_URL: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
   PORT: z.coerce.number().int().default(4000),
   HOST: z.string().default('127.0.0.1'),
   /** api = HTTP only, worker = jobs only, all = both in one process (dev default). */
@@ -26,6 +31,11 @@ const schema = z.object({
     .string()
     .optional()
     .transform((v) => v === 'true' || v === '1'),
+  /**
+   * Number of reverse proxies in front of Zettra that append to X-Forwarded-For (the right-most
+   * entries). Default: 1 with TRUST_PROXY=true, else 0 (the header is ignored).
+   */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).optional(),
   /** Optional fixed first-run setup code; otherwise a random one is printed to the log at startup. */
   ZETTRA_SETUP_CODE: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
 
@@ -64,6 +74,13 @@ const schema = z.object({
 
   /** 32-byte key (hex/base64) for connector secrets; generated into DATA_DIR/secret.key if unset. */
   ZETTRA_SECRET_KEY: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
+  /**
+   * Connectors may reach private/LAN hosts (read from the environment by security/net-guard.ts,
+   * listed here for documentation). Off by default: a user-supplied URL must not reach internals.
+   */
+  ALLOW_PRIVATE_CONNECTOR_HOSTS: z.string().optional(),
+  /** IMAP ports allowed besides 143 and 993 (comma-separated; read by security/net-guard.ts). */
+  IMAP_EXTRA_PORTS: z.string().optional(),
   /** Minutes between automatic mail/calendar syncs (0 = manual only). */
   SYNC_INTERVAL_MIN: z.coerce.number().min(0).default(10),
 

@@ -17,7 +17,7 @@ export async function setMailClass(
   mailClass: MailClass,
   rememberSender: boolean,
 ): Promise<{ mailClass: MailClass; senderId: string | null; reclassified: number } | undefined> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const node = await tx.selectFrom('node').select(['mail_class']).where('id', '=', nodeId).where('type', '=', 'email').where('deleted_at', 'is', null).executeTakeFirst();
     if (!node) return undefined;
     const machine = await tx

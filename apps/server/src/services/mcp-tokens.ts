@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Actor, AppContext } from '../context.js';
-import { withTenant } from '../db/db.js';
+import { withTenant, asSystem } from '../db/db.js';
 
 /**
  * Personal MCP tokens: an agent with such a token acts as exactly this person — their group's
@@ -38,6 +38,6 @@ export async function mcpTokenActor(ctx: AppContext, token: string): Promise<Act
   if (!row.last_used_at || Date.now() - row.last_used_at.getTime() > 10 * 60_000) {
     await ctx.db.updateTable('mcp_token').set({ last_used_at: new Date() }).where('token_hash', '=', hash).execute();
   }
-  const space = await withTenant(ctx.db, row.tenant_id, (tx) => tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirst());
+  const space = await withTenant(ctx.db, asSystem(row.tenant_id), (tx) => tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirst());
   return space ? { tenantId: row.tenant_id, userId: row.user_id, spaceId: space.id } : undefined;
 }

@@ -10,7 +10,8 @@ import { migrate } from '../db/migrate.js';
 import { seedDemo } from '../services/demo.js';
 
 const config = loadConfig();
-const { db: migrationDb, pool } = createDb(config.DATABASE_URL, 1);
+// (createAppContext migrates as well; kept for the separate migration connection without an admin URL.)
+const { db: migrationDb, pool } = createDb(config.DATABASE_ADMIN_URL ?? config.DATABASE_URL, 1);
 await migrate(pool, () => {});
 await migrationDb.destroy();
 

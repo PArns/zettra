@@ -59,7 +59,7 @@ export function registerPageRoutes(app: Hono<any>, ctx: AppContext, actor: Actor
   };
 
   const listQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).optional(), domain: z.string().max(60).optional() });
-  const domainOf = async (key: string | undefined) => (key && key !== 'all' ? withTenant(ctx.db, actor.tenantId, (tx) => domainIdForKey(tx, key)) : undefined);
+  const domainOf = async (key: string | undefined) => (key && key !== 'all' ? withTenant(ctx.db, actor, (tx) => domainIdForKey(tx, key)) : undefined);
   /** The notes page: notes by last edit, pinned first. */
   app.get('/api/notes', async (c) => {
     const q = parse(listQuery, c.req.query());

@@ -13,17 +13,18 @@ const inflight = new Map<string, Promise<Buffer | undefined>>();
 
 /**
  * Preview image (webp, 480 px wide) for a node's file: first PDF page or the scaled image. Cached
- * on disk by content hash, generated on first request. Only for files the security gate passed —
- * quarantined, suspicious and released files never get rendered.
+ * on disk by content hash, generated on first request. Only for files the security gate passed
+ * (`clean`) — unscanned, quarantined, suspicious and released files never get rendered. SVG is
+ * never rendered: the rasteriser would resolve its external references (local files).
  */
 export async function thumbnail(ctx: AppContext, actor: Actor, nodeId: string): Promise<Buffer | undefined> {
-  const node = await withTenant(ctx.db, actor.tenantId, (tx) =>
+  const node = await withTenant(ctx.db, actor, (tx) =>
     tx.selectFrom('node').select(['blob_sha256', 'mime', 'content_kind', 'security']).where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst(),
   );
   if (!node?.blob_sha256) return undefined;
-  if (node.security !== 'clean' && node.security !== 'unscanned') return undefined;
+  if (node.security !== 'clean') return undefined;
   const isPdf = node.mime === 'application/pdf' || node.content_kind === 'pdf';
-  const isImage = /^image\//.test(node.mime ?? '') || node.content_kind === 'image' || node.content_kind === 'scan';
+  const isImage = (/^image\//.test(node.mime ?? '') || node.content_kind === 'image' || node.content_kind === 'scan') && !/svg/i.test(node.mime ?? '');
   if (!isPdf && !isImage) return undefined;
 
   const dir = resolve(ctx.config.DATA_DIR, 'thumbs', node.blob_sha256.slice(0, 2));
@@ -53,6 +54,8 @@ export async function thumbnail(ctx: AppContext, actor: Actor, nodeId: string): 
 
 async function renderImage(bytes: Uint8Array): Promise<Buffer | undefined> {
   const sharp = (await import('sharp')).default;
+  // Sniffed, not trusted from the mime: an SVG uploaded as "photo.jpg" is still not rendered.
+  if ((await sharp(bytes).metadata().catch(() => undefined))?.format === 'svg') return undefined;
   return sharp(bytes, { limitInputPixels: MAX_INPUT_PIXELS, failOn: 'none' })
     .rotate() // respect EXIF orientation (phone photos)
     .resize({ width: THUMB_WIDTH, withoutEnlargement: true })

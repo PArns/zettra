@@ -7,7 +7,9 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: zettra
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zettra}
+      # No default: set a strong POSTGRES_PASSWORD in .env (existing installs: the value they used,
+      # "zettra" if it was never set — see README "Upgrading").
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}
       POSTGRES_DB: zettra
     volumes:
       - pgdata:/var/lib/postgresql
@@ -36,7 +38,10 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgres://zettra:${POSTGRES_PASSWORD:-zettra}@postgres:5432/zettra
+      # Migrations run as the database superuser; the server itself connects as the non-superuser
+      # role zettra_server, which it creates/updates on start (password: ZETTRA_DB_PASSWORD).
+      DATABASE_ADMIN_URL: postgres://zettra:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/zettra
+      DATABASE_URL: postgres://zettra_server:${ZETTRA_DB_PASSWORD:-${POSTGRES_PASSWORD}}@postgres:5432/zettra
       INBOX_DIR: /inbox
       CLAMAV_HOST: clamav
       # Files wait (and retry) while the scanner is unavailable instead of being processed unscanned.

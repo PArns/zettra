@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../src/api/app.js';
 import { createTenant } from '../src/bootstrap.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { json, newId, withTenant } from '../src/db/db.js';
+import { json, newId, withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { ingest } from '../src/services/ingest.js';
 import { setupTestApp } from './helpers.js';
@@ -38,14 +38,14 @@ async function upload(body: string, filename: string) {
   return r.nodeId;
 }
 const edges = (src: string, kind = 'mentions') =>
-  withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('edge').select(['dst', 'origin', 'review', 'evidence']).where('src', '=', src).where('kind', '=', kind).execute());
+  withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('edge').select(['dst', 'origin', 'review', 'evidence']).where('src', '=', src).where('kind', '=', kind).execute());
 type Task = { id: string; title: string; due: string | null; docId: string | null };
 const tasks = async (q = '') => (await (await req(`/api/tasks${q}`)).json()) as Task[];
 
 describe('editor blocks', () => {
   it('a card shows the typed facts of the embedded node; unknown and foreign ids are 404', async () => {
     const id = await upload('Stadtwerke Musterstadt\nRechnung Nr. 4711\nBitte zahlen Sie bis 15.12.2026.', 'rechnung.txt');
-    await withTenant(ctx.db, actor.tenantId, (tx) =>
+    await withTenant(ctx.db, asSystem(actor.tenantId), (tx) =>
       tx.insertInto('node_field').values({ id: newId(), tenant_id: actor.tenantId, node_id: id, key: 'amount_gross', value_num: '84.00', origin: 'user', review: 'confirmed', evidence: json([]) }).execute(),
     );
     const r = await req(`/api/nodes/${id}/card`);
@@ -68,7 +68,7 @@ describe('editor blocks', () => {
     expect((await edges(id)).map((e) => [e.dst, e.origin, e.review]).sort()).toEqual([pdf, mail].sort().map((d) => [d, 'user', 'confirmed']));
 
     // The user had linked the mail by hand before (own evidence): removing the card keeps that link.
-    await withTenant(ctx.db, actor.tenantId, (tx) =>
+    await withTenant(ctx.db, asSystem(actor.tenantId), (tx) =>
       tx.updateTable('edge').set({ evidence: json([{ reason: 'von Hand verknüpft' }, { source: 'page', reason: 'Auf der Seite erwähnt' }]) }).where('src', '=', id).where('dst', '=', mail).execute(),
     );
     expect((await put(id, doc(para(text('leer'))), 1)).status).toBe(200);
@@ -96,7 +96,7 @@ describe('editor blocks', () => {
 
   it('an @-mentioned person on a to-do is its confirmed assignee', async () => {
     const anna = newId();
-    await withTenant(ctx.db, actor.tenantId, (tx) =>
+    await withTenant(ctx.db, asSystem(actor.tenantId), (tx) =>
       tx.insertInto('node').values({ id: anna, tenant_id: actor.tenantId, space_id: actor.spaceId, type: 'person', title: 'Anna Berg', source: 'user', status: 'ready', props: json({}) }).execute(),
     );
     const id = await newNote('Team', doc(todo(false, text('Folien bauen '), { type: 'mention', attrs: { id: anna, label: 'Anna Berg' } })));
@@ -116,7 +116,7 @@ describe('editor blocks', () => {
 
   it('a quick note with rich text: mentions become links, to-dos tasks; the same text again is the same note', async () => {
     const anna = newId();
-    await withTenant(ctx.db, actor.tenantId, (tx) =>
+    await withTenant(ctx.db, asSystem(actor.tenantId), (tx) =>
       tx.insertInto('node').values({ id: anna, tenant_id: actor.tenantId, space_id: actor.spaceId, type: 'person', title: 'Anna Kern', source: 'user', status: 'ready', props: json({}) }).execute(),
     );
     const rich = doc(para(text('Mit '), { type: 'mention', attrs: { id: anna, label: 'Anna Kern' } }, text(' sprechen')), todo(false, text('Stand buchen '), { type: 'date', attrs: { date: '2026-12-09' } }));

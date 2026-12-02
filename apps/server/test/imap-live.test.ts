@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAccount, listAccounts } from '../src/connectors/accounts.js';
 import { syncAccount } from '../src/connectors/sync.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { newId, withTenant } from '../src/db/db.js';
+import { newId, withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { FEATURES, saveGroup } from '../src/services/groups.js';
 import { getNode } from '../src/services/nodes.js';
@@ -56,7 +56,7 @@ const mail = (n: number, attachment?: { name: string; content: string }) =>
 /** Runs the pipeline until nothing is left in `ingesting` (attachments spawn more nodes). */
 async function drain() {
   for (let round = 0; round < 6; round++) {
-    const pending = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('status', '=', 'ingesting').execute());
+    const pending = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('id').where('status', '=', 'ingesting').execute());
     if (!pending.length) return;
     for (const p of pending) await runPipeline(ctx, actor.tenantId, p.id);
   }
@@ -90,7 +90,7 @@ describe.skipIf(!live)('real IMAP server (GreenMail)', () => {
     // Bea, a second person with her own group, owns the account.
     const groupId = (await saveGroup(ctx, actor.tenantId, { name: 'Live', maxBytes: null, maxDocs: null, features: [...FEATURES] })) as string;
     const bea = newId();
-    await withTenant(ctx.db, actor.tenantId, (tx) => tx.insertInto('app_user').values({ id: bea, tenant_id: actor.tenantId, email: 'bea-live@example.org', group_id: groupId }).execute());
+    await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.insertInto('app_user').values({ id: bea, tenant_id: actor.tenantId, email: 'bea-live@example.org', group_id: groupId }).execute());
     const asBea: Actor = { ...actor, userId: bea };
     const acc = await createAccount(ctx, asBea, {
       kind: 'imap',
@@ -101,7 +101,7 @@ describe.skipIf(!live)('real IMAP server (GreenMail)', () => {
     });
     const system: Actor = { tenantId: actor.tenantId, userId: '', spaceId: '' };
     const emails = () =>
-      withTenant(ctx.db, actor.tenantId, (tx) =>
+      withTenant(ctx.db, asSystem(actor.tenantId), (tx) =>
         tx.selectFrom('node').select(['id', 'title', 'owner_id']).where('type', '=', 'email').where(sql<boolean>`props->>'accountId' = ${acc.id}`).orderBy('created_at').execute(),
       );
 

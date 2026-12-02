@@ -85,13 +85,17 @@ export function HelloStep({ commit }: { commit: Commit }) {
 export function DomainsStep({ commit }: { commit: Commit }) {
   const t = useT();
   const choice = useDomainChoice();
+  const auth = useQuery({ queryKey: ['auth'], queryFn: api.authStatus, staleTime: 60_000, retry: false });
+  // Life domains are the account's settings: only an owner (or a super admin) changes them.
+  const user = auth.data?.user;
+  const mayChange = !auth.data?.authEnabled || user?.role === 'owner' || !!user?.superadmin;
   commit.current = async () => {
-    if (choice.selected.size) await choice.save.mutateAsync();
+    if (mayChange && choice.selected.size) await choice.save.mutateAsync();
   };
   return (
     <>
       <StepHead say={t('setup.domains.say')} title={t('setup.domains.title')} />
-      <DomainChips choice={choice} />
+      {mayChange ? <DomainChips choice={choice} /> : <p className="muted">{t('setup.domains.ownerOnly')}</p>}
     </>
   );
 }

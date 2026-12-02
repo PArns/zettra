@@ -185,10 +185,14 @@ export async function applyEnrichment(
     if (!dst) continue;
     edgeProposals.push({ identity: `about_topic:${dst}`, slot: 'about_topic', dst, confidence: t.confidence, evidence: [] });
   }
+  // A tag the model coins for a personal item is itself personal (its name tells what the item is
+  // about); it becomes shared once a shared item, or a second person, has it too.
+  const src = await tx.selectFrom('node').select(['visibility', 'owner_id']).where('id', '=', nodeId).executeTakeFirst();
+  const personalOwner = src?.visibility === 'personal' ? src.owner_id : null;
   for (const tag of e.tags) {
     const name = tag.name.trim().toLowerCase();
     if (!name) continue;
-    const dst = await tagNode(tx, actor, name);
+    const dst = await tagNode(tx, actor, name, personalOwner);
     if (edgeProposals.some((p) => p.identity === `tagged_with:${dst}`)) continue;
     edgeProposals.push({ identity: `tagged_with:${dst}`, slot: 'tagged_with', dst, confidence: tag.confidence, evidence: [] });
   }
@@ -235,15 +239,18 @@ export async function applyEnrichment(
   await suggestSupertags(tx, actor, nodeId, origin, extractionId);
 }
 
-async function tagNode(tx: Tx, actor: Actor, name: string): Promise<string> {
+export async function tagNode(tx: Tx, actor: Actor, name: string, personalOwner: string | null): Promise<string> {
   const existing = await tx
     .selectFrom('node')
-    .select('id')
+    .select(['id', 'visibility', 'owner_id'])
     .where('type', '=', 'tag')
     .where('deleted_at', 'is', null)
     .where(sql<boolean>`lower(title) = ${name} or props->'aliases' ? ${name}`)
     .executeTakeFirst();
-  if (existing) return existing.id;
+  if (existing) {
+    if (existing.visibility === 'personal' && existing.owner_id !== personalOwner) await tx.updateTable('node').set({ visibility: 'shared' }).where('id', '=', existing.id).execute();
+    return existing.id;
+  }
   const id = newId();
   await tx
     .insertInto('node')
@@ -251,7 +258,8 @@ async function tagNode(tx: Tx, actor: Actor, name: string): Promise<string> {
       id,
       tenant_id: actor.tenantId,
       space_id: actor.spaceId,
-      owner_id: actor.userId || null,
+      owner_id: personalOwner ?? (actor.userId || null),
+      ...(personalOwner ? { visibility: 'personal' as const } : {}),
       type: 'tag',
       title: name,
       source: 'model',

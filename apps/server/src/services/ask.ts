@@ -136,7 +136,7 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
   }
 
   if (intent.kind === 'spending') {
-    const rows = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+    const rows = await withTenant(ctx.db, actor, async (tx) =>
       (
         await sql<{ id: string; title: string | null; amount: string; date: Date | null }>`
           select n.id, n.title, a.value_num as amount, coalesce(dd.value_date, n.occurred_at) as date
@@ -185,7 +185,7 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
   if (hits.hits.length === 0) return { ...base, answer: m.nothingFound(), citations: [], mode: 'none' };
 
   const ids = hits.hits.map((h) => h.node.id);
-  const passages = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+  const passages = await withTenant(ctx.db, actor, async (tx) =>
     (
       await sql<{ node_id: string; chunk_id: string; text: string; anchor: unknown; restricted: boolean }>`
         select distinct on (c.node_id) c.node_id, c.id as chunk_id, c.text, c.anchor,
@@ -215,8 +215,12 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
     });
   }
 
-  // Privacy per fact (§18 #12): sources about local-only topics never go to a cloud model.
-  const policy: PrivacyPolicy = sources.some((s) => s.restricted) || !(await can(ctx, actor, 'cloud_ai')) ? 'local_only' : ctx.platform.policyFor(actor.tenantId);
+  // What Zia remembers about the user, relevant to this question. Only confirmed memories: what
+  // Zia (or an agent) proposed is not used until the person confirmed it.
+  const memories = await recall(ctx, actor, question, { limit: 8, budget: 1500, confirmedOnly: true });
+  // Privacy per fact (§18 #12): sources — and memories about documents — on local-only topics never go to a cloud model.
+  const memoryRestricted = await restrictedSubjects(ctx, actor, memories.map((x) => x.subjectId).filter((x): x is string => !!x));
+  const policy: PrivacyPolicy = sources.some((s) => s.restricted) || memoryRestricted || !(await can(ctx, actor, 'cloud_ai')) ? 'local_only' : ctx.platform.policyFor(actor.tenantId);
   const toCitations = (used: number[], quoteFor?: (n: number) => string | undefined) =>
     used.map((n) => {
       const s = sources.find((x) => x.n === n)!;
@@ -226,9 +230,6 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
 
   if (ctx.router.llmAvailable(policy)) {
     try {
-      // What Zia remembers about the user, relevant to this question (memories stay local unless
-      // the policy allows cloud models anyway — they are part of this tenant's data).
-      const memories = await recall(ctx, actor, question, { limit: 8, budget: 1500 });
       const raw = await ctx.router.chatText(
         buildZiaPrompt(question, sources, memories.map((x, i) => ({ n: i + 1, text: x.text, kind: x.kind, review: x.review })), new Date().toISOString().slice(0, 10)),
         {
@@ -245,7 +246,8 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
       const { answer, used } = validateCitations(withoutTags.replace(/\s*\[M\d+(?:\s*,\s*M\d+)*\]/g, ''), sources.map((s) => s.n));
       const noted: Array<{ id: string; text: string }> = [];
       for (const p of proposed) {
-        const r = await remember(ctx, actor, { text: p.text, kind: p.kind, origin: 'zia', evidence: { question } });
+        // Into the asker's own scope (not tenant-shared) and unreviewed until they confirm it.
+        const r = await remember(ctx, actor, { text: p.text, kind: p.kind, origin: 'zia', personal: true, evidence: { question } });
         if (r.status === 'created' && r.memory) noted.push({ id: r.memory.id, text: r.memory.text });
       }
       if (answer) {
@@ -281,8 +283,22 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
   return { ...base, answer: ex.answer, citations: toCitations(ex.used, (n) => ex.quotes[n]), mode: 'extractive', results };
 }
 
+/** True when one of these nodes is about a local-only topic (LOCAL_ONLY_TOPICS). */
+async function restrictedSubjects(ctx: AppContext, actor: Actor, ids: string[]): Promise<boolean> {
+  if (!ids.length) return false;
+  const row = await withTenant(ctx.db, actor, async (tx) =>
+    (
+      await sql<{ restricted: boolean }>`
+        select exists (select 1 from edge e join node t on t.id = e.dst
+                       where e.src in (${sql.join(ids)}) and e.kind = 'about_topic' and e.review <> 'rejected'
+                         and t.props->>'key' in (${sql.join(ctx.config.LOCAL_ONLY_TOPICS.length ? ctx.config.LOCAL_ONLY_TOPICS : ['-'])})) as restricted`.execute(tx)
+    ).rows[0],
+  );
+  return row?.restricted === true;
+}
+
 async function logRun(ctx: AppContext, actor: Actor, r: ModelCallReport) {
-  await withTenant(ctx.db, actor.tenantId, (tx) =>
+  await withTenant(ctx.db, actor, (tx) =>
     tx
       .insertInto('model_run')
       .values({

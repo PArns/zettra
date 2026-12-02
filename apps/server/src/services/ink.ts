@@ -9,7 +9,7 @@ export interface InkPayload {
 
 /** The strokes of one handwriting block, oldest first; undefined when the node does not exist. */
 export async function listInk(ctx: AppContext, actor: Actor, nodeId: string, blockId: string) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const node = await tx.selectFrom('node').select('id').where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst();
     if (!node) return undefined;
     const rows = await tx.selectFrom('ink_stroke').select(['id', 'payload']).where('node_id', '=', nodeId).where('block_id', '=', blockId).orderBy('created_at').orderBy('id').execute();
@@ -19,7 +19,7 @@ export async function listInk(ctx: AppContext, actor: Actor, nodeId: string, blo
 
 /** Adds strokes to a block (the user's own ink: no review state, it is an original). */
 export async function addInk(ctx: AppContext, actor: Actor, nodeId: string, blockId: string, strokes: Array<{ id?: string; payload: InkPayload }>) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const node = await tx.selectFrom('node').select('id').where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst();
     if (!node) return undefined;
     const rows = strokes.map((s) => ({ id: s.id ?? newId(), tenant_id: actor.tenantId, node_id: nodeId, block_id: blockId, payload: json(s.payload) }));
@@ -29,5 +29,5 @@ export async function addInk(ctx: AppContext, actor: Actor, nodeId: string, bloc
 }
 
 export async function deleteInk(ctx: AppContext, actor: Actor, nodeId: string, ids: string[]) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => (await tx.deleteFrom('ink_stroke').where('node_id', '=', nodeId).where('id', 'in', ids).execute()).reduce((n, r) => n + Number(r.numDeletedRows), 0));
+  return withTenant(ctx.db, actor, async (tx) => (await tx.deleteFrom('ink_stroke').where('node_id', '=', nodeId).where('id', 'in', ids).execute()).reduce((n, r) => n + Number(r.numDeletedRows), 0));
 }

@@ -9,7 +9,7 @@ import { syncAccount } from '../src/connectors/sync.js';
 import { FEATURES, saveGroup } from '../src/services/groups.js';
 import { accountUsage } from '../src/services/quota.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { withTenant } from '../src/db/db.js';
+import { withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { setupTestApp } from './helpers.js';
 
@@ -109,7 +109,7 @@ function startFake(): Promise<string> {
 
 async function drain() {
   for (let round = 0; round < 6; round++) {
-    const pending = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('status', '=', 'ingesting').execute());
+    const pending = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('id').where('status', '=', 'ingesting').execute());
     if (!pending.length) return;
     for (const p of pending) await runPipeline(ctx, actor.tenantId, p.id);
   }
@@ -119,10 +119,12 @@ async function drain() {
 async function connect(key: string, email: string, options: Record<string, unknown> = {}) {
   mailbox(key, email);
   const app = createApi(ctx, actor);
-  const start = (await (await app.request('/api/oauth/google/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(options) })).json()) as { url: string };
+  const res = await app.request('/api/oauth/google/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(options) });
+  const cookie = res.headers.get('set-cookie')?.split(';')[0] ?? '';
+  const start = (await res.json()) as { url: string };
   const auth = new URL(start.url);
   challenges.set(`code-${key}`, auth.searchParams.get('code_challenge')!);
-  const cb = await app.request(`/api/oauth/google/callback?code=code-${key}&state=${auth.searchParams.get('state')}`);
+  const cb = await app.request(`/api/oauth/google/callback?code=code-${key}&state=${auth.searchParams.get('state')}`, { headers: { cookie } });
   return { auth, cb };
 }
 
@@ -154,7 +156,7 @@ describe('Google Mail + Calendar', () => {
     expect(acc).toMatchObject({ name: 'Google · anna@gmail.com', domain: 'privat', domainMode: 'always', hasSecret: true });
     const row = await loadAccount(ctx, actor, acc.id);
     expect(row!.secret_ref).not.toContain('rt-anna');
-    expect(ctx.secrets.decrypt(row!.secret_ref!)).toBe('rt-anna');
+    expect(ctx.secrets.decrypt(row!.secret_ref!, `account:${acc.id}`)).toBe('rt-anna');
   });
 
   it('rejects a replayed or unknown state', async () => {
@@ -168,9 +170,9 @@ describe('Google Mail + Calendar', () => {
     expect(r.mail.imported).toBe(2);
     expect(r.calendar.created).toBe(3); // Elternabend once (in two calendars), Daily instance, Zahnarzt; cancelled skipped
     await drain();
-    const mails = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['title', 'props']).where('type', '=', 'email').execute());
+    const mails = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select(['title', 'props']).where('type', '=', 'email').execute());
     expect(mails.find((m) => m.title === 'Sale!')!.props).toMatchObject({ bulk: true });
-    const events = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['title', 'source_ref']).where('type', '=', 'event').execute());
+    const events = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select(['title', 'source_ref']).where('type', '=', 'event').execute());
     expect(events.filter((e) => e.title === 'Elternabend')).toHaveLength(1);
     expect(events.find((e) => e.title === 'Daily')!.source_ref).toMatch(/^standup@acme\.de#/);
   });
@@ -188,7 +190,7 @@ describe('Google Mail + Calendar', () => {
     const box = boxes.anna!;
     box.historyId = 130;
     box.messages.push({ id: 'anna-m4', raw: raw('Ben <ben@acme.de>', 'Über dem Limit', 'anna-4@acme.de'), labels: ['INBOX'], history: 125 });
-    const groupId = (await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('app_user').select('group_id').where('id', '=', actor.userId).executeTakeFirstOrThrow())).group_id;
+    const groupId = (await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('app_user').select('group_id').where('id', '=', actor.userId).executeTakeFirstOrThrow())).group_id;
     const used = (await accountUsage(ctx, actor)).usedDocs;
     await saveGroup(ctx, actor.tenantId, { name: 'Standard', maxBytes: null, maxDocs: used, features: [...FEATURES] }, groupId);
     const acc = (await listAccounts(ctx, actor)).find((a) => a.kind === 'google')!;

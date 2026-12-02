@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../src/api/app.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { newId, withTenant } from '../src/db/db.js';
+import { newId, withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { importantMails, setNodeState } from '../src/services/dashboard.js';
 import { openTasks } from '../src/services/assistant.js';
@@ -19,7 +19,7 @@ const call = (path: string, method: string, body?: unknown) =>
 beforeAll(async () => {
   ({ ctx, actor, close } = await setupTestApp('dashboard'));
   const userId = newId();
-  await withTenant(ctx.db, actor.tenantId, (tx) => tx.insertInto('app_user').values({ id: userId, tenant_id: actor.tenantId, email: 'b@example.org', display_name: 'B' }).execute());
+  await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.insertInto('app_user').values({ id: userId, tenant_id: actor.tenantId, email: 'b@example.org', display_name: 'B' }).execute());
   other = { ...actor, userId };
 });
 afterAll(async () => {
@@ -92,7 +92,7 @@ describe('important mails', () => {
   it('state rows are tenant-isolated by RLS and validated by the API', async () => {
     expect((await call(`/api/nodes/${newId()}/state`, 'PUT', { seen: true })).status).toBe(404);
     expect((await call(`/api/nodes/${plain}/state`, 'PUT', { seen: 'yes' })).status).toBe(400);
-    const foreign = await withTenant(ctx.db, newId(), (tx) => tx.selectFrom('node_user_state').selectAll().execute());
+    const foreign = await withTenant(ctx.db, asSystem(newId()), (tx) => tx.selectFrom('node_user_state').selectAll().execute());
     expect(foreign).toHaveLength(0);
   });
 

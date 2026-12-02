@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../src/api/app.js';
 import { createTenant } from '../src/bootstrap.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { withTenant } from '../src/db/db.js';
+import { withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { ask } from '../src/services/ask.js';
 import { ingest } from '../src/services/ingest.js';
@@ -37,7 +37,7 @@ async function newNote(title?: string, d?: unknown): Promise<string> {
   return ((await r.json()) as { nodeId: string }).nodeId;
 }
 async function mentionEdges(id: string) {
-  return withTenant(ctx.db, actor.tenantId, (tx) =>
+  return withTenant(ctx.db, asSystem(actor.tenantId), (tx) =>
     tx.selectFrom('edge').select(['dst', 'origin', 'review']).where('src', '=', id).where('kind', '=', 'mentions').execute(),
   );
 }
@@ -120,19 +120,19 @@ describe('pages (§16j)', () => {
     await runPipeline(ctx, actor.tenantId, id);
     expect((await search(ctx, actor, { q: 'Kirschlorbeer' })).hits.map((h) => h.node.id)).not.toContain(id);
     expect((await search(ctx, actor, { q: 'Blattwerk' })).hits.map((h) => h.node.id)).toContain(id);
-    const steps = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('extraction').select('input_hash').where('node_id', '=', id).where('step', '=', 'page_text').execute());
+    const steps = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('extraction').select('input_hash').where('node_id', '=', id).where('step', '=', 'page_text').execute());
     expect(steps).toHaveLength(2);
   });
 
   it('a note names companies but never gets an issuer, a sender or a new organisation from them', async () => {
-    const orgs = () => withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('type', '=', 'org').execute());
+    const orgs = () => withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('id').where('type', '=', 'org').execute());
     const before = (await orgs()).length;
     const id = await newNote('Anruf Werkstatt');
     await put(id, doc(para('Stadtwerke Notizhausen GmbH'), para('Anruf mit Autohaus Meier wegen Inspektion. Siehe ', { id, label: 'x' }, ' und [[Rech')), 0);
     await runPipeline(ctx, actor.tenantId, id);
-    const fields = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node_field').select('key').where('node_id', '=', id).execute());
+    const fields = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node_field').select('key').where('node_id', '=', id).execute());
     expect(fields.map((f) => f.key)).not.toContain('issuer');
-    const sender = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('edge').select('id').where('src', '=', id).where('kind', '=', 'sender').execute());
+    const sender = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('edge').select('id').where('src', '=', id).where('kind', '=', 'sender').execute());
     expect(sender).toEqual([]);
     expect((await orgs()).length).toBe(before);
   });
@@ -159,7 +159,7 @@ describe('pages (§16j)', () => {
     const id = await newNote('Steuer');
     await put(id, doc(para('Steuererklärung beim Finanzamt abgeben, Steuerberater anrufen.')), 0);
     await runPipeline(ctx, actor.tenantId, id);
-    const guesses = await withTenant(ctx.db, actor.tenantId, (tx) =>
+    const guesses = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) =>
       tx.selectFrom('edge').select(['id', 'review']).where('src', '=', id).where('kind', 'in', ['about_topic', 'tagged_with']).execute(),
     );
     expect(guesses.length).toBeGreaterThan(0);
@@ -175,7 +175,7 @@ describe('pages (§16j)', () => {
     const id = await newNote('Werkstatt', doc(todo('Reifen bestellen', false), todo('Rückruf Werkstatt', false)));
     const open = async () => ((await (await req('/api/tasks')).json()) as Array<{ title: string; docId: string | null }>).filter((t) => t.docId === id).map((t) => t.title).sort();
     expect(await open()).toEqual(['Reifen bestellen', 'Rückruf Werkstatt']);
-    const edge = await withTenant(ctx.db, actor.tenantId, (tx) =>
+    const edge = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) =>
       tx.selectFrom('edge').innerJoin('node', 'node.id', 'edge.src').select(['edge.origin', 'edge.review']).where('edge.dst', '=', id).where('edge.kind', '=', 'due_for').execute(),
     );
     expect(edge).toEqual([{ origin: 'user', review: 'confirmed' }, { origin: 'user', review: 'confirmed' }]);
@@ -222,7 +222,7 @@ describe('pages (§16j)', () => {
 
   it("a document's page annotates the original: blob unchanged, both texts searchable, re-runs keep user content", async () => {
     const id = await upload('Versicherungsschein Hausrat Police 4711. Beitrag 120,00 € jährlich.', 'hausrat.txt');
-    const node = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['blob_sha256']).where('id', '=', id).executeTakeFirstOrThrow());
+    const node = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select(['blob_sha256']).where('id', '=', id).executeTakeFirstOrThrow());
     const before = createHash('sha256').update(await ctx.blobs.get(node.blob_sha256!)).digest('hex');
 
     const page = (await (await req(`/api/nodes/${id}/page`)).json()) as { version: number; seed?: { text: string; extractionId: string } };
@@ -239,7 +239,7 @@ describe('pages (§16j)', () => {
     expect(await hits('Wiesenthal')).toContain(id);
     expect(await hits('Versicherungsschein')).toContain(id);
 
-    const after = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['title', 'summary', 'blob_sha256']).where('id', '=', id).executeTakeFirstOrThrow());
+    const after = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select(['title', 'summary', 'blob_sha256']).where('id', '=', id).executeTakeFirstOrThrow());
     expect(after).toMatchObject({ title: 'Meine Hausrat', summary: 'Eigene Zusammenfassung', blob_sha256: node.blob_sha256 });
     expect(createHash('sha256').update(await ctx.blobs.get(node.blob_sha256!)).digest('hex')).toBe(before);
     expect(await (await req(`/api/nodes/${id}/page`)).json()).toMatchObject({ version: 1, origin: 'working_copy' });
@@ -269,7 +269,7 @@ describe('pages (§16j)', () => {
     expect((await put(nodeId, doc(para('übernommen')), 1)).status).toBe(404);
     expect(await (await req(`/api/nodes/${nodeId}/page/versions`)).json()).toEqual([]);
     expect((await search(ctx, actor, { q: 'Okapi' })).hits).toHaveLength(0);
-    const raw = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('page_version').select('id').where('node_id', '=', nodeId).execute());
+    const raw = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('page_version').select('id').where('node_id', '=', nodeId).execute());
     expect(raw).toHaveLength(0);
     // Mentioning another tenant's node creates no edge.
     const mine = await newNote('Meins', doc(para({ id: nodeId, label: 'Geheim' })));

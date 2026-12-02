@@ -43,7 +43,7 @@ export async function usageInTx(tx: Tx, userId: string): Promise<QuotaUsage> {
 
 /** The signed-in person's usage and limits, with the warning level per limit. */
 export async function accountUsage(ctx: AppContext, actor: Actor) {
-  const u = actor.userId ? await withTenant(ctx.db, actor.tenantId, (tx) => usageInTx(tx, actor.userId)) : { usedBytes: 0, usedDocs: 0, maxBytes: null, maxDocs: null };
+  const u = actor.userId ? await withTenant(ctx.db, actor, (tx) => usageInTx(tx, actor.userId)) : { usedBytes: 0, usedDocs: 0, maxBytes: null, maxDocs: null };
   return { ...u, levels: { bytes: quotaLevel(u.usedBytes, u.maxBytes), docs: quotaLevel(u.usedDocs, u.maxDocs) } };
 }
 
@@ -53,5 +53,5 @@ export async function accountUsage(ctx: AppContext, actor: Actor) {
  */
 export async function roomFor(ctx: AppContext, actor: Actor): Promise<{ bytes: number | null; docs: number | null }> {
   if (!actor.userId) return { bytes: null, docs: null };
-  return quotaRoom(await withTenant(ctx.db, actor.tenantId, (tx) => usageInTx(tx, actor.userId)));
+  return quotaRoom(await withTenant(ctx.db, actor, (tx) => usageInTx(tx, actor.userId)));
 }

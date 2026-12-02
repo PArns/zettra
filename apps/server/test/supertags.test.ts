@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../src/api/app.js';
 import { createTenant } from '../src/bootstrap.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { withTenant } from '../src/db/db.js';
+import { withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { ingest } from '../src/services/ingest.js';
 import { search } from '../src/services/search.js';
@@ -103,7 +103,7 @@ describe('applying supertags', () => {
     await runPipeline(ctx, actor.tenantId, id, true);
     const keys = (await req('GET', `/api/nodes/${id}/supertags`)).body.map((t: { key: string }) => t.key);
     expect(keys).toEqual(['project']);
-    const edge = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('edge').select('review').where('src', '=', id).where('dst', '=', invoice.id).executeTakeFirstOrThrow());
+    const edge = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('edge').select('review').where('src', '=', id).where('dst', '=', invoice.id).executeTakeFirstOrThrow());
     expect(edge.review).toBe('rejected');
     // explicitly re-applying by the user is allowed (a new decision)
     expect((await req('PUT', `/api/nodes/${id}/supertags/${invoice.id}`)).body.status).toBe('applied');
@@ -111,10 +111,10 @@ describe('applying supertags', () => {
   });
 
   it('node-type supertags are intrinsic and cannot be removed', async () => {
-    const person = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('type', '=', 'person').executeTakeFirst());
+    const person = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('id').where('type', '=', 'person').executeTakeFirst());
     const id =
       person?.id ??
-      (await withTenant(ctx.db, actor.tenantId, async (tx) => {
+      (await withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => {
         const { newId } = await import('../src/db/db.js');
         const nid = newId();
         await tx.insertInto('node').values({ id: nid, tenant_id: actor.tenantId, space_id: actor.spaceId, owner_id: actor.userId, type: 'person', title: 'Anna Berg', source: 'user', status: 'ready', props: '{}' }).execute();
@@ -139,7 +139,7 @@ describe('supertag fields', () => {
     const v = Object.fromEntries(inv.fields.map((f) => [f.key, f.value]));
     expect(v.amount_gross).toMatchObject({ value: 101.5, origin: 'user', review: 'corrected' });
     expect(v.iban).toBeNull();
-    const feedback = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('feedback').select('previous').where('target_id', '=', v.amount_gross!.fieldId).executeTakeFirstOrThrow());
+    const feedback = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('feedback').select('previous').where('target_id', '=', v.amount_gross!.fieldId).executeTakeFirstOrThrow());
     expect(Number((feedback.previous as { num: string }).num)).toBe(99);
   });
 
@@ -148,7 +148,7 @@ describe('supertag fields', () => {
     const defs = await listSupertags(ctx, actor, 'de');
     const project = defs.find((d) => d.key === 'project')!;
     await req('PUT', `/api/nodes/${id}/supertags/${project.id}`);
-    const org = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['id', 'title']).where('type', '=', 'org').executeTakeFirstOrThrow());
+    const org = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select(['id', 'title']).where('type', '=', 'org').executeTakeFirstOrThrow());
     expect((await req('PUT', `/api/nodes/${id}/fields/owner`, { value: { id: org.id } })).status).toBe(200);
     expect((await req('PUT', `/api/nodes/${id}/fields/status`, { value: 'aktiv' })).status).toBe(200);
     expect((await req('PUT', `/api/nodes/${id}/fields/status`, { value: 'unsinn' })).status).toBe(400);

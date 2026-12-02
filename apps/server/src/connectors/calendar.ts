@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { parseIcs, type CalendarEvent } from '@zettra/core';
 import { sql } from 'kysely';
 import { createDAVClient } from 'tsdav';
+import { safeFetch } from '../security/net-guard.js';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant } from '../db/db.js';
 import { caldavConfig, icsConfig, saveSyncState, type AccountRow } from './accounts.js';
@@ -33,7 +34,7 @@ export async function upsertEvents(
   events: CalendarEvent[],
   opts: { source: string; accountId?: string; snapshot?: { from: Date; to: Date }; derivedFrom?: string },
 ): Promise<UpsertResult> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const res: UpsertResult = { created: 0, updated: 0, removed: 0, ids: [] };
     // A calendar sync adopts events that were first known from an e-mail invitation.
     const adopt = opts.source.startsWith('cal:');
@@ -151,7 +152,7 @@ export async function upsertEvents(
 
 async function fetchIcs(url: string): Promise<string> {
   const target = url.replace(/^webcal:/i, 'https:');
-  const res = await fetch(target, { headers: { accept: 'text/calendar, */*' }, signal: AbortSignal.timeout(60_000), redirect: 'follow' });
+  const res = await safeFetch(target, { headers: { accept: 'text/calendar, */*' }, signal: AbortSignal.timeout(60_000) });
   if (!res.ok) throw new Error(`calendar feed HTTP ${res.status}`);
   const text = await res.text();
   if (!/BEGIN:VCALENDAR/i.test(text)) throw new Error('response is not an iCalendar feed');
@@ -171,9 +172,10 @@ export async function syncCalendar(ctx: AppContext, actor: Actor, account: Accou
     if (!account.secret_ref) throw new Error('no password stored for this account');
     const client = await createDAVClient({
       serverUrl: cfg.serverUrl,
-      credentials: { username: cfg.user, password: ctx.secrets.decrypt(account.secret_ref) },
+      credentials: { username: cfg.user, password: ctx.secrets.decrypt(account.secret_ref, `account:${account.id}`) },
       authMethod: 'Basic',
       defaultAccountType: 'caldav',
+      fetch: safeFetch,
     });
     for (const calendar of await client.fetchCalendars()) {
       const objects = await client.fetchCalendarObjects({
@@ -192,7 +194,7 @@ export async function syncCalendar(ctx: AppContext, actor: Actor, account: Accou
 
 /** Upcoming (and running) events for the Zia feed. */
 export async function upcomingEvents(ctx: AppContext, actor: Actor, days = 7, domainSql?: (alias: string) => ReturnType<typeof sql<boolean>>) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) =>
+  return withTenant(ctx.db, actor, async (tx) =>
     (
       await sql<{ id: string; title: string | null; start: string; end: string; all_day: boolean; location: string | null; notes: number; attendees: number }>`
         select n.id, n.title, n.props->>'start' as start, n.props->>'end' as end, coalesce((n.props->>'allDay')::boolean, false) as all_day,

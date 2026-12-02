@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { ClaudeClient } from '../ai/claude.js';
 import { createTenant, tenantActor } from '../bootstrap.js';
 import type { AppContext } from '../context.js';
-import { withTenant } from '../db/db.js';
+import { withTenant, asSystem } from '../db/db.js';
 import { CLOUD_MODELS, costUsd } from '../services/platform.js';
 import { createInvite, createReset, type SessionUser } from '../services/auth.js';
 import { seedDemo } from '../services/demo.js';
@@ -51,7 +51,7 @@ export function createAdminApi(ctx: AppContext): Hono<{ Variables: { user?: Sess
     const tenants = await ctx.db.selectFrom('tenant').select(['id', 'name', 'plan', 'created_at', 'timezone']).orderBy('created_at').execute();
     const rows = [];
     for (const t of tenants) {
-      const stats = await withTenant(ctx.db, t.id, async (tx) => {
+      const stats = await withTenant(ctx.db, asSystem(t.id), async (tx) => {
         const counts = await sql<{ type: string; n: number }>`select type, count(*)::int as n from node where deleted_at is null group by type`.execute(tx);
         const misc = await sql<{ users: number; accounts: number; storage: string | null; failed: number; quarantined: number }>`
           select (select count(*)::int from app_user) as users,
@@ -184,11 +184,11 @@ export function createAdminApi(ctx: AppContext): Hono<{ Variables: { user?: Sess
   /** Locked-out owner: a one-time reset link for the tenant's first owner (operator action). */
   app.post('/tenants/:id/owner-reset', async (c) => {
     const tenantId = c.req.param('id');
-    const ownerRow = await withTenant(ctx.db, tenantId, (tx) =>
+    const ownerRow = await withTenant(ctx.db, asSystem(tenantId), (tx) =>
       tx.selectFrom('app_user').select('id').where('role', '=', 'owner').orderBy('created_at').limit(1).executeTakeFirst(),
     ).catch(() => undefined);
     const r = ownerRow ? await createReset(ctx, tenantId, ownerRow.id) : undefined;
-    if (!r) return c.json({ error: 'no owner with a login in this tenant' }, 404);
+    if (!r || r === 'forbidden') return c.json({ error: 'no owner with a login in this tenant' }, 404);
     return c.json({ link: `${baseUrl(c)}/accept#token=${r.token}`, expiresAt: r.expiresAt }, 201);
   });
 

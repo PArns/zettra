@@ -47,6 +47,7 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { pageDoc, registerPageRoutes } from './pages.js';
 import { savePage } from '../services/pages.js';
+import { forwardedClient, limitBodies, securityHeaders } from './http-guards.js';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
@@ -115,6 +116,7 @@ import {
 import { attention, brief, reminderPrefs, setReminderPrefs, cancellationDraft, contracts, createTask, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../services/assistant.js';
 
 const uuid = z.string().uuid();
+const OAUTH_COOKIE = 'zettra_oauth';
 
 /** Routes behind a group feature (services/groups.ts); one table instead of a check per handler. */
 const FEATURE_GATES: Array<[RegExp, Feature]> = [
@@ -136,7 +138,7 @@ const loc = (c: { req: { header: (name: string) => string | undefined }; get?: (
 
 class HttpError extends Error {
   constructor(
-    readonly status: 400 | 403 | 404 | 413,
+    readonly status: 400 | 403 | 404 | 409 | 413,
     message: string,
   ) {
     super(message);
@@ -192,12 +194,10 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   const secureCookie = (c: { req: { url: string; header: (n: string) => string | undefined } }) =>
     c.req.url.startsWith('https:') || c.req.header('x-forwarded-proto') === 'https' || (ctx.config.PUBLIC_URL ?? '').startsWith('https:');
   const clientIp = (c: Parameters<typeof getConnInfo>[0]) => {
-    // Behind a reverse proxy every request comes from the proxy; with TRUST_PROXY its
-    // X-Forwarded-For names the real client (the proxy must set it, not pass it through).
-    if (ctx.config.TRUST_PROXY) {
-      const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
-      if (forwarded) return forwarded;
-    }
+    // Behind reverse proxies every request comes from the proxy; the entry our own proxy
+    // appended to X-Forwarded-For names the client (left-most entries are client-chosen).
+    const forwarded = forwardedClient(c.req.header('x-forwarded-for'), ctx.config.TRUST_PROXY_HOPS ?? (ctx.config.TRUST_PROXY ? 1 : 0));
+    if (forwarded) return forwarded;
     try {
       return getConnInfo(c).remote.address ?? 'unknown';
     } catch {
@@ -205,8 +205,13 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     }
   };
 
+  app.use('*', securityHeaders(secureCookie));
+  app.use('*', limitBodies(ctx.config));
+
   app.onError((err, c) => {
     if (err instanceof HttpError || err instanceof SupertagError) return c.json({ error: err.message }, err.status);
+    // A body that is not JSON (or not a form) is the client's mistake: 400, nothing logged.
+    if (err instanceof SyntaxError) return c.json({ error: 'invalid request body' }, 400);
     const breach = quotaError(err);
     if (breach) return c.json({ error: 'quota_exceeded', code: 'quota_exceeded', ...breach }, breach.limit === 'bytes' ? 413 : 409);
     if (err instanceof FeatureDisabled) return c.json({ error: 'feature_disabled', code: 'feature_disabled', feature: err.feature }, 403);
@@ -348,6 +353,19 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return user;
   };
 
+  /** Tenant-wide settings and other people's files: owners (and super admins); everyone without login. */
+  const isAdmin = (c: { get: (k: 'user') => SessionUser | undefined }) => !authOn || c.get('user')?.role === 'owner' || !!c.get('user')?.superadmin;
+  const admin = (c: { get: (k: 'user') => SessionUser | undefined }) => {
+    if (!isAdmin(c)) throw new HttpError(403, 'only an owner can change this');
+  };
+  /** A file's own person or an owner may change its processing; the node must exist. */
+  const ownFileOrAdmin = async (c: { get: (k: 'user') => SessionUser | undefined }, id: string) => {
+    const node = await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select(['owner_id', 'security']).where('id', '=', id).executeTakeFirst());
+    if (!node) throw new HttpError(404, 'node not found');
+    if (node.owner_id && node.owner_id !== actor.userId && !isAdmin(c)) throw new HttpError(403, 'only its owner or an owner of the account can change this file');
+    return node;
+  };
+
   app.get('/api/account/people', async (c) => c.json(await listPeople(ctx, owner(c).actor)));
   app.get('/api/account/groups', async (c) => c.json(await groupNames(ctx, owner(c).actor)));
   // Personal MCP tokens (gated by the `mcp` feature above): an agent acts as exactly this person.
@@ -370,7 +388,8 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
   app.post('/api/account/users/:id/reset', async (c) => {
     const user = owner(c);
-    const r = await createReset(ctx, user.actor.tenantId, parse(uuid, c.req.param('id')), user.actor.userId);
+    const r = await createReset(ctx, user.actor.tenantId, parse(uuid, c.req.param('id')), user.actor.userId, { userId: user.actor.userId, superadmin: user.superadmin });
+    if (r === 'forbidden') throw new HttpError(403, 'only a super admin can reset an owner or super admin');
     if (!r) throw new HttpError(404, 'user not found');
     return c.json({ link: linkUrl(c, r.token), expiresAt: r.expiresAt }, 201);
   });
@@ -403,7 +422,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
 
   app.get('/api/health', async (c) => {
-    await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').limit(1).execute());
+    await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select('id').limit(1).execute());
     return c.json({ ok: true, role: ctx.config.ROLE });
   });
 
@@ -425,7 +444,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
 
   // ---- Zia ------------------------------------------------------------------------------
   const domainOf = async (key: string | undefined) =>
-    key && key !== 'all' ? withTenant(ctx.db, actor.tenantId, (tx) => domainIdForKey(tx, key)) : undefined;
+    key && key !== 'all' ? withTenant(ctx.db, actor, (tx) => domainIdForKey(tx, key)) : undefined;
 
   app.post('/api/ask', async (c) => {
     const input = parse(z.object({ question: z.string().min(2).max(1000), domain: z.string().max(60).optional() }), await c.req.json());
@@ -528,7 +547,10 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       await c.req.json(),
     );
     try {
-      return c.json({ url: startGoogleAuth(ctx, actor, input) });
+      const { url, state } = startGoogleAuth(ctx, actor, input);
+      // The state is bound to this browser: the callback must come back with this cookie.
+      setCookie(c, OAUTH_COOKIE, state, { httpOnly: true, sameSite: 'Lax', secure: secureCookie(c), path: '/api/oauth/google', maxAge: 600 });
+      return c.json({ url });
     } catch (err) {
       throw new HttpError(400, (err as Error).message);
     }
@@ -536,8 +558,12 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   app.get('/api/oauth/google/callback', async (c) => {
     const error = c.req.query('error');
     if (error) return c.redirect(`/connections?google=error&message=${encodeURIComponent(error)}`);
+    const state = c.req.query('state') ?? '';
+    const bound = getCookie(c, OAUTH_COOKIE) ?? '';
+    deleteCookie(c, OAUTH_COOKIE, { path: '/api/oauth/google' });
     try {
-      const r = await completeGoogleAuth(ctx, c.req.query('code') ?? '', c.req.query('state') ?? '');
+      if (!state || bound.length !== state.length || !timingSafeEqual(Buffer.from(bound), Buffer.from(state))) throw new Error('Anmeldung gehört zu einer anderen Sitzung – bitte erneut verbinden');
+      const r = await completeGoogleAuth(ctx, c.req.query('code') ?? '', state, actor);
       await enqueueSync(ctx, r.actor, r.accountId);
       return c.redirect('/connections?google=connected');
     } catch (err) {
@@ -554,6 +580,12 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const user = c.get('user');
     if (!authOn || !user) return { admin: true, superadmin: true }; // single user without login
     return { admin: user.role === 'owner' || user.superadmin, superadmin: user.superadmin };
+  };
+  /** A tenant-shared account is everyone's: only an owner deletes it (unsharing: see updateAccount). */
+  const sharedAccountGuard = async (c: { get: (k: 'user') => SessionUser | undefined }, id: string) => {
+    const account = await loadAccount(ctx, actor, id);
+    if (!account) throw new HttpError(404, 'account not found');
+    if (account.owner_id === null && !isAdmin(c)) throw new HttpError(403, 'only an owner can delete a shared account');
   };
   app.patch('/api/accounts/:id', async (c) => {
     const id = parse(uuid, c.req.param('id'));
@@ -586,6 +618,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({ ok: true, reclassified });
   });
   app.delete('/api/accounts/:id', async (c) => {
+    await sharedAccountGuard(c, parse(uuid, c.req.param('id')));
     if (!(await deleteAccount(ctx, actor, parse(uuid, c.req.param('id'))))) throw new HttpError(404, 'account not found');
     return c.json({ ok: true });
   });
@@ -619,7 +652,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   app.post('/api/events/:id/note', async (c) => {
     const id = parse(uuid, c.req.param('id'));
     const input = parse(z.object({ text: z.string().min(1).max(200_000), title: z.string().max(300).optional() }), await c.req.json());
-    const event = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['title']).where('id', '=', id).where('type', '=', 'event').executeTakeFirst());
+    const event = await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select(['title']).where('id', '=', id).where('type', '=', 'event').executeTakeFirst());
     if (!event) throw new HttpError(404, 'event not found');
     const r = await ingest(ctx, actor, {
       bytes: new TextEncoder().encode(input.text),
@@ -640,18 +673,24 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
   app.get('/api/domains/suggestions', async (c) => c.json(await learningSuggestions(ctx, actor)));
   app.post('/api/domains/choose', async (c) => {
+    admin(c);
     const input = parse(z.object({ keys: z.array(z.string().max(60)).max(20), newTitles: z.array(z.string().min(1).max(40)).max(10).default([]) }), await c.req.json());
     return c.json(await chooseDomains(ctx, actor, input.keys, input.newTitles));
   });
   app.post('/api/domains/learn', async (c) => {
+    admin(c);
     const input = parse(
       z.object({ assignments: z.array(z.object({ kind: z.enum(['email_domain', 'org', 'person', 'tag']), ref: z.string().max(200), domain: z.string().max(60) })).max(500) }),
       await c.req.json(),
     );
     return c.json(await applyLearning(ctx, actor, input.assignments));
   });
-  app.post('/api/domains/reclassify', async (c) => c.json(await reclassifyAll(ctx, actor)));
+  app.post('/api/domains/reclassify', async (c) => {
+    admin(c);
+    return c.json(await reclassifyAll(ctx, actor));
+  });
   app.patch('/api/domains/:key/rules', async (c) => {
+    admin(c);
     const rules = parse(
       z.object({ emailDomains: z.array(z.string().max(200)).max(200).optional(), keywords: z.array(z.string().max(100)).max(200).optional(), entities: z.array(uuid).max(500).optional() }),
       await c.req.json(),
@@ -722,7 +761,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       { linkTo: field('linkTo'), linkKind: field('linkKind'), domain: field('domain'), tag: field('tag') },
     );
     if (target.linkTo) {
-      const exists = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('id', '=', target.linkTo!).where('deleted_at', 'is', null).executeTakeFirst());
+      const exists = await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select('id').where('id', '=', target.linkTo!).where('deleted_at', 'is', null).executeTakeFirst());
       if (!exists) throw new HttpError(404, 'linkTo node not found');
     }
     const max = ctx.config.MAX_UPLOAD_MB * 1024 * 1024;
@@ -834,7 +873,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   /** Counts for the inbox class filter (one grouped query over the typed columns). */
   app.get('/api/nodes/counts', async (c) => {
     const types = (c.req.query('type') ?? 'document,note,email').split(',').filter(Boolean);
-    const row = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+    const row = await withTenant(ctx.db, actor, async (tx) =>
       (
         await sql<{ all: number; normal: number; bulk: number; spam: number; quarantined: number }>`
           select count(*) filter (where mail_class is distinct from 'spam')::int as all,
@@ -850,7 +889,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
 
   /** The live card of a node embedded in a note: title, type, typed facts, thumbnail flag, excerpt. */
   app.get('/api/nodes/:id/card', async (c) => {
-    const card = await withTenant(ctx.db, actor.tenantId, (tx) => nodeCard(tx, parse(uuid, c.req.param('id'))));
+    const card = await withTenant(ctx.db, actor, (tx) => nodeCard(tx, parse(uuid, c.req.param('id'))));
     if (!card) throw new HttpError(404, 'node not found');
     return c.json(card);
   });
@@ -893,13 +932,15 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
 
   app.post('/api/nodes/:id/reprocess', async (c) => {
     const id = parse(uuid, c.req.param('id'));
+    // A blocked file is re-checked through the quarantine (rescan), with its rules — never here.
+    if ((await ownFileOrAdmin(c, id)).security === 'quarantined') throw new HttpError(409, 'file is quarantined — use the quarantine rescan');
     await reprocess(ctx, actor, id);
     return c.json({ ok: true }, 202);
   });
 
   app.get('/api/nodes/:id/file', async (c) => {
     const id = parse(uuid, c.req.param('id'));
-    const node = await withTenant(ctx.db, actor.tenantId, (tx) =>
+    const node = await withTenant(ctx.db, actor, (tx) =>
       tx.selectFrom('node').select(['blob_sha256', 'mime', 'original_name', 'security']).where('id', '=', id).executeTakeFirst(),
     );
     if (!node?.blob_sha256) throw new HttpError(404, 'no file');
@@ -948,7 +989,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
   app.delete('/api/senders/:id/mail-rule', async (c) => {
     const id = parse(uuid, c.req.param('id'));
-    await withTenant(ctx.db, actor.tenantId, (tx) => tx.updateTable('node').set({ props: sql`props - 'mailClass'` }).where('id', '=', id).where('type', '=', 'person').execute());
+    await withTenant(ctx.db, actor, (tx) => tx.updateTable('node').set({ props: sql`props - 'mailClass'` }).where('id', '=', id).where('type', '=', 'person').execute());
     return c.json({ ok: true });
   });
 
@@ -956,7 +997,8 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   app.post('/api/nodes/:id/security', async (c) => {
     const id = parse(uuid, c.req.param('id'));
     const input = parse(z.object({ action: z.enum(['release', 'quarantine']) }), await c.req.json());
-    const ok = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    await ownFileOrAdmin(c, id);
+    const ok = await withTenant(ctx.db, actor, async (tx) => {
       const node = await tx.selectFrom('node').select(['security', 'blob_sha256', 'props']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
       if (!node?.blob_sha256) return false;
       // Releasing a blocked file is an admin decision (a scanner hit: super admin), see quarantine.ts.
@@ -1003,7 +1045,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const input = parse(z.object({ src: uuid, dst: uuid, kind: z.enum(EDGE_KINDS) }), await c.req.json());
     const id = await addEdge(ctx, actor, input.src, input.dst, input.kind);
     // A link the user draws can join two matters into one case.
-    if ((CASE_EDGES as readonly string[]).includes(input.kind)) await withTenant(ctx.db, actor.tenantId, (tx) => assignCases(tx, actor, input.src));
+    if ((CASE_EDGES as readonly string[]).includes(input.kind)) await withTenant(ctx.db, actor, (tx) => assignCases(tx, actor, input.src));
     return c.json({ id }, 201);
   });
 
@@ -1054,7 +1096,10 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const input = parse(z.object({ title: z.string().min(1).max(200), nodeIds: z.array(uuid).max(200).default([]) }), await c.req.json());
     return c.json({ id: await createCase(ctx, actor, input.title, input.nodeIds) }, 201);
   });
-  app.post('/api/cases/rebuild', async (c) => c.json({ cases: await rebuildCases(ctx, actor) }));
+  app.post('/api/cases/rebuild', async (c) => {
+    admin(c);
+    return c.json({ cases: await rebuildCases(ctx, actor) });
+  });
   // Suggestions (nothing is written until the user accepts).
   app.get('/api/cases/suggest', async (c) => {
     const q = parse(z.object({ title: z.string().min(2).max(200) }), c.req.query());
@@ -1122,6 +1167,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({ ok: true });
   });
   app.delete('/api/supertags/:id', async (c) => {
+    admin(c);
     await deleteSupertag(ctx, actor, parse(uuid, c.req.param('id')));
     return c.json({ ok: true });
   });
@@ -1349,21 +1395,23 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   app.delete('/api/people/:id/voiceprint', async (c) => c.json({ deleted: await deleteVoiceprint(ctx, actor, parse(uuid, c.req.param('id'))) }));
   app.get('/api/settings/meetings', async (c) => c.json(await meetingSettings(ctx, actor)));
   app.put('/api/settings/meetings', async (c) => {
+    admin(c);
     const input = parse(z.object({ speakerRecognition: z.boolean() }), await c.req.json());
     await setSpeakerRecognition(ctx, actor, input.speakerRecognition);
     return c.json(await meetingSettings(ctx, actor));
   });
 
   // ---- Debug -----------------------------------------------------------------------------
-  app.get('/api/debug/jobs', async (c) => c.json(await recentJobs(ctx, actor)));
+  // Debug views list the whole tenant's jobs and model runs: owners only.
+  app.get('/api/debug/jobs', async (c) => {
+    admin(c);
+    return c.json(await recentJobs(ctx, actor));
+  });
 
-  app.get('/api/debug/model-runs', async (c) =>
-    c.json(
-      await withTenant(ctx.db, actor.tenantId, (tx) =>
-        tx.selectFrom('model_run').selectAll().orderBy('created_at', 'desc').limit(100).execute(),
-      ),
-    ),
-  );
+  app.get('/api/debug/model-runs', async (c) => {
+    admin(c);
+    return c.json(await withTenant(ctx.db, actor, (tx) => tx.selectFrom('model_run').selectAll().orderBy('created_at', 'desc').limit(100).execute()));
+  });
 
   return app;
 }

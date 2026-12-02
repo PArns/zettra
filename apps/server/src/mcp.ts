@@ -68,7 +68,7 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
     });
   }) as typeof server.registerTool;
   const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] });
-  const domainId = (key?: string) => (key ? withTenant(ctx.db, actor.tenantId, (tx) => domainIdForKey(tx, key)) : Promise.resolve(undefined));
+  const domainId = (key?: string) => (key ? withTenant(ctx.db, actor, (tx) => domainIdForKey(tx, key)) : Promise.resolve(undefined));
   const domainArg = z.string().optional().describe('Optional life domain key, e.g. "privat", "arbeit", "verein"');
 
   tool(
@@ -183,12 +183,12 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
     'complete_task',
     {
       title: 'Complete a task',
-      description: 'Mark a task as done (or not needed).',
+      description: 'Mark a task as done (or not needed). Only tasks an agent created (create_task) can be changed; the user decides on their own tasks and on Zia’s.',
       inputSchema: { id: z.string().uuid(), notNeeded: z.boolean().optional() },
     },
     async ({ id, notNeeded }) => {
-      const ok = await updateTask(ctx, actor, id, notNeeded ? { dismissed: true } : { done: true });
-      return ok ? text('ok') : { ...text('task not found'), isError: true };
+      const ok = await updateTask(ctx, actor, id, notNeeded ? { dismissed: true } : { done: true }, { agent: true });
+      return ok ? text('ok') : { ...text('task not found or not created by an agent'), isError: true };
     },
   );
 
@@ -234,7 +234,7 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
     },
     async ({ src, dst, kind, reason, confidence, agent }) => {
       if (src === dst) return { ...text('src and dst must differ'), isError: true };
-      const result = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+      const result = await withTenant(ctx.db, actor, async (tx) => {
         const existing = await tx.selectFrom('edge').select(['id', 'review']).where('src', '=', src).where('dst', '=', dst).where('kind', '=', kind).executeTakeFirst();
         if (existing?.review === 'rejected') return 'the user rejected this connection before — not re-created';
         if (existing) return 'connection already exists';
@@ -257,7 +257,7 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
     },
     async ({ id, tag, reason, agent }) => {
       const name = tag.trim().toLowerCase();
-      const result = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+      const result = await withTenant(ctx.db, actor, async (tx) => {
         let tagId = (
           await tx.selectFrom('node').select('id').where('type', '=', 'tag').where(sql<boolean>`lower(title) = ${name}`).where('deleted_at', 'is', null).executeTakeFirst()
         )?.id;
@@ -380,7 +380,7 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
       const start = from ?? new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10);
       const end = to ?? new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
       const kinds = types?.length ? types : ['document', 'email', 'note', 'event', 'transcript'];
-      const rows = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+      const rows = await withTenant(ctx.db, actor, async (tx) =>
         (
           await sql<{ id: string; type: string; title: string | null; occurred_at: Date; summary: string | null }>`
             select n.id, n.type, n.title, n.occurred_at, n.summary
@@ -485,7 +485,7 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
       inputSchema: { eventId: z.string().uuid(), text: z.string().min(1).max(200_000), title: z.string().max(300).optional(), agent: z.string().max(60).optional() },
     },
     async ({ eventId, text: body, title, agent }) => {
-      const ev = await withTenant(ctx.db, actor.tenantId, (tx) =>
+      const ev = await withTenant(ctx.db, actor, (tx) =>
         tx.selectFrom('node').select(['id', 'title']).where('id', '=', eventId).where('type', '=', 'event').where('deleted_at', 'is', null).executeTakeFirst(),
       );
       if (!ev) return { ...text('event not found'), isError: true };
@@ -525,7 +525,7 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
     'update_task',
     {
       title: 'Update a task',
-      description: 'Mark done / re-open, dismiss as not needed, snooze by N days, or rename a task.',
+      description: 'Mark done / re-open, dismiss as not needed, snooze by N days, or rename a task. Only tasks an agent created (create_task); the user decides on their own tasks and on Zia’s.',
       inputSchema: {
         id: z.string().uuid(),
         done: z.boolean().optional(),
@@ -537,7 +537,7 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
     async ({ id, done, dismissed, snoozeDays, title }) => {
       const patch = { ...(done !== undefined ? { done } : {}), ...(dismissed ? { dismissed } : {}), ...(snoozeDays ? { snoozeDays } : {}), ...(title ? { title } : {}) };
       if (!Object.keys(patch).length) return { ...text('nothing to change'), isError: true };
-      return (await updateTask(ctx, actor, id, patch)) ? text('ok') : { ...text('task not found'), isError: true };
+      return (await updateTask(ctx, actor, id, patch, { agent: true })) ? text('ok') : { ...text('task not found or not created by an agent'), isError: true };
     },
   );
 
@@ -562,7 +562,7 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
     async ({ id, key, text: valueText, number, date, reason, confidence, agent }) => {
       const given = [valueText, number, date].filter((v) => v !== undefined).length;
       if (given !== 1) return { ...text('give exactly one of text, number, date'), isError: true };
-      const result = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+      const result = await withTenant(ctx.db, actor, async (tx) => {
         const node = await tx.selectFrom('node').select('id').where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
         if (!node) return undefined;
         const existing = await tx.selectFrom('node_field').select(['value_text', 'value_num', 'value_date', 'review', 'origin']).where('node_id', '=', id).where('key', '=', key).execute();

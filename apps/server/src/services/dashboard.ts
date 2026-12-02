@@ -9,7 +9,7 @@ import { reviewCounts } from './nodes.js';
 /** Everything the Zia start page needs in one round trip. */
 export async function dashboard(ctx: AppContext, actor: Actor) {
   const withActions = await can(ctx, actor, 'meetings');
-  const data = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+  const data = await withTenant(ctx.db, actor, async (tx) => {
     const user = await tx.selectFrom('app_user').select(['display_name']).where('id', '=', actor.userId).executeTakeFirst();
 
     const counts = await sql<{ type: string; count: number }>`
@@ -122,7 +122,7 @@ const MAIL_WINDOW_DAYS = 14;
  * user read stays for a day without its unread dot, then leaves; "done" removes it at once.
  */
 export async function importantMails(ctx: AppContext, actor: Actor, domainId?: string, limit = 8): Promise<{ items: ImportantMail[]; total: number; unread: number }> {
-  const rows = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+  const rows = await withTenant(ctx.db, actor, async (tx) =>
     (
       await sql<{
         id: string; title: string | null; at: Date; seen_at: Date | null; body: string;
@@ -204,7 +204,7 @@ export async function importantMails(ctx: AppContext, actor: Actor, domainId?: s
 
 /** Marks a node seen / done for this user only (null-able toggles); false if the node is not visible. */
 export async function setNodeState(ctx: AppContext, actor: Actor, nodeId: string, patch: { seen?: boolean; done?: boolean; pinned?: boolean }): Promise<boolean> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const node = await tx.selectFrom('node').select('id').where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst();
     if (!node) return false;
     const now = new Date();
@@ -234,13 +234,13 @@ export interface DashboardLayout {
 }
 
 export async function getLayout(ctx: AppContext, actor: Actor): Promise<DashboardLayout | null> {
-  const row = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('app_user').select('dashboard').where('id', '=', actor.userId).executeTakeFirst());
+  const row = await withTenant(ctx.db, actor, (tx) => tx.selectFrom('app_user').select('dashboard').where('id', '=', actor.userId).executeTakeFirst());
   return (row?.dashboard as DashboardLayout | null) ?? null;
 }
 
 /** null resets to the default layout. */
 export async function setLayout(ctx: AppContext, actor: Actor, layout: DashboardLayout | null): Promise<void> {
-  await withTenant(ctx.db, actor.tenantId, (tx) =>
+  await withTenant(ctx.db, actor, (tx) =>
     tx.updateTable('app_user').set({ dashboard: layout ? json(layout) : null }).where('id', '=', actor.userId).execute(),
   );
 }

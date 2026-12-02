@@ -68,7 +68,7 @@ const day = (d: Date) => d.toISOString().slice(0, 10);
  */
 export async function calendarView(ctx: AppContext, actor: Actor, from: string, to: string, domainId?: string, locale: Locale = 'de'): Promise<CalendarView> {
   const inDomain = (alias: string) => (domainId ? inDomainSql(alias, domainId) : sql<boolean>`true`);
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const events = await sql<{
       id: string; title: string | null; start: string | null; end: string | null; all_day: boolean; location: string | null;
       occurred_at: Date; account_id: string | null; account_name: string | null; notes: number;

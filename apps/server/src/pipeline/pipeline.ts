@@ -16,7 +16,7 @@ import {
 } from '@zettra/core';
 import type { ModelCallReport, PrivacyPolicy } from '../ai/model-router.js';
 import type { Actor, AppContext } from '../context.js';
-import { json, newId, vectorLiteral, withTenant, type Tx } from '../db/db.js';
+import { json, newId, vectorLiteral, withTenant, asSystem, type Tx } from '../db/db.js';
 import { sha256Hex } from '../blob/blob-store.js';
 import { ingestInTx, type IngestInput } from '../services/ingest.js';
 import { quotaError, roomFor } from '../services/quota.js';
@@ -71,7 +71,7 @@ export async function runPipeline(ctx: AppContext, tenantId: string, nodeId: str
     const message = (err as Error).message.slice(0, 1000);
     // Waiting for the scanner is not a failure: the node stays queued and the job retries.
     const status = err instanceof ScannerUnavailable ? 'scanning' : 'failed';
-    await withTenant(ctx.db, tenantId, (tx) =>
+    await withTenant(ctx.db, asSystem(tenantId), (tx) =>
       tx.updateTable('node').set({ status, error: message, updated_at: new Date() }).where('id', '=', nodeId).execute(),
     );
     throw err;
@@ -79,7 +79,7 @@ export async function runPipeline(ctx: AppContext, tenantId: string, nodeId: str
 }
 
 async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force: boolean, outcome: PipelineOutcome): Promise<void> {
-  const node = await withTenant(ctx.db, tenantId, (tx) =>
+  const node = await withTenant(ctx.db, asSystem(tenantId), (tx) =>
     tx.selectFrom('node').selectAll().where('id', '=', nodeId).executeTakeFirst(),
   );
   if (!node) throw new Error(`node ${nodeId} not found`);
@@ -114,7 +114,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
     // An e-mail's text stays readable (its attachments are gated as their own nodes); every other
     // quarantined file is never parsed.
     if (sec.verdict === 'quarantined' && !released && ident.kind !== 'email') {
-      await withTenant(ctx.db, tenantId, async (tx) => {
+      await withTenant(ctx.db, asSystem(tenantId), async (tx) => {
         await tx.updateTable('node').set({ status: 'quarantined', content_kind: ident.kind, updated_at: new Date() }).where('id', '=', nodeId).execute();
         await leaveCases(tx, actor, nodeId);
       });
@@ -123,7 +123,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
     const inputHash = hash(node.blob_sha256, ctx.router.describe('ocr').model ?? '', ctx.router.describe('asr').model ?? '');
     const previous = force
       ? undefined
-      : await withTenant(ctx.db, tenantId, (tx) =>
+      : await withTenant(ctx.db, asSystem(tenantId), (tx) =>
           tx
             .selectFrom('extraction')
             .select(['id', 'output', 'status'])
@@ -145,7 +145,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
     } else {
       extract = await extractContent(bytes, ident, node.original_name ?? undefined, { router: ctx.router, policy, report });
       pages = extract.pages;
-      extractionId = await withTenant(ctx.db, tenantId, async (tx) => {
+      extractionId = await withTenant(ctx.db, asSystem(tenantId), async (tx) => {
         await tx
           .updateTable('node')
           .set({ mime: ident.mime ?? null, content_kind: ident.kind, type: ident.kind === 'email' ? 'email' : node.type })
@@ -174,7 +174,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
   const meeting = node.props as MeetingRecordingProps & { meetingNote?: boolean };
   if (meeting.meeting && node.blob_sha256 && extractionId) {
     const out = (extract?.output ??
-      (await withTenant(ctx.db, tenantId, (tx) => tx.selectFrom('extraction').select('output').where('id', '=', extractionId!).executeTakeFirst()))?.output) as
+      (await withTenant(ctx.db, asSystem(tenantId), (tx) => tx.selectFrom('extraction').select('output').where('id', '=', extractionId!).executeTakeFirst()))?.output) as
       | { segments?: Array<{ start: number; end: number; text: string }> }
       | undefined;
     if (out?.segments?.length) {
@@ -189,15 +189,15 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
       }
     }
   }
-  if (meeting.meetingNote && !node.blob_sha256) pages = [{ text: await withTenant(ctx.db, tenantId, (tx) => meetingNoteText(tx, nodeId)) }];
+  if (meeting.meetingNote && !node.blob_sha256) pages = [{ text: await withTenant(ctx.db, asSystem(tenantId), (tx) => meetingNoteText(tx, nodeId)) }];
   // ---- the user's page: a note's content, or a document's annotations / working copy --------
   // Keyed by the text hash like every step (invariant 7); the page itself is never written here
   // (invariant 5). A note's page replaces its initial text; a document's page is indexed next to
   // the original's text, which enrichment keeps using alone.
   let pageChunks: { text: string; extractionId: string } | undefined;
-  const page = await withTenant(ctx.db, tenantId, (tx) => currentPageText(tx, nodeId));
+  const page = await withTenant(ctx.db, asSystem(tenantId), (tx) => currentPageText(tx, nodeId));
   if (page) {
-    const pageExtractionId = await withTenant(ctx.db, tenantId, (tx) =>
+    const pageExtractionId = await withTenant(ctx.db, asSystem(tenantId), (tx) =>
       saveExtraction(tx, tenantId, nodeId, 'page_text', PAGE_TEXT_VERSION, hash(page.text), {
         status: 'succeeded',
         model: null,
@@ -215,11 +215,11 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
   // ---- e-mail: spam / bulk / normal, then sender, recipients and attachments ---------------
   let mailClass: MailClass | undefined;
   let mailOutput: { subject?: string; date?: string | null } | undefined;
-  const isEmail = extract?.email || (await withTenant(ctx.db, tenantId, (tx) => tx.selectFrom('node').select('type').where('id', '=', nodeId).executeTakeFirst()))?.type === 'email';
+  const isEmail = extract?.email || (await withTenant(ctx.db, asSystem(tenantId), (tx) => tx.selectFrom('node').select('type').where('id', '=', nodeId).executeTakeFirst()))?.type === 'email';
   if (isEmail) {
     const signals = (extract?.output ??
       (extractionId
-        ? (await withTenant(ctx.db, tenantId, (tx) => tx.selectFrom('extraction').select('output').where('id', '=', extractionId!).executeTakeFirst()))?.output
+        ? (await withTenant(ctx.db, asSystem(tenantId), (tx) => tx.selectFrom('extraction').select('output').where('id', '=', extractionId!).executeTakeFirst()))?.output
         : undefined)) as MailSignals | undefined;
     mailOutput = signals as typeof mailOutput;
     mailClass = await applyMailClass(ctx, actor, nodeId, signals ?? {});
@@ -232,7 +232,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
 
   // ---- spam: searchable (on request) but nothing is derived from it ------------------------
   if (mailClass === 'spam') {
-    await withTenant(ctx.db, tenantId, async (tx) => {
+    await withTenant(ctx.db, asSystem(tenantId), async (tx) => {
       // Drop what earlier runs derived (e.g. before it was recognised as spam) — user decisions stay.
       await tx.deleteFrom('node_field').where('node_id', '=', nodeId).where('key', '<>', 'mail_class').where('origin', 'in', ['heuristic', 'model']).where('review', '=', 'unreviewed').execute();
       await tx
@@ -274,7 +274,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
   let enrichOrigin: 'model' | 'heuristic' = useLlm ? 'model' : 'heuristic';
   const cached = force
     ? undefined
-    : await withTenant(ctx.db, tenantId, (tx) =>
+    : await withTenant(ctx.db, asSystem(tenantId), (tx) =>
         tx
           .selectFrom('extraction')
           .select(['id', 'output', 'model'])
@@ -311,7 +311,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
       }
     }
     enrichment ??= heuristicEnrichment({ text: fullText, filename: node.original_name ?? undefined });
-    enrichExtractionId = await withTenant(ctx.db, tenantId, (tx) =>
+    enrichExtractionId = await withTenant(ctx.db, asSystem(tenantId), (tx) =>
       saveExtraction(tx, tenantId, nodeId, 'enrich', ENRICH_VERSION, enrichHash, {
         status: 'succeeded',
         model: enrichOrigin === 'model' ? ctx.router.describeLlm().model ?? null : 'heuristic',
@@ -322,7 +322,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
     outcome.steps.push({ step: 'enrich', status: 'succeeded', note: enrichOrigin + (llmError ? ` (llm failed: ${llmError})` : '') });
   }
 
-  await withTenant(ctx.db, tenantId, async (tx) => {
+  await withTenant(ctx.db, asSystem(tenantId), async (tx) => {
     await applyEnrichment(tx, actor, nodeId, enrichment!, enrichOrigin, enrichExtractionId, {
       ...(found.title ? { fallbackTitle: found.title } : {}),
       ...(found.occurredAt ? { occurredAt: found.occurredAt } : {}),
@@ -350,7 +350,7 @@ async function writeChunks(
     ...base,
     ...(page ? chunkText(page.text).map((c, i) => ({ ord: base.length + i, text: c.text, anchor: { ...c.anchor, source: 'page' }, extractionId: page.extractionId })) : []),
   ];
-  await withTenant(ctx.db, tenantId, async (tx) => {
+  await withTenant(ctx.db, asSystem(tenantId), async (tx) => {
     await tx.deleteFrom('chunk').where('node_id', '=', nodeId).execute();
     for (let i = 0; i < chunks.length; i += 200) {
       const batch = chunks.slice(i, i + 200);
@@ -428,7 +428,7 @@ async function embedNode(
   policy: PrivacyPolicy,
   report: (r: ModelCallReport) => Promise<void>,
 ): Promise<void> {
-  const rows = await withTenant(ctx.db, tenantId, (tx) =>
+  const rows = await withTenant(ctx.db, asSystem(tenantId), (tx) =>
     tx.selectFrom('chunk').select(['id', 'text']).where('node_id', '=', nodeId).orderBy('ord').execute(),
   );
   const model = ctx.router.describe('embed').model!;
@@ -438,7 +438,7 @@ async function embedNode(
       batch.map((r) => r.text),
       { purpose: 'embed', policy, report },
     );
-    await withTenant(ctx.db, tenantId, async (tx) => {
+    await withTenant(ctx.db, asSystem(tenantId), async (tx) => {
       for (let j = 0; j < batch.length; j++) {
         const v = vectors[j]!;
         if (v.length !== ctx.config.EMBED_DIM) {
@@ -462,7 +462,7 @@ async function embedNode(
  * budget (MAX_CONTAINER_FILES) kept on the top-level node. Re-runs only draw for children beyond what they already got.
  */
 async function claimChildren(ctx: AppContext, actor: Actor, nodeId: string, wanted: number): Promise<{ depth: number; granted: number }> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     let root = nodeId;
     let depth = 0;
     for (; depth <= MAIL_LIMITS.maxNesting; depth++) {
@@ -488,7 +488,7 @@ async function claimChildren(ctx: AppContext, actor: Actor, nodeId: string, want
 }
 
 async function noteDropped(ctx: AppContext, actor: Actor, nodeId: string, dropped: number, reason: 'spam' | 'nesting' | 'limits' | 'quota'): Promise<void> {
-  await withTenant(ctx.db, actor.tenantId, (tx) =>
+  await withTenant(ctx.db, actor, (tx) =>
     tx
       .updateTable('node')
       .set({ props: sql`props || jsonb_build_object('droppedAttachments', ${dropped}::int, 'droppedReason', ${reason}::text)` })
@@ -518,7 +518,7 @@ async function applyArchive(ctx: AppContext, actor: Actor, nodeId: string, all: 
 /** Ingests a child (archive entry, attachment); false when the owner's quota refused it. */
 async function ingestChild(ctx: AppContext, actor: Actor, input: IngestInput): Promise<boolean> {
   try {
-    await withTenant(ctx.db, actor.tenantId, (tx) => ingestInTx(ctx, tx, actor, input));
+    await withTenant(ctx.db, actor, (tx) => ingestInTx(ctx, tx, actor, input));
     return true;
   } catch (err) {
     if (quotaError(err)) return false;
@@ -535,7 +535,7 @@ async function withinQuota<T extends { bytes: Uint8Array }>(ctx: AppContext, act
   if (items.length === 0 || (room.bytes === null && room.docs === null)) return { take: items, dropped: 0 };
   const shas = items.map((i) => sha256Hex(i.bytes));
   const known = new Set(
-    (await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('blob_sha256').where('blob_sha256', 'in', shas).where('deleted_at', 'is', null).execute())).map((r) => r.blob_sha256),
+    (await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select('blob_sha256').where('blob_sha256', 'in', shas).where('deleted_at', 'is', null).execute())).map((r) => r.blob_sha256),
   );
   const fits = new Set(takeWithinRoom(items.filter((_, i) => !known.has(shas[i]!)), (i) => i.bytes.length, room).take);
   const take = items.filter((it, i) => known.has(shas[i]!) || fits.has(it));
@@ -559,7 +559,7 @@ async function applyEmail(ctx: AppContext, actor: Actor, nodeId: string, extract
   const limited = email.attachments.length - wanted.slice(0, granted).length;
   if (overQuota > 0) await noteDropped(ctx, actor, nodeId, limited + overQuota, 'quota');
   else if (limited > 0) await noteDropped(ctx, actor, nodeId, limited, mailClass === 'spam' ? 'spam' : depth >= MAIL_LIMITS.maxNesting ? 'nesting' : 'limits');
-  await withTenant(ctx.db, actor.tenantId, async (tx) => {
+  await withTenant(ctx.db, actor, async (tx) => {
     if (email.messageId) {
       await tx
         .updateTable('node')
@@ -630,7 +630,7 @@ async function personFor(tx: Tx, actor: Actor, party: { address: string; name?: 
 }
 
 async function logModelRun(ctx: AppContext, tenantId: string, r: ModelCallReport, id = newId()): Promise<void> {
-  await withTenant(ctx.db, tenantId, (tx) =>
+  await withTenant(ctx.db, asSystem(tenantId), (tx) =>
     tx
       .insertInto('model_run')
       .values({
@@ -674,7 +674,7 @@ async function runEventSteps(
     attendees,
   });
   await writeChunks(ctx, actor.tenantId, nodeId, [{ text }], null, outcome, policy, report);
-  await withTenant(ctx.db, actor.tenantId, async (tx) => {
+  await withTenant(ctx.db, actor, async (tx) => {
     for (const p of [organizer, ...attendees].filter((x): x is Party => !!x)) {
       const personId = await personFor(tx, actor, { address: p.email, ...(p.name ? { name: p.name } : {}) });
       await tx
@@ -696,7 +696,7 @@ async function runEventSteps(
  * calendar sync already knows the occurrence (same UID/key), the existing event is linked.
  */
 async function applyCalendarFile(ctx: AppContext, actor: Actor, nodeId: string, events: CalendarEvent[]): Promise<void> {
-  const parentEmail = await withTenant(ctx.db, actor.tenantId, (tx) =>
+  const parentEmail = await withTenant(ctx.db, actor, (tx) =>
     tx
       .selectFrom('edge')
       .innerJoin('node as m', 'm.id', 'edge.dst')
@@ -707,7 +707,7 @@ async function applyCalendarFile(ctx: AppContext, actor: Actor, nodeId: string, 
       .executeTakeFirst(),
   );
   const keys = events.map((e) => e.key);
-  const known = await withTenant(ctx.db, actor.tenantId, (tx) =>
+  const known = await withTenant(ctx.db, actor, (tx) =>
     tx.selectFrom('node').select(['id', 'source_ref']).where('type', '=', 'event').where('deleted_at', 'is', null).where('source_ref', 'in', keys.length ? keys : ['-']).execute(),
   );
   const knownByKey = new Map(known.map((k) => [k.source_ref, k.id]));
@@ -715,7 +715,7 @@ async function applyCalendarFile(ctx: AppContext, actor: Actor, nodeId: string, 
   const res = await upsertEvents(ctx, actor, fresh, { source: parentEmail ? 'invite' : `ics:${nodeId}`, derivedFrom: nodeId });
   const eventIds = [...knownByKey.values(), ...res.ids];
   if (parentEmail) {
-    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    await withTenant(ctx.db, actor, async (tx) => {
       for (const id of eventIds) {
         await tx
           .insertInto('edge')

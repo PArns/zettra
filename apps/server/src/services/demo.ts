@@ -153,7 +153,7 @@ export async function seedDemo(ctx: AppContext, actor: Actor, opts: { force?: bo
   ];
 
   // The default life domains (Privat / Arbeit / Verein), so classification has targets.
-  await withTenant(ctx.db, actor.tenantId, (tx) => seedDomains(tx, actor));
+  await withTenant(ctx.db, actor, (tx) => seedDomains(tx, actor));
   // Demo data comes with its domains chosen, so the app opens straight on the dashboard.
   await completeOnboarding(ctx, actor);
   const ids: string[] = [];

@@ -74,7 +74,7 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
     }
   }
 
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const tsqFor = (text: string) => sql`(websearch_to_tsquery('german', ${text}) || websearch_to_tsquery('simple', ${text}))`;
     const anyText = terms.join(' or ');
     const runFts = (tsq: ReturnType<typeof tsqFor>) => sql<{ node_id: string; chunk_id: string; rank: number }>`
@@ -221,7 +221,7 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
 export async function suggest(ctx: AppContext, actor: Actor, q: string, limit = 8) {
   const term = q.trim();
   if (!term) return [];
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const rows = (
       await sql<{ id: string; type: string; title: string; occurred_at: Date | null; summary: string | null }>`
         with cand as materialized (

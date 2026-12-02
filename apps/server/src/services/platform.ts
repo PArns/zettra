@@ -1,9 +1,9 @@
 import { sql } from 'kysely';
 import type { Config } from '../config.js';
 import type { Db } from '../db/db.js';
-import { json, withTenant } from '../db/db.js';
+import { json, withTenant, asSystem } from '../db/db.js';
 import type { PrivacyPolicy } from '../ai/model-router.js';
-import type { SecretBox } from '../secrets.js';
+import { SecretBox } from '../secrets.js';
 
 /**
  * Platform-wide AI settings (super admin): the Anthropic key (encrypted), which Claude model is
@@ -98,11 +98,22 @@ export class Platform {
     );
   }
 
+  /** A secret sealed in the old format is sealed again (with its AAD) when its settings are written. */
+  private reseal(sealed: string | null | undefined, aad: string): string | undefined {
+    if (!sealed) return undefined;
+    if (!SecretBox.isLegacy(sealed)) return sealed;
+    try {
+      return this.secrets.encrypt(this.secrets.decrypt(sealed, aad), aad);
+    } catch {
+      return sealed;
+    }
+  }
+
   /** The Anthropic key: admin setting first, ANTHROPIC_API_KEY as fallback. */
   anthropicKey(): string | undefined {
     if (this.ai.keySealed) {
       try {
-        return this.secrets.decrypt(this.ai.keySealed);
+        return this.secrets.decrypt(this.ai.keySealed, 'platform:anthropic');
       } catch {
         return undefined;
       }
@@ -138,7 +149,7 @@ export class Platform {
 
   async monthCost(tenantId?: string): Promise<number> {
     if (tenantId) {
-      const r = await withTenant(this.db, tenantId, (tx) =>
+      const r = await withTenant(this.db, asSystem(tenantId), (tx) =>
         sql<{ c: string | null }>`select sum(cost_usd) as c from model_run where created_at >= date_trunc('month', now())`.execute(tx),
       );
       return Number(r.rows[0]?.c ?? 0);
@@ -152,7 +163,7 @@ export class Platform {
   googleClient(): GoogleClient | undefined {
     if (!this.google.clientId || !this.google.secretSealed) return undefined;
     try {
-      return { clientId: this.google.clientId, clientSecret: this.secrets.decrypt(this.google.secretSealed) };
+      return { clientId: this.google.clientId, clientSecret: this.secrets.decrypt(this.google.secretSealed, 'platform:google') };
     } catch {
       return undefined;
     }
@@ -165,7 +176,7 @@ export class Platform {
   async updateGoogle(patch: { clientId?: string; clientSecret?: string | null }) {
     const next = {
       clientId: patch.clientId ?? this.google.clientId,
-      secretSealed: patch.clientSecret === null ? undefined : patch.clientSecret ? this.secrets.encrypt(patch.clientSecret.trim()) : this.google.secretSealed,
+      secretSealed: patch.clientSecret === null ? undefined : patch.clientSecret ? this.secrets.encrypt(patch.clientSecret.trim(), 'platform:google') : this.reseal(this.google.secretSealed, 'platform:google'),
     };
     await this.db
       .insertInto('platform_setting')
@@ -195,7 +206,7 @@ export class Platform {
       ...(patch.cloudEnabled !== undefined ? { cloudEnabled: patch.cloudEnabled } : {}),
       ...(patch.globalBudgetUsd !== undefined ? { globalBudgetUsd: patch.globalBudgetUsd } : {}),
       models: { ...this.ai.models, ...(patch.models ?? {}) },
-      ...(patch.anthropicKey !== undefined ? { keySealed: patch.anthropicKey ? this.secrets.encrypt(patch.anthropicKey.trim()) : null } : {}),
+      ...(patch.anthropicKey !== undefined ? { keySealed: patch.anthropicKey ? this.secrets.encrypt(patch.anthropicKey.trim(), 'platform:anthropic') : null } : { keySealed: this.reseal(this.ai.keySealed, 'platform:anthropic') ?? null }),
     };
     await this.db
       .insertInto('platform_setting')
