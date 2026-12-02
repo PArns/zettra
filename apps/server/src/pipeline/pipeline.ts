@@ -21,7 +21,7 @@ import { sha256Hex } from '../blob/blob-store.js';
 import { ingestInTx, type IngestInput } from '../services/ingest.js';
 import { quotaError, roomFor } from '../services/quota.js';
 import { can } from '../services/groups.js';
-import { currentPageText } from '../services/pages.js';
+import { currentPageText, titleChangedInTx } from '../services/pages.js';
 import { applyEnrichment } from './apply.js';
 import { applyGraph } from './graph.js';
 import { assignCases, leaveCases } from '../services/cases.js';
@@ -626,6 +626,7 @@ async function personFor(tx: Tx, actor: Actor, party: { address: string; name?: 
   // Upgrade a bare address to a display name once we learn it.
   if (party.name && existing.title === party.address) {
     await tx.updateTable('node').set({ title: party.name }).where('id', '=', existing.id).execute();
+    await titleChangedInTx(tx, actor.tenantId, existing.id);
   }
   return existing.id;
 }

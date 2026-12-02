@@ -7,6 +7,7 @@ import { api, type Suggestion } from '../../api';
 import { DueChip } from '../../dash/due';
 import { useT } from '../../i18n';
 import { dueKind } from '../../lib/due';
+import { useRefTitle } from '../../lib/refs';
 import { daysUntil, edgeLabel, formatDate, formatMoney, formatShortDay, typeLabel } from '../../lib/format';
 import { Thumb } from '../Thumb';
 import { NodeIcon, Track } from '../ui';
@@ -51,6 +52,19 @@ export function DateView({ node, updateAttributes, editor }: ReactNodeViewProps)
         value={valid ? iso : ''}
         onChange={(e) => e.target.value && updateAttributes({ date: e.target.value })}
       />
+    </NodeViewWrapper>
+  );
+}
+
+/** An `@`/`[[` mention: the node's live title; the stored label only for one gone or not visible. */
+export function MentionView({ node }: ReactNodeViewProps) {
+  const id = String(node.attrs.id ?? '');
+  const title = useRefTitle(id);
+  return (
+    <NodeViewWrapper as="span">
+      <a href={`/n/${id}`} className="mention" data-mention={id} contentEditable={false}>
+        @{title ?? String(node.attrs.label ?? '')}
+      </a>
     </NodeViewWrapper>
   );
 }

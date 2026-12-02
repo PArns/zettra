@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LiveTab, markOwnWrite, staleKeys, withoutEchoes, type ChannelLike, type LiveEvent, type SourceLike } from './live';
+import { applyEvents, LiveTab, markOwnWrite, staleKeys, withoutEchoes, type ChannelLike, type LiveEvent, type SourceLike } from './live';
 
 describe('staleKeys', () => {
   it('refreshes the board only for what a card shows', () => {
@@ -16,6 +16,25 @@ describe('staleKeys', () => {
     ]);
     expect(s.keys.filter((k) => k[0] === 'node')).toEqual([['node', 'a'], ['node', 'b']]);
     expect(s.keys.some((k) => k[0] === 'page')).toBe(false);
+  });
+
+  it("a node event refreshes that node's mentions (its ref) — not other refs, not the editor document", () => {
+    const s = staleKeys([
+      { k: 'node', ids: ['p'], ty: 'person' },
+      { k: 'edge', ids: ['x', 'y'], ty: 'tagged_with' },
+    ]);
+    expect(s.keys.filter((k) => k[0] === 'ref')).toEqual([['ref', 'p']]);
+    expect(s.keys.some((k) => k[0] === 'page')).toBe(false);
+  });
+
+  it('a resync refreshes refs too, never an editor document', async () => {
+    const { QueryClient } = await import('@tanstack/react-query');
+    const qc = new QueryClient();
+    for (const k of [['ref', 'p'], ['page', 'n'], ['board']]) qc.setQueryData(k, 1);
+    applyEvents(qc, [{ k: 'resync' }]);
+    const stale = qc.getQueryCache().getAll().filter((q) => q.state.isInvalidated).map((q) => q.queryKey[0]);
+    expect(stale).toContain('ref');
+    expect(stale).not.toContain('page');
   });
 
   it('narrows the lists by node type', () => {

@@ -12,6 +12,7 @@ import { MoreMenu, PageSkeleton, TitleField, Track, useToast } from '../componen
 import { useT } from '../i18n';
 import { daysUntil, formatDate, formatMoney, typeLabel } from '../lib/format';
 import { nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
+import { invalidateNode } from '../lib/refs';
 
 /**
  * One case as a dossier: the editable title and status on top, the members as a dated timeline
@@ -263,7 +264,7 @@ function CaseTitle({ id, title }: { id: string; title: string }) {
     mutationFn: () => api.updateCase(id, { title: value.trim() }),
     onSuccess: () => {
       toast(t('cases.toast.renamed'));
-      void qc.invalidateQueries();
+      void invalidateNode(qc, id);
     },
     onError: (e) => toast(t('common.error', { message: (e as Error).message })),
   });

@@ -1,6 +1,7 @@
 import { isSingleValuedSlot } from '@zettra/core';
 import { NOT_CONNECTIONS } from './node-meta.js';
 import { can } from './groups.js';
+import { titleChanged } from './pages.js';
 import { actionSuggestions, reviewActionWhere } from '../pipeline/meeting-actions.js';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
@@ -117,7 +118,7 @@ export async function updateNode(
   id: string,
   patch: { title?: string; summary?: string; occurredAt?: string | null },
 ) {
-  return withTenant(ctx.db, actor, async (tx) => {
+  const ok = await withTenant(ctx.db, actor, async (tx) => {
     const node = await tx.selectFrom('node').select(['title', 'summary', 'occurred_at', 'props']).where('id', '=', id).executeTakeFirst();
     if (!node) return false;
     const props = { ...(node.props ?? {}) } as Record<string, unknown>;
@@ -137,8 +138,11 @@ export async function updateNode(
       .where('id', '=', id)
       .execute();
     await recordFeedback(tx, actor, 'node', id, 'partial', { title: node.title, summary: node.summary }, patch);
-    return true;
+    return { renamed: patch.title !== undefined && patch.title !== node.title };
   });
+  if (!ok) return false;
+  if (ok.renamed) await titleChanged(ctx, actor.tenantId, id);
+  return true;
 }
 
 /**

@@ -38,8 +38,9 @@ const BOARD_TYPES = new Set(['task', 'person', 'case']);
 
 /**
  * What a burst of events makes stale: everything (`all`), the board, and keys. A node's own page
- * is `['node', id]` (and its card `['card', id]`); its editor document (`['page', id]`) is never
- * refetched under the cursor.
+ * is `['node', id]` (and its card `['card', id]`, its mentions elsewhere `['ref', id]`); its editor
+ * document (`['page', id]`) is never refetched under the cursor. A resync refreshes all of it but
+ * the board (held during a drag) and the editor documents.
  */
 export function staleKeys(events: LiveEvent[]): { all: boolean; board: boolean; keys: QueryKey[] } {
   if (events.some((e) => e.k === 'resync')) return { all: true, board: true, keys: [] };
@@ -52,7 +53,9 @@ export function staleKeys(events: LiveEvent[]): { all: boolean; board: boolean; 
     const add = e.k === 'node' ? (TYPE_LISTS[e.ty ?? ''] ?? DEFAULT_LISTS) : e.k === 'edge' ? EDGE_LISTS : [];
     for (const l of add) lists.add(l);
   }
-  return { all: false, board, keys: [...ids.flatMap((id) => [['node', id], ['card', id]]), ...[...lists].map((l) => [l])] };
+  // A changed node's title, wherever a page mentions it (`useRefTitle`): only that ref, never the page.
+  const renamed = [...new Set(changes.filter((e) => e.k === 'node').flatMap((e) => e.ids))];
+  return { all: false, board, keys: [...ids.flatMap((id) => [['node', id], ['card', id]]), ...renamed.map((id) => ['ref', id]), ...[...lists].map((l) => [l])] };
 }
 
 // ---- Own writes: the echo of a change this tab just made is not news --------------------------------
@@ -255,7 +258,7 @@ const QUIET_MS = 300;
 const MAX_WAIT_MS = 2000;
 
 /** Applies one batch of changes to the query cache. */
-function apply(qc: QueryClient, events: LiveEvent[]): void {
+export function applyEvents(qc: QueryClient, events: LiveEvent[]): void {
   const s = staleKeys(withoutEchoes(events));
   if (s.all) void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'board' && q.queryKey[0] !== 'page' });
   else for (const key of s.keys) void qc.invalidateQueries({ queryKey: key });
@@ -276,7 +279,7 @@ export function useLive(): void {
       quiet = maxWait = null;
       const events = batch;
       batch = [];
-      if (events.length) apply(qc, events);
+      if (events.length) applyEvents(qc, events);
     };
     const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
     const tab = new LiveTab({

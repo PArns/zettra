@@ -49,7 +49,7 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { pageDoc, registerPageRoutes } from './pages.js';
-import { savePage } from '../services/pages.js';
+import { refTitle, savePage } from '../services/pages.js';
 import { forwardedClient, limitBodies, securityHeaders } from './http-guards.js';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
@@ -142,7 +142,7 @@ const FEATURE_GATES: Array<[RegExp, Feature]> = [
 export const featureFor = (path: string): Feature | undefined => FEATURE_GATES.find(([re]) => re.test(path))?.[1];
 
 /** The language for generated text: the app's explicit choice, else the browser's. */
-const loc = (c: { req: { header: (name: string) => string | undefined }; get?: (k: 'user') => SessionUser | undefined }): Locale =>
+export const loc = (c: { req: { header: (name: string) => string | undefined }; get?: (k: 'user') => SessionUser | undefined }): Locale =>
   resolveLocale(c.req.header('x-zettra-locale'), c.get?.('user')?.locale, c.req.header('accept-language'));
 
 class HttpError extends Error {
@@ -972,6 +972,18 @@ export function createApi(ctx: AppContext, defaultActor: Actor, live = new LiveH
       ).rows[0]!,
     );
     return c.json(row);
+  });
+
+  /**
+   * Live titles of the nodes a page mentions (`?ids=a,b`), batched by the editor. RLS decides: a
+   * node the viewer cannot see (or a deleted one) is simply missing, so its new title never leaks.
+   */
+  app.get('/api/nodes/refs', async (c) => {
+    const ids = parse(z.array(uuid).max(200), (c.req.query('ids') ?? '').split(',').filter(Boolean));
+    if (!ids.length) return c.json([]);
+    const rows = await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select(['id', 'type', 'title', 'props']).where('id', 'in', ids).where('deleted_at', 'is', null).execute());
+    const l = loc(c);
+    return c.json(rows.map((r) => ({ id: r.id, type: r.type, title: refTitle(r, l) })));
   });
 
   /** The live card of a node embedded in a note: title, type, typed facts, thumbnail flag, excerpt. */

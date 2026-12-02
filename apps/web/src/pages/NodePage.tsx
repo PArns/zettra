@@ -39,6 +39,7 @@ import { DocumentViewer } from '../components/viewer/DocumentViewer';
 import { FromNoteBanner, NoteAttachments } from '../components/NoteFiles';
 import { iconFor, MoreMenu, NodeIcon, PageSkeleton, StatusPill, TitleField, Track, useToast } from '../components/ui';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
+import { invalidateNode } from '../lib/refs';
 import { CaseDialog } from '../dash/actions';
 import { currentLocale, useT } from '../i18n';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, originLabel, reasonLabel, relativeTime, typeLabel } from '../lib/format';
@@ -181,7 +182,7 @@ function TitleEditor({ id, title, placeholder }: { id: string; title: string; pl
   useEffect(() => setValue(title), [title]);
   const save = useMutation({
     mutationFn: () => api.updateNode(id, { title: value }),
-    onSuccess: () => qc.invalidateQueries(),
+    onSuccess: () => invalidateNode(qc, id),
   });
   return (
     <TitleField
@@ -214,7 +215,8 @@ function Properties({ d }: { d: NodeDetail }) {
   const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
-  const refresh = () => qc.invalidateQueries();
+  // A confirmed or removed tag/topic shows (or goes) everywhere this node appears.
+  const refresh = () => invalidateNode(qc, d.node.id);
   const edgeReview = useMutation({
     mutationFn: ({ id, verdict }: { id: string; verdict: 'confirmed' | 'rejected' }) => api.reviewEdge(id, verdict),
     onSuccess: (_r, v) => {
@@ -875,7 +877,7 @@ function AddTag({ nodeId }: { nodeId: string }) {
     onSuccess: () => {
       setName('');
       setOpen(false);
-      void qc.invalidateQueries();
+      void invalidateNode(qc, nodeId);
     },
     onError: (e) => toast(t('common.error', { message: (e as Error).message })),
   });

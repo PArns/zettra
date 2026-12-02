@@ -1,10 +1,11 @@
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, GripVertical, Hash, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { PageHeader, Track, useToast } from '../components/ui';
 import { useT } from '../i18n';
 import { formatDate } from '../lib/format';
+import { invalidateNode } from '../lib/refs';
 import { FIELD_TYPES, stApi, type FilterOp, type InstanceFilter, type StField, type Supertag } from '../supertags/api';
 import { FieldValueEdit } from '../supertags/FieldValue';
 import { SupertagChip, SupertagIcon } from '../supertags/NodeSupertags';
@@ -240,6 +241,7 @@ function FilterEditor({ fields, value, onChange }: { fields: Supertag['allFields
 function Editor({ s, all, onSaved }: { s?: Supertag; all: Supertag[]; onSaved?: (id: string) => void }) {
   const t = useT();
   const toast = useToast();
+  const qc = useQueryClient();
   const navigate = useNavigate();
   const [name, setName] = useState(s?.name ?? '');
   const [icon, setIcon] = useState(s?.icon ?? '');
@@ -264,6 +266,8 @@ function Editor({ s, all, onSaved }: { s?: Supertag; all: Supertag[]; onSaved?: 
         : (await stApi.create(body)).id,
     onSuccess: (id) => {
       toast(t('supertags.saved'));
+      // A renamed supertag: its chips, mentions and lists everywhere show the new name.
+      void invalidateNode(qc, id);
       onSaved?.(id);
     },
     onError,

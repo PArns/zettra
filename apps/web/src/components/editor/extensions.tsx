@@ -6,6 +6,7 @@ import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
 import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
+import { ReactNodeViewRenderer } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Suggestion from '@tiptap/suggestion';
 import { CalendarDays } from 'lucide-react';
@@ -14,6 +15,7 @@ import { NodeIcon } from '../ui';
 import { api } from '../../api';
 import type { t as T } from '../../i18n';
 import { BlockAttrs, Callout, Column, Columns, DateChip, Embed, Highlight, LinkedNodes, OpenTasks, Toggle } from './blocks';
+import { MentionView } from './BlockViews';
 import { CodeHighlight } from './code';
 import { InkBlock } from './InkBlock';
 import { dateSuggestions } from './links';
@@ -176,9 +178,9 @@ export function pasteMarkdown(editor: Editor, event: ClipboardEvent): boolean {
   return editor.commands.insertContent(text, { contentType: 'markdown' });
 }
 
-/** `@` and `[[`: entries as mentions, dates as chips. */
+/** `@` and `[[`: entries as mentions (showing the node's live title), dates as chips. */
 export function mentions(t: typeof T) {
-  return Mention.configure({
+  return Mention.extend({ addNodeView: () => ReactNodeViewRenderer(MentionView, { as: 'span' }) }).configure({
     renderHTML: ({ node }) => ['a', { href: `/n/${node.attrs.id}`, class: 'mention', 'data-mention': node.attrs.id }, `@${node.attrs.label ?? ''}`],
     renderText: ({ node }) => `@${node.attrs.label ?? ''}`,
     suggestions: [
