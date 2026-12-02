@@ -119,10 +119,12 @@ async function drain() {
 async function connect(key: string, email: string, options: Record<string, unknown> = {}) {
   mailbox(key, email);
   const app = createApi(ctx, actor);
-  const start = (await (await app.request('/api/oauth/google/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(options) })).json()) as { url: string };
+  const res = await app.request('/api/oauth/google/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(options) });
+  const cookie = res.headers.get('set-cookie')?.split(';')[0] ?? '';
+  const start = (await res.json()) as { url: string };
   const auth = new URL(start.url);
   challenges.set(`code-${key}`, auth.searchParams.get('code_challenge')!);
-  const cb = await app.request(`/api/oauth/google/callback?code=code-${key}&state=${auth.searchParams.get('state')}`);
+  const cb = await app.request(`/api/oauth/google/callback?code=code-${key}&state=${auth.searchParams.get('state')}`, { headers: { cookie } });
   return { auth, cb };
 }
 

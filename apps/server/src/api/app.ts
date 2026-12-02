@@ -114,6 +114,7 @@ import {
 import { attention, brief, reminderPrefs, setReminderPrefs, cancellationDraft, contracts, createTask, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../services/assistant.js';
 
 const uuid = z.string().uuid();
+const OAUTH_COOKIE = 'zettra_oauth';
 
 /** Routes behind a group feature (services/groups.ts); one table instead of a check per handler. */
 const FEATURE_GATES: Array<[RegExp, Feature]> = [
@@ -526,7 +527,10 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       await c.req.json(),
     );
     try {
-      return c.json({ url: startGoogleAuth(ctx, actor, input) });
+      const { url, state } = startGoogleAuth(ctx, actor, input);
+      // The state is bound to this browser: the callback must come back with this cookie.
+      setCookie(c, OAUTH_COOKIE, state, { httpOnly: true, sameSite: 'Lax', secure: secureCookie(c), path: '/api/oauth/google', maxAge: 600 });
+      return c.json({ url });
     } catch (err) {
       throw new HttpError(400, (err as Error).message);
     }
@@ -534,8 +538,12 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   app.get('/api/oauth/google/callback', async (c) => {
     const error = c.req.query('error');
     if (error) return c.redirect(`/connections?google=error&message=${encodeURIComponent(error)}`);
+    const state = c.req.query('state') ?? '';
+    const bound = getCookie(c, OAUTH_COOKIE) ?? '';
+    deleteCookie(c, OAUTH_COOKIE, { path: '/api/oauth/google' });
     try {
-      const r = await completeGoogleAuth(ctx, c.req.query('code') ?? '', c.req.query('state') ?? '');
+      if (!state || bound.length !== state.length || !timingSafeEqual(Buffer.from(bound), Buffer.from(state))) throw new Error('Anmeldung gehört zu einer anderen Sitzung – bitte erneut verbinden');
+      const r = await completeGoogleAuth(ctx, c.req.query('code') ?? '', state, actor);
       await enqueueSync(ctx, r.actor, r.accountId);
       return c.redirect('/connections?google=connected');
     } catch (err) {

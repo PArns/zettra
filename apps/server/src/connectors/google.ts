@@ -46,14 +46,15 @@ export interface GoogleConnectOptions {
 const pending = new Map<string, PendingAuth>();
 const b64url = (buf: Buffer) => buf.toString('base64url');
 
-export function startGoogleAuth(ctx: AppContext, actor: Actor, options: GoogleConnectOptions): string {
+export function startGoogleAuth(ctx: AppContext, actor: Actor, options: GoogleConnectOptions): { url: string; state: string } {
   const client = ctx.platform.googleClient();
   if (!client) throw new Error('Google ist noch nicht eingerichtet (Super-Admin → Google-OAuth-App)');
   if (!options.mail && !options.calendar) throw new Error('mail or calendar required');
   for (const [k, v] of pending) if (Date.now() - v.created > 600_000) pending.delete(k);
   const state = b64url(randomBytes(24));
   const verifier = b64url(randomBytes(48));
-  pending.set(state, { actor, verifier, options, created: Date.now() });
+  // A snapshot: `actor` may be a per-request proxy whose fields change after this request.
+  pending.set(state, { actor: { tenantId: actor.tenantId, userId: actor.userId, spaceId: actor.spaceId }, verifier, options, created: Date.now() });
   const scopes = [options.mail ? GOOGLE_SCOPES.mail : '', options.calendar ? GOOGLE_SCOPES.calendar : '', 'openid', 'email'].filter(Boolean);
   const params = new URLSearchParams({
     client_id: client.clientId,
@@ -67,7 +68,7 @@ export function startGoogleAuth(ctx: AppContext, actor: Actor, options: GoogleCo
     code_challenge: b64url(createHash('sha256').update(verifier).digest()),
     code_challenge_method: 'S256',
   });
-  return `${endpoints(ctx.config.GOOGLE_API_BASE).auth}?${params}`;
+  return { url: `${endpoints(ctx.config.GOOGLE_API_BASE).auth}?${params}`, state };
 }
 
 async function tokenRequest(ctx: AppContext, body: Record<string, string>) {
@@ -93,11 +94,16 @@ function emailFromIdToken(idToken: string | undefined): string | undefined {
   }
 }
 
-/** OAuth callback: exchanges the code, stores the refresh token encrypted, creates the account. */
-export async function completeGoogleAuth(ctx: AppContext, code: string, state: string): Promise<{ accountId: string; actor: Actor }> {
+/**
+ * OAuth callback: exchanges the code, stores the refresh token encrypted, creates the account.
+ * The state is single use and only valid for the person (and tenant) who started the flow, so
+ * a consent link someone else started cannot attach a mailbox to their tenant.
+ */
+export async function completeGoogleAuth(ctx: AppContext, code: string, state: string, caller: Actor): Promise<{ accountId: string; actor: Actor }> {
   const p = pending.get(state);
   pending.delete(state);
   if (!p || Date.now() - p.created > 600_000) throw new Error('Anmeldung abgelaufen – bitte erneut verbinden');
+  if (p.actor.tenantId !== caller.tenantId || p.actor.userId !== caller.userId) throw new Error('Anmeldung gehört zu einer anderen Sitzung – bitte erneut verbinden');
   const tok = await tokenRequest(ctx, {
     grant_type: 'authorization_code',
     code,
