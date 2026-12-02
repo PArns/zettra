@@ -3155,7 +3155,7 @@ a.kb-title:hover { color: var(--blue-ink); }
 .folder-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin-top: 8px; }
 .folder-tile { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 10px 14px; border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line-soft); box-shadow: inset 0 1px 0 var(--rim-top), var(--shadow-1); color: var(--ink); text-align: left; font-size: 14px; font-weight: 580; transition: transform 0.15s, border-color 0.15s, background-color 0.15s; }
 .folder-tile svg { width: 18px; height: 18px; flex-shrink: 0; color: var(--blue); }
-.folder-tile .folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-tile .folder-name { flex: 1; min-width: 0; overflow-wrap: break-word; hyphens: auto; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .folder-tile .count { font-size: 12px; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .folder-tile:hover { transform: translateY(-1px); border-color: var(--blue-line); }
 .folder-tile.child { border-color: var(--blue-line); background: color-mix(in oklab, var(--blue-soft) 55%, var(--panel)); }
@@ -3163,4 +3163,11 @@ a.kb-title:hover { color: var(--blue-ink); }
   .folder-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .folder-tile { padding: 10px 12px; }
   .member-row { gap: 8px; }
+}
+
+.load-more { align-self: center; margin: 12px auto 0; display: flex; }
+.member-row > input[type='checkbox']:disabled { opacity: 0.35; }
+/* Phone: the last entry stays clear of the bottom tab bar. */
+@media (max-width: 860px) {
+  .folder-page, .tag-page, .search-page-pad { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
 }

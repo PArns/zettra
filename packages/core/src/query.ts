@@ -184,16 +184,17 @@ export function parseSearchQuery(q: string, now: Date = new Date(), opts: ParseO
       range = period;
       continue;
     }
+    // A type word wins over a tag of the same name ("Rechnungen 2025" is typ:invoice).
+    const type = typeByWord.get(w);
+    if (type) {
+      if (!types.includes(type)) types.push(type);
+      continue;
+    }
     const tag = w.length >= 3 ? tagByFold.get(foldWord(w)) : undefined;
     if (tag) {
       bare.push(tag);
       bareAt.push(terms.length);
       terms.push(w);
-      continue;
-    }
-    const type = typeByWord.get(w);
-    if (type) {
-      if (!types.includes(type)) types.push(type);
       continue;
     }
     terms.push(w);

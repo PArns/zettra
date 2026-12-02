@@ -6,6 +6,7 @@ import { nodeMeta, type NodeMeta } from './node-meta.js';
 import { inDomainSql } from './domains.js';
 import { findDef, loadDefs, memberSql } from './supertags.js';
 import { emptyFilter, filterSql, resolveTagNames, totals, visibleTags, type NodeFilter, type Totals } from './tags.js';
+import { timezoneOf } from '../pipeline/meeting-actions.js';
 
 export interface SearchParams {
   q: string;
@@ -63,21 +64,28 @@ export interface SearchResult {
 export async function search(ctx: AppContext, actor: Actor, params: SearchParams): Promise<SearchResult> {
   const started = Date.now();
   const raw = params.q.trim();
-  const limit = Math.min(params.limit ?? 20, 100);
+  const limit = Math.min(params.limit ?? 20, 200);
   if (!raw) return { hits: [], signals: [], tookMs: 0, timings: {} };
   // Everyday language: filler words go, "letzten Monat" / "2025" become a period, "#Arzt" or a bare
   // word naming a tag becomes a tag filter, "Rechnungen" a type filter — read from typed data only.
   const tagRows = await withTenant(ctx.db, actor, (tx) => Promise.all([visibleTags(tx, params.locale ?? 'de'), visibleTags(tx, 'de')]));
   const literal = new Set((params.literal ?? []).map((w) => w.toLowerCase()));
+  // A bare word may only name a tag someone chose: a topic, a described or a user-made tag — the
+  // model's everyday keywords ("telekom", "rechnung") stay words. `#tag` reaches every tag.
+  const chosen = (rows: typeof tagRows[0]) => rows.filter((t) => t.type === 'topic' || t.described || t.byUser).map((t) => t.title);
   const parsed = parseSearchQuery(raw, new Date(), {
-    tagNames: [...new Set([...tagRows[0], ...tagRows[1]].map((t) => t.title))].filter((n) => !literal.has(n.toLowerCase())),
+    tagNames: [...new Set([...chosen(tagRows[0]), ...chosen(tagRows[1])])].filter((n) => !literal.has(n.toLowerCase())),
     typeWords: DOC_TYPE_WORDS,
   });
-  const resolved = resolveTagNames(tagRows[0], parsed.tags ?? [], tagRows[1]);
-  const filter: NodeFilter = { tags: resolved, types: parsed.types ?? [], ...(parsed.range ? { range: parsed.range } : {}) };
+  const tz = await withTenant(ctx.db, actor, (tx) => timezoneOf(tx, actor));
+  // A bare tag word also keeps the entries that merely contain the word (recall); `#tag` is strict.
+  const resolved = resolveTagNames(tagRows[0], parsed.tags ?? [], tagRows[1]).map((r) => ((parsed.bareTags ?? []).includes(r.name) ? { ...r, orText: r.name } : r));
+  // The search reads a period loosely (a due date in December is found for "Dezember"); sums do not.
+  const filter: NodeFilter = { tags: resolved, types: parsed.types ?? [], ...(parsed.range ? { range: parsed.range } : {}), tz, anyDate: true };
+  const strict: NodeFilter = { ...filter, anyDate: false };
   const filters: SearchFilters | undefined = emptyFilter(filter)
     ? undefined
-    : { tags: resolved.map((r) => ({ ...r, bare: (parsed.bareTags ?? []).includes(r.name) })), types: filter.types, range: parsed.range ?? null };
+    : { tags: resolved.map((r) => ({ name: r.name, title: r.title, ids: r.ids, bare: (parsed.bareTags ?? []).includes(r.name) })), types: filter.types, range: parsed.range ?? null };
   const terms = parsed.terms;
   const q = terms.join(' ');
   const range = parsed.range;
@@ -181,7 +189,7 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
 
     // Filters apply afterwards, so they need a deeper candidate list.
     const candidateIds = fused.slice(0, limit * (filtered ? 10 : 3)).map((f) => f.id);
-    if (candidateIds.length === 0) return relax({ hits: [], signals: Object.keys(lists), tookMs: Date.now() - started, timings, ...(filters ? { filters, totals: { count: 0, sum: null, withAmount: 0 } } : {}) });
+    if (candidateIds.length === 0) return relax({ hits: [], signals: Object.keys(lists), tookMs: Date.now() - started, timings, ...(filters ? { filters, totals: { count: 0, sums: [], withAmount: 0 } } : {}) });
 
     let nodesQuery = tx
       .selectFrom('node')
@@ -237,8 +245,22 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
         ...(meta.has(f.id) ? { meta: meta.get(f.id)! } : {}),
       };
     });
-    const sum = filters ? await totals(tx, !terms.length ? sql`select n.id from node n where ${filterSql('n', filter)}` : hits.length ? sql`select unnest(${hits.map((h) => h.node.id)}::uuid[])` : sql`select null::uuid where false`) : undefined;
-    return relax({ hits, signals, tookMs: Date.now() - started, timings, ...(filters ? { filters, totals: sum! } : {}) });
+    // The period was dropped for lack of hits: neither its chip nor a sum over it are true.
+    const relaxed = signals.includes('date-relaxed');
+    const shown: SearchFilters | undefined = filters && relaxed ? { ...filters, range: null } : filters;
+    const keep = shown && (shown.tags.length || shown.types.length || shown.range) ? shown : undefined;
+    let sum: Totals | undefined;
+    if (keep && !relaxed) {
+      // Count what is listed (the loose set); sum what happened in the period (the strict set, invariant 12).
+      const count = !terms.length
+        ? ((await sql<{ n: number }>`select count(*)::int as n from node n where ${filterSql('n', filter)}`.execute(tx)).rows[0]?.n ?? 0)
+        : hits.length;
+      const set = !terms.length
+        ? sql`select n.id from node n where ${filterSql('n', strict)}`
+        : sql`select n.id from node n where n.id = any(${hits.map((h) => h.node.id)}::uuid[]) and ${filterSql('n', strict)}`;
+      sum = await totals(tx, set, count);
+    }
+    return relax({ hits, signals, tookMs: Date.now() - started, timings, ...(keep ? { filters: keep, ...(sum ? { totals: sum } : {}) } : {}) });
   });
 
   /** A bare word read as a tag found nothing: search it as text instead (the chip goes, the word stays). */

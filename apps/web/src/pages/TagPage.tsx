@@ -10,8 +10,7 @@ import { PageSkeleton, Track, useToast } from '../components/ui';
 import { friendlyError } from '../components/useMe';
 import { lookup, useT } from '../i18n';
 import { useDropTarget } from '../lib/dnd';
-import { formatMoney } from '../lib/format';
-import { folderUrl, searchUrl, tagToken } from '../lib/tags';
+import { folderUrl, searchUrl, sumsLabel, tagToken } from '../lib/tags';
 import { TitleEditor } from './NodePage';
 
 /**
@@ -35,12 +34,14 @@ function TagView({ tag, t }: { tag: TagDetail; t: ReturnType<typeof useT> }) {
   const [year, setYear] = useState<number | null>(null);
   const [type, setType] = useState<string | null>(null);
   const [sort, setSort] = useState<'desc' | 'asc'>('desc');
+  const [limit, setLimit] = useState(100);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const base = useQuery({ queryKey: ['folder', 'tag', tag.id, sort], queryFn: () => api.folder([tag.id], { tag: tag.id, sort, limit: 200 }) });
+  const base = useQuery({ queryKey: ['folder', 'tag', tag.id, sort, limit], queryFn: () => api.folder([tag.id], { tag: tag.id, sort, limit }), placeholderData: (prev) => prev });
   const narrowed = year !== null || type !== null;
   const filtered = useQuery({
-    queryKey: ['folder', 'tag', tag.id, sort, year, type],
-    queryFn: () => api.folder([tag.id, ...(year ? [String(year)] : []), ...(type ? [`typ:${type}`] : [])], { tag: tag.id, sort, limit: 200 }),
+    queryKey: ['folder', 'tag', tag.id, sort, year, type, limit],
+    queryFn: () => api.folder([tag.id, ...(year ? [String(year)] : []), ...(type ? [`typ:${type}`] : [])], { tag: tag.id, sort, limit }),
+    placeholderData: (prev) => prev,
     enabled: narrowed,
   });
   const view: FolderView | undefined = narrowed ? filtered.data : base.data;
@@ -66,7 +67,7 @@ function TagView({ tag, t }: { tag: TagDetail; t: ReturnType<typeof useT> }) {
   });
   const actions = useDropActions();
   const drop = useDropTarget(actions.ontoNode({ id: tag.id, type: tag.type, title: tag.title }));
-  const yearSum = view?.totals.sum;
+  const sums = view?.totals.sums ?? [];
   const segments = [tag.title.toLowerCase(), ...(year ? [String(year)] : []), ...(type ? [`typ:${type}`] : [])];
   const query = [tagToken(tag.title), ...(year ? [String(year)] : []), ...(type ? [`typ:${type}`] : [])].join(' ');
 
@@ -161,7 +162,7 @@ function TagView({ tag, t }: { tag: TagDetail; t: ReturnType<typeof useT> }) {
         <div className="tag-toolbar">
           <p className="meta-line tabular">
             {t('tags.entries', { count: view?.totals.count ?? 0 })}
-            {yearSum != null && ` · ${year ? t('tags.sumYear', { year, sum: formatMoney(yearSum) }) : t('tags.sum', { sum: formatMoney(yearSum) })}`}
+            {sums.length > 0 && ` · ${year ? t('tags.sumYear', { year, sum: sumsLabel(sums) }) : t('tags.sum', { sum: sumsLabel(sums) })}`}
           </p>
           <Track className="segmented" role="group" aria-label={t('tags.sort')}>
             {(['desc', 'asc'] as const).map((s) => (
@@ -203,6 +204,9 @@ function TagView({ tag, t }: { tag: TagDetail; t: ReturnType<typeof useT> }) {
                 type="checkbox"
                 aria-label={t('tags.select', { title: i.title ?? t('common.untitled') })}
                 checked={picked.has(i.id)}
+                // A member through a sub-tag is removed there, on that tag's page.
+                disabled={!!i.via}
+                title={i.via ? t('tags.viaHint', { title: i.via.title }) : undefined}
                 onChange={(e) => {
                   const next = new Set(picked);
                   if (e.target.checked) next.add(i.id);
@@ -218,11 +222,22 @@ function TagView({ tag, t }: { tag: TagDetail; t: ReturnType<typeof useT> }) {
                 meta={i.meta}
                 onOpen={() => navigate(`/n/${i.id}`)}
                 tabbable
-                facts={i.review === 'unreviewed' ? <span className="faint">{t('tags.suggested')}</span> : null}
+                facts={
+                  i.via ? (
+                    <span className="faint">{t('tags.via', { title: i.via.title })}</span>
+                  ) : i.review === 'unreviewed' ? (
+                    <span className="faint">{t('tags.suggested')}</span>
+                  ) : null
+                }
               />
             </div>
           ))}
           {view && view.items.length === 0 && <div className="empty">{t('tags.noEntries')}</div>}
+          {view && view.items.length < view.totals.count && (
+            <button type="button" className="btn ghost load-more" onClick={() => setLimit((l) => l + 100)}>
+              {t('common.loadMore', { count: view.totals.count - view.items.length })}
+            </button>
+          )}
         </div>
         <AddEntries onAdd={(ids) => members.mutate({ add: ids })} />
       </section>
@@ -283,10 +298,16 @@ function ParentPicker({ tag, onSaved }: { tag: TagDetail; onSaved: () => void })
   const t = useT();
   const toast = useToast();
   const all = useQuery({ queryKey: ['tags', 'all'], queryFn: () => api.tags('', 500) });
+  // The tag itself and its descendants would make a cycle: not offered.
+  const below = new Set([tag.id]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const x of all.data ?? []) if (x.parentId && below.has(x.parentId) && !below.has(x.id)) (below.add(x.id), (grew = true));
+  }
   const set = useMutation({
     mutationFn: (parentId: string | null) => api.updateTag(tag.id, { parentId }),
     onSuccess: onSaved,
-    onError: () => toast(t('tags.parentCycle')),
+    onError: (e) => toast(/less visible/.test((e as Error).message) ? t('tags.parentPersonal') : t('tags.parentCycle')),
   });
   return (
     <div className="prop">
@@ -297,7 +318,7 @@ function ParentPicker({ tag, onSaved }: { tag: TagDetail; onSaved: () => void })
         <select id="tag-parent" className="field" value={tag.parentId ?? ''} onChange={(e) => set.mutate(e.target.value || null)}>
           <option value="">{t('tags.noParent')}</option>
           {(all.data ?? [])
-            .filter((x) => x.id !== tag.id)
+            .filter((x) => !below.has(x.id))
             .map((x) => (
               <option key={x.id} value={x.id}>
                 {x.title}

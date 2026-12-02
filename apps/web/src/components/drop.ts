@@ -107,7 +107,7 @@ export function useDropActions() {
           if (isTag(n.type) && isTag(target.type))
             return {
               label: t('dnd.nestTag', { title }),
-              run: () => api.updateTag(n.id, { parentId: target.id }).then(() => ok(t('dnd.toast.nested', { a: name(n), b: title }), () => api.updateTag(n.id, { parentId: null })), fail),
+              run: () => api.updateTag(n.id, { parentId: target.id }).then((r) => ok(t('dnd.toast.nested', { a: name(n), b: title, count: r.members }), () => api.updateTag(n.id, { parentId: null })), fail),
             };
           const label =
             kind === 'notes_of'

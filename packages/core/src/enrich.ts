@@ -49,8 +49,7 @@ export function buildEnrichPrompt(input: { text: string; filename?: string; topi
     'Tags: short, lower-case keywords in the document language (company names, subjects). Max 8.',
     input.userTags?.length
       ? `The user's own tags, described by the user. Add one (exact name) to "tags" only when the document fits its description:\n${input.userTags
-          .slice(0, 50)
-          .map((t) => `- ${t.name}: ${t.description.replace(/\s+/g, ' ').slice(0, 300)}`)
+            .map((t) => `- ${t.name}: ${t.description.replace(/\s+/g, ' ').slice(0, 300)}`)
           .join('\n')}`
       : '',
     'Dates as YYYY-MM-DD. Amounts as numbers. Confidence 0..1 must reflect real certainty.',

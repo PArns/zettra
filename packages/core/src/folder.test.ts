@@ -27,6 +27,8 @@ describe('search filters', () => {
     });
     expect(parseSearchQuery('Die Rechnung vom Zahnarzt', now)).toEqual({ terms: ['rechnung', 'zahnarzt'] });
     expect(parseSearchQuery('typ:invoice Stadtwerke', now)).toEqual({ terms: ['stadtwerke'], types: ['invoice'] });
+    // A type word wins over a tag of the same name.
+    expect(parseSearchQuery('Rechnungen 2025', now, { tagNames: ['Rechnungen'], typeWords: DOC_TYPE_WORDS })).toMatchObject({ terms: [], types: ['invoice'] });
   });
 
   it('reads months and quarters', () => {
@@ -70,6 +72,8 @@ describe('description hints', () => {
     const hints = descriptionHints('Arztrechnungen', 'Rechnungen von Ärzten, Zahnärzten, Laboren, Apotheken mit Privatliquidation');
     expect(hints).toContain('zahnärzt');
     expect(hints).not.toContain('von');
+    // Type words and other everyday words never count as evidence.
+    expect(hints).not.toContain('rechnung');
     const entry = [{ key: 't', hints }];
     expect(matchHints('Privatliquidation Dr. Weber, Zahnärzte am Markt', entry, 2)).toHaveLength(1);
     expect(matchHints('Stromrechnung der Stadtwerke', entry, 2)).toHaveLength(0);

@@ -1363,7 +1363,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor, live = new LiveH
       z.object({
         q: z.string().max(500).default(''),
         type: z.string().optional(),
-        limit: z.coerce.number().int().min(1).max(100).optional(),
+        limit: z.coerce.number().int().min(1).max(200).optional(),
         domain: z.string().max(60).optional(),
         mailClass: z.enum(MAIL_CLASSES).optional(),
         includeSpam: z.enum(['1', 'true']).optional(),
@@ -1417,13 +1417,15 @@ export function createApi(ctx: AppContext, defaultActor: Actor, live = new LiveH
     );
     const id = parse(uuid, c.req.param('id'));
     if (input.parentId === id) throw new HttpError(400, 'parent cycle');
+    let r: Awaited<ReturnType<typeof updateTag>>;
     try {
-      if (!(await updateTag(ctx, actor, id, input))) throw new HttpError(404, 'tag not found');
+      r = await updateTag(ctx, actor, id, input);
     } catch (err) {
       if (err instanceof TagError) throw new HttpError(400, err.message);
       throw err;
     }
-    return c.json({ ok: true });
+    if (!r) throw new HttpError(404, 'tag not found');
+    return c.json({ ok: true, ...r });
   });
   app.post('/api/tags/:id/members', async (c) => {
     const input = parse(z.object({ add: z.array(uuid).max(500).optional(), remove: z.array(uuid).max(500).optional() }), await c.req.json());

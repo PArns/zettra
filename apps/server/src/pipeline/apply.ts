@@ -209,7 +209,8 @@ export async function applyEnrichment(
     if (edgeProposals.some((p) => p.identity === `tagged_with:${dst}`)) continue;
     edgeProposals.push({ identity: `tagged_with:${dst}`, slot: 'tagged_with', dst, confidence: tag.confidence, evidence: [] });
   }
-  if (hints.text) for (const m of matchDescribed(hints.text, described)) propose(memberKind(m.tag.type), m.tag.id, m.confidence, [{ reason: 'description keywords', hits: m.hits }]);
+  // Keywords only stand in for a model: with one, the model weighed the descriptions already.
+  if (hints.text && origin === 'heuristic') for (const m of matchDescribed(hints.text, described)) propose(memberKind(m.tag.type), m.tag.id, m.confidence, [{ reason: 'description keywords', hits: m.hits }]);
 
   const existingEdges = await tx
     .selectFrom('edge')
@@ -256,19 +257,28 @@ export async function applyEnrichment(
 }
 
 export async function tagNode(tx: Tx, actor: Actor, name: string, personalOwner: string | null): Promise<string> {
-  const existing = await tx
+  const rows = await tx
     .selectFrom('node')
-    .select(['id', 'visibility', 'owner_id'])
+    .select(['id', 'visibility', 'owner_id', 'summary', 'source'])
     .where('type', '=', 'tag')
     .where('deleted_at', 'is', null)
     .where(sql<boolean>`lower(title) = ${name} or props->'aliases' ? ${name}`)
-    .executeTakeFirst();
-  if (existing) {
-    if (existing.visibility === 'personal' && existing.owner_id !== personalOwner) await tx.updateTable('node').set({ visibility: 'shared' }).where('id', '=', existing.id).execute();
-    return existing.id;
+    .orderBy('created_at')
+    .execute();
+  // A tag the item's audience already sees: a shared one, or the owner's own personal one.
+  const fits = rows.find((r) => r.visibility === 'shared') ?? (personalOwner ? rows.find((r) => r.visibility === 'personal' && r.owner_id === personalOwner) : undefined);
+  if (fits) return fits.id;
+  // A bare keyword the model coined for someone's personal item becomes shared once a shared item or
+  // a second person has it too. A tag a person made or described never does — its name and
+  // description are theirs; the item gets a separate tag of the same name instead.
+  const coined = rows.find((r) => r.visibility === 'personal' && r.source === 'model' && !r.summary?.trim());
+  if (coined) {
+    await tx.updateTable('node').set({ visibility: 'shared' }).where('id', '=', coined.id).execute();
+    return coined.id;
   }
   const id = newId();
-  await tx
+  const sourceRef = rows.length ? `tag:${name}:${personalOwner ?? 'shared'}` : `tag:${name}`;
+  const inserted = await tx
     .insertInto('node')
     .values({
       id,
@@ -279,12 +289,14 @@ export async function tagNode(tx: Tx, actor: Actor, name: string, personalOwner:
       type: 'tag',
       title: name,
       source: 'model',
-      source_ref: `tag:${name}`,
+      source_ref: sourceRef,
       status: 'ready',
       props: json({ createdBy: 'model', review: 'unreviewed' }),
     })
     .onConflict((oc) => oc.columns(['tenant_id', 'source', 'source_ref']).where('source_ref', 'is not', null).doNothing())
-    .execute();
-  const row = await tx.selectFrom('node').select('id').where('source', '=', 'model').where('source_ref', '=', `tag:${name}`).executeTakeFirstOrThrow();
+    .returning('id')
+    .executeTakeFirst();
+  if (inserted) return inserted.id;
+  const row = await tx.selectFrom('node').select('id').where('source', '=', 'model').where('source_ref', '=', sourceRef).executeTakeFirstOrThrow();
   return row.id;
 }

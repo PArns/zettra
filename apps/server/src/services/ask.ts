@@ -8,6 +8,8 @@ import {
   ZIA_PROMPT_VERSION,
   extractiveAnswer,
   parseQuestion,
+  DOC_TYPE_WORDS,
+  fmtMoney,
   foldWord,
   parseSearchQuery,
   validateCitations,
@@ -22,7 +24,8 @@ import { newId, withTenant } from '../db/db.js';
 import { inDomainSql } from './domains.js';
 import { contracts, ledger, openTasks } from './assistant.js';
 import { search } from './search.js';
-import { filterSql, resolveTagNames, visibleTags } from './tags.js';
+import { amountRowsSql, filterSql, resolveTagNames, sumByCurrency, visibleTags, withDescendants, type NodeFilter } from './tags.js';
+import { timezoneOf } from '../pipeline/meeting-actions.js';
 import { forgetByText, listMemories, recall, remember } from './memory.js';
 import { formats, messages } from '../i18n.js';
 
@@ -138,50 +141,41 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
   }
 
   if (intent.kind === 'spending') {
+    // "Was habe ich 2025 für Arztrechnungen ausgegeben?" is the search "Arztrechnungen 2025": the same
+    // tag/type/period filter (descendants included) and the same counted amounts (invariant 12).
     const rows = await withTenant(ctx.db, actor, async (tx) => {
-      // "Was habe ich 2025 für Arztrechnungen ausgegeben?": a word naming a tag is the same tag filter
-      // as in search and folders (descendants included); the sum stays SQL (invariant 12).
       const tagRows = await visibleTags(tx, 'de');
-      const asked = parseSearchQuery(question, new Date(), { tagNames: tagRows.map((t) => t.title) }).tags ?? [];
-      const tags = resolveTagNames(tagRows, asked).filter((r) => r.ids.length);
-      const tagWords = new Set(tags.map((r) => foldWord(r.name)));
-      const terms = intent.terms.filter((t) => !tagWords.has(foldWord(t)));
-      const byTag = tags.length ? filterSql('n', { tags, types: [] }) : undefined;
-      return (
-        await sql<{ id: string; title: string | null; amount: string; date: Date | null }>`
-          select n.id, n.title, a.value_num as amount, coalesce(dd.value_date, n.occurred_at) as date
-          from node n
-          join node_field a on a.node_id = n.id and a.key = 'amount_gross' and a.review <> 'rejected'
-          left join node_field dd on dd.node_id = n.id and dd.key = 'document_date' and dd.review <> 'rejected'
-          left join node_field iss on iss.node_id = n.id and iss.key = 'issuer' and iss.review <> 'rejected'
-          where n.deleted_at is null
-            and ${intent.year ? sql<boolean>`extract(year from coalesce(dd.value_date, n.occurred_at)) = ${intent.year}` : sql<boolean>`true`}
-            and ${byTag ?? sql<boolean>`true`}
-            and ${
-              !byTag && intent.topicKeys.length
-                ? sql<boolean>`exists (select 1 from edge e join node t on t.id = e.dst where e.src = n.id and e.kind = 'about_topic' and e.review <> 'rejected' and t.props->>'key' in (${sql.join(intent.topicKeys)}))`
-                : sql<boolean>`true`
-            }
-            and ${
-              terms.length
-                ? sql<boolean>`(${sql.join(
-                    terms.map((t) => sql`(n.title ilike ${'%' + t + '%'} or iss.value_text ilike ${'%' + t + '%'})`),
-                    sql` or `,
-                  )})`
-                : sql<boolean>`true`
-            }
-            and ${domainId ? inDomainSql('n', domainId) : sql<boolean>`true`}
-          order by date desc nulls last
-          limit 500`.execute(tx)
-      ).rows;
+      const p = parseSearchQuery(question, new Date(), { tagNames: tagRows.filter((t) => t.type === 'topic' || t.described || t.byUser).map((t) => t.title), typeWords: DOC_TYPE_WORDS });
+      const tags = resolveTagNames(tagRows, p.tags ?? []).filter((r) => r.ids.length);
+      // Topics named by their keywords ("Arzt" → Gesundheit) when no tag is named outright.
+      if (!tags.length && intent.topicKeys.length) {
+        const ids = tagRows.filter((t) => t.type === 'topic' && intent.topicKeys.includes(t.key ?? '')).map((t) => t.id);
+        if (ids.length) tags.push({ name: intent.topicKeys.join(','), ids, members: withDescendants(tagRows, ids), title: null });
+      }
+      const used = new Set([...tags.map((r) => foldWord(r.name)), ...Object.values(DOC_TYPE_WORDS).flat().map(foldWord)]);
+      const terms = intent.terms.filter((t) => !used.has(foldWord(t)));
+      const year = intent.year;
+      const filter: NodeFilter = {
+        tags,
+        types: p.types ?? [],
+        ...(year ? { range: { from: `${year}-01-01`, to: `${year + 1}-01-01` } } : {}),
+        tz: await timezoneOf(tx, actor),
+      };
+      const set = sql`select n.id from node n
+        left join node_field iss on iss.node_id = n.id and iss.key = 'issuer' and iss.review <> 'rejected'
+        where ${filterSql('n', filter)}
+          and ${terms.length ? sql<boolean>`(${sql.join(terms.map((t) => sql`(n.title ilike ${'%' + t + '%'} or iss.value_text ilike ${'%' + t + '%'})`), sql` or `)})` : sql<boolean>`true`}
+          and ${domainId ? inDomainSql('n', domainId) : sql<boolean>`true`}`;
+      return (await amountRowsSql(set).execute(tx)).rows.sort((x, y) => (y.occurred_at?.getTime() ?? 0) - (x.occurred_at?.getTime() ?? 0));
     });
     if (rows.length === 0) return { ...base, answer: m.noAmounts(), citations: [], mode: 'facts' };
-    const total = rows.reduce((s, r) => s + Number(r.amount), 0);
+    const money = (n: number, cur: string) => (cur === 'EUR' ? eur(n) : fmtMoney(n, locale, cur));
+    const total = sumByCurrency(rows).map((x) => money(x.amount, x.currency)).join(' · ');
     const citations = rows.slice(0, 8).map((r, i) => ({ n: i + 1, nodeId: r.id, title: r.title ?? m.document() }));
-    const lines = rows.slice(0, 8).map((r, i) => `• ${r.title ?? m.document()}${r.date ? ` (${dmy(r.date.toISOString().slice(0, 10))})` : ''}: ${eur(Number(r.amount))} [${i + 1}]`);
+    const lines = rows.slice(0, 8).map((r, i) => `• ${r.title ?? m.document()}${r.occurred_at ? ` (${dmy(r.occurred_at.toISOString().slice(0, 10))})` : ''}: ${money(Number(r.amount), r.currency)} [${i + 1}]`);
     return {
       ...base,
-      answer: `${m.sum(eur(total), rows.length, intent.year)}\n${lines.join('\n')}${rows.length > 8 ? `\n${m.andMore(rows.length - 8)}` : ''}`,
+      answer: `${m.sum(total, rows.length, intent.year)}\n${lines.join('\n')}${rows.length > 8 ? `\n${m.andMore(rows.length - 8)}` : ''}`,
       citations,
       mode: 'facts',
     };

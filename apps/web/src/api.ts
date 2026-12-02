@@ -133,6 +133,7 @@ export interface SearchHit {
 export interface SearchMeta {
   from: { id: string; type: string; title: string | null } | null;
   amount: number | null;
+  currency?: string;
   due: string | null;
   domain: { key: string; title: string } | null;
   mailClass: MailClass | null;
@@ -176,7 +177,8 @@ export interface SearchFilters {
 }
 export interface Totals {
   count: number;
-  sum: number | null;
+  /** Money spent (invoices and receipts), per currency. */
+  sums: Array<{ currency: string; amount: number }>;
   withAmount: number;
 }
 export interface SearchResult {
@@ -219,10 +221,10 @@ export type FolderFacet =
 export interface FolderView {
   path: FolderFacet[];
   totals: Totals;
-  tags: Array<{ id: string; type: string; title: string; parentId: string | null; count: number; child: boolean }>;
+  tags: Array<{ id: string; ids: string[]; type: string; title: string; segment: string; parentId: string | null; count: number; child: boolean }>;
   years: Array<{ year: number; count: number }>;
   types: Array<{ key: string; count: number }>;
-  items: Array<{ id: string; type: string; title: string | null; occurredAt: string | null; review: string | null; meta: SearchMeta | null }>;
+  items: Array<{ id: string; type: string; title: string | null; occurredAt: string | null; review: string | null; via: { id: string; title: string } | null; meta: SearchMeta | null }>;
 }
 
 export interface Topic {
@@ -933,14 +935,14 @@ export const api = {
   /** A quick note; `attachments` are files uploaded beforehand that hang on it (`attachment_of`). */
   note: (text: string, attachments: string[] = [], doc?: unknown) =>
     request<{ nodeId: string; duplicate: boolean }>('/api/inbox/note', { method: 'POST', ...jsonBody({ text, ...(attachments.length ? { attachments } : {}), ...(doc ? { doc } : {}) }) }),
-  search: (q: string, type?: string, domain?: string, literal?: string[]) =>
+  search: (q: string, type?: string, domain?: string, literal?: string[], limit?: number) =>
     request<SearchResult>(
-      `/api/search?q=${encodeURIComponent(q)}${type ? `&type=${type}` : ''}${dq(domain) ? `&${dq(domain)}` : ''}${literal?.length ? `&literal=${encodeURIComponent(literal.join(','))}` : ''}`,
+      `/api/search?q=${encodeURIComponent(q)}${type ? `&type=${type}` : ''}${dq(domain) ? `&${dq(domain)}` : ''}${literal?.length ? `&literal=${encodeURIComponent(literal.join(','))}` : ''}${limit ? `&limit=${limit}` : ''}`,
     ),
   tags: (q = '', limit = 20) => request<TagSummary[]>(`/api/tags?q=${encodeURIComponent(q)}&limit=${limit}`),
   tag: (id: string) => request<TagDetail>(`/api/tags/${id}`),
   updateTag: (id: string, patch: { title?: string; description?: string; parentId?: string | null; color?: string | null }) =>
-    request<{ ok: true }>(`/api/tags/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
+    request<{ ok: true; members: number }>(`/api/tags/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
   tagMembers: (id: string, change: { add?: string[]; remove?: string[] }) =>
     request<{ added: number; removed: number }>(`/api/tags/${id}/members`, { method: 'POST', ...jsonBody(change) }),
   scanTag: (id: string) => request<{ queued: boolean; current?: boolean }>(`/api/tags/${id}/scan`, { method: 'POST' }),

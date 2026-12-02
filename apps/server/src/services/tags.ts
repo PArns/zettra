@@ -12,24 +12,26 @@ import {
 import { sql, type RawBuilder } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, vectorLiteral, withTenant, type Tx } from '../db/db.js';
+import { timezoneOf } from '../pipeline/meeting-actions.js';
 import { hash, logModelRun, saveExtraction } from '../pipeline/pipeline.js';
 import { nodeMeta, type NodeMeta } from './node-meta.js';
-import { recordFeedback } from './nodes.js';
 
 /**
- * Tags (design §16k). What the user sees as a "Tag" is a labelling node: a free tag
+ * Tags (design §16l). What the user sees as a "Tag" is a labelling node: a free tag
  * (`node.type='tag'`, edge `tagged_with`) or a topic (`'topic'`, edge `about_topic`). Both get the
  * same page, description, parent and filter; the edge kind follows the tag's type.
  *
  * `filterSql` is the one filter engine behind the search chips, the tag page, the folder view and
- * Ask's sums: tags ANDed (a tag includes its descendants), doc types, and a period on `occurred_at`
- * — all typed columns, no model (invariants 6, 10, 12).
+ * Ask's sums: tags ANDed (a tag includes its descendants), doc types, and a period on the local day
+ * of `occurred_at` — all typed columns, no model (invariants 6, 10, 12).
  */
 
 export const TAG_TYPES = ['tag', 'topic'] as const;
 export const MEMBER_KINDS = ['tagged_with', 'about_topic'] as const;
 /** Navigation nodes are never members of a filtered set. */
 const NAV_TYPES = ['tag', 'topic', 'domain', 'supertag'];
+/** Document types whose amount is money spent; everything else (contracts, reminders, statements) is not summed. */
+const SPEND_TYPES = ['invoice', 'receipt'];
 
 export const memberKind = (tagType: string) => (tagType === 'topic' ? 'about_topic' : 'tagged_with');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -39,36 +41,57 @@ export interface TagRow {
   type: string;
   title: string;
   key: string | null;
+  /** Null when the parent is not visible to the acting person (or deleted): the tag is then top-level for them. */
   parent_id: string | null;
+  /** Has a user-written description. */
+  described: boolean;
+  /** Made by a person (not coined by the model). */
+  byUser: boolean;
+  personal: boolean;
 }
 
 /** The tags the acting person can see (RLS), titles localised for built-in topics. */
 export async function visibleTags(tx: Tx, locale: Locale = 'de'): Promise<TagRow[]> {
   const rows = (
-    await sql<TagRow>`select id, type, title, props->>'key' as key, parent_id from node
-      where type in ('tag', 'topic') and deleted_at is null and title is not null order by title`.execute(tx)
+    await sql<TagRow & { source: string }>`
+      select id, type, title, props->>'key' as key, parent_id, coalesce(btrim(summary), '') <> '' as described,
+             source <> 'model' as "byUser", visibility = 'personal' as personal
+      from node where type in ('tag', 'topic') and deleted_at is null and title is not null order by title`.execute(tx)
   ).rows;
-  return rows.map((r) => ({ ...r, title: builtinTitle(r.key, r.title, locale) ?? r.title }));
+  const ids = new Set(rows.map((r) => r.id));
+  return rows.map((r) => ({ ...r, title: builtinTitle(r.key, r.title, locale) ?? r.title, parent_id: r.parent_id && ids.has(r.parent_id) ? r.parent_id : null }));
+}
+
+/** A tag and everything below it (visible tags only). */
+export function withDescendants(tags: TagRow[], ids: string[]): string[] {
+  const out = new Set(ids);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const t of tags) if (t.parent_id && out.has(t.parent_id) && !out.has(t.id)) (out.add(t.id), (grew = true));
+  }
+  return [...out];
 }
 
 /** A tag filter entry: the name asked for and every tag it names (same name as tag and topic, any case). */
 export interface ResolvedTag {
   name: string;
   ids: string[];
+  /** `ids` with all their descendants: the member test. */
+  members: string[];
   title: string | null;
+  /** A bare word read as a tag: entries that merely contain the word count too (recall over precision). */
+  orText?: string;
 }
 
 /** Names (or ids) → tags. A name matches a title case-insensitively and in singular/plural ("Arztrechnungen"). */
 export function resolveTagNames(tags: TagRow[], names: string[], stored: TagRow[] = tags): ResolvedTag[] {
   return names.map((name) => {
-    if (UUID.test(name)) {
-      const t = tags.find((x) => x.id === name.toLowerCase());
-      return { name, ids: t ? [t.id] : [], title: t?.title ?? null };
-    }
-    const f = foldWord(name);
-    // The localised and the stored (German) title both name a built-in topic.
-    const hit = tags.filter((t, i) => foldWord(t.title) === f || foldWord(stored[i]?.title ?? '') === f);
-    return { name, ids: hit.map((t) => t.id), title: hit[0]?.title ?? null };
+    const hit = UUID.test(name)
+      ? tags.filter((x) => x.id === name.toLowerCase())
+      : // The localised and the stored (German) title both name a built-in topic.
+        tags.filter((t, i) => foldWord(t.title) === foldWord(name) || foldWord(stored[i]?.title ?? '') === foldWord(name));
+    const ids = hit.map((t) => t.id);
+    return { name, ids, members: withDescendants(tags, ids), title: hit[0]?.title ?? null };
   });
 }
 
@@ -76,70 +99,131 @@ export interface NodeFilter {
   tags: ResolvedTag[];
   types: string[];
   range?: DateRange;
+  /** The person's time zone: a period is a range of local days. */
+  tz?: string;
+  /** Search only: a period also matches any dated field (due date, deadline …), not just the date of the entry. */
+  anyDate?: boolean;
 }
 
 export const emptyFilter = (f: NodeFilter) => !f.tags.length && !f.types.length && !f.range;
 
-/** Members of one tag or any of its descendants, as a boolean on `alias`. */
-function memberOf(alias: string, ids: string[]): RawBuilder<boolean> {
-  if (!ids.length) return sql<boolean>`false`;
-  return sql<boolean>`exists (
-    select 1 from edge e
-    where e.src = ${sql.ref(`${alias}.id`)} and e.kind in ('tagged_with', 'about_topic') and e.review <> 'rejected'
-      and e.dst in (
-        with recursive d(id) as (
-          select unnest(${ids}::uuid[])
-          union
-          select c.id from node c join d on c.parent_id = d.id where c.deleted_at is null
-        )
-        select id from d))`;
+/**
+ * The local day of a timestamp in `tz`. A bare document date is stored as UTC midnight; it keeps its
+ * stated date in every zone.
+ */
+export function localDay(col: RawBuilder<unknown>, tz: string): RawBuilder<string> {
+  return sql<string>`(case when ${col} = date_trunc('day', ${col} at time zone 'UTC') at time zone 'UTC'
+    then (${col} at time zone 'UTC')::date else (${col} at time zone ${tz})::date end)`;
 }
 
 /** The shared filter: live, not navigation, every tag (with descendants), any of the types, in the period. */
 export function filterSql(alias: string, f: NodeFilter): RawBuilder<boolean> {
   const a = (col: string) => sql.ref(`${alias}.${col}`);
   const parts: RawBuilder<boolean>[] = [sql<boolean>`${a('deleted_at')} is null`, sql<boolean>`${a('type')} not in (${sql.join(NAV_TYPES)})`];
-  for (const t of f.tags) parts.push(memberOf(alias, t.ids));
+  for (const t of f.tags) {
+    // A semi-join on the member index: the tag tree is resolved beforehand, not per row.
+    const member = t.members.length
+      ? sql<boolean>`${a('id')} in (select e.src from edge e where e.dst = any(${t.members}::uuid[]) and e.kind in ('tagged_with', 'about_topic') and e.review <> 'rejected')`
+      : sql<boolean>`false`;
+    if (!t.orText) parts.push(member);
+    else {
+      const w = t.orText;
+      const like = '%' + w.replace(/[%_\\]/g, (m) => '\\' + m) + '%';
+      parts.push(sql<boolean>`(${member} or ${a('title')} ilike ${like}
+        or exists (select 1 from chunk c where c.node_id = ${a('id')} and c.tsv @@ (websearch_to_tsquery('german', ${w}) || websearch_to_tsquery('simple', ${w}))))`);
+    }
+  }
   if (f.types.length)
     parts.push(sql<boolean>`exists (select 1 from node_field ft where ft.node_id = ${a('id')} and ft.key = 'doc_type' and ft.review <> 'rejected' and ft.value_text in (${sql.join(f.types)}))`);
-  if (f.range) parts.push(sql<boolean>`${a('occurred_at')} >= ${f.range.from}::date and ${a('occurred_at')} < ${f.range.to}::date`);
+  if (f.range) {
+    const tz = f.tz ?? 'Europe/Berlin';
+    // A day of slack keeps the occurred_at index usable; the local day decides.
+    const own = sql<boolean>`(${a('occurred_at')} >= ${f.range.from}::date - interval '1 day' and ${a('occurred_at')} < ${f.range.to}::date + interval '1 day'
+      and ${localDay(a('occurred_at'), tz)} >= ${f.range.from}::date and ${localDay(a('occurred_at'), tz)} < ${f.range.to}::date)`;
+    parts.push(
+      f.anyDate
+        ? sql<boolean>`(${own} or exists (select 1 from node_field fd where fd.node_id = ${a('id')} and fd.review <> 'rejected'
+            and fd.value_date >= ${f.range.from}::date and fd.value_date < ${f.range.to}::date))`
+        : own,
+    );
+  }
   return sql<boolean>`(${sql.join(parts, sql` and `)})`;
 }
 
 /**
- * Count and amount total of a set of nodes (ids subquery); the best amount per node (user > confirmed > confidence).
- * SPEC-GAP: summed as EUR, the `currency` field is not checked.
+ * The amounts of a set that count as spending, one row per counted entry (invariant 12):
+ * - the best value per field (user > confirmed/corrected > confidence);
+ * - only invoices and receipts (no contracts, statements, reminders);
+ * - a mail whose attachment in the set carries the amount is not counted twice;
+ * - the same invoice (issuer + invoice number) counts once — a reminder quoting it adds nothing;
+ * - grouped per currency, never converted.
+ * SPEC-GAP: credit notes are not recognised (no doc type for them yet).
  */
-export function totalsSql(idsSubquery: RawBuilder<unknown>) {
-  return sql<{ count: number; sum: string | null; with_amount: number }>`
-    select (select count(*)::int from (${idsSubquery}) s) as count,
-           sum(a.v) as sum, count(a.v)::int as with_amount
-    from (
-      select distinct on (f.node_id) f.value_num as v
-      from node_field f
-      where f.node_id in (${idsSubquery}) and f.key = 'amount_gross' and f.review <> 'rejected' and f.value_num is not null
-      order by f.node_id, (f.origin = 'user') desc, (f.review in ('confirmed', 'corrected')) desc, f.confidence desc
-    ) a`;
+export function amountRowsSql(set: RawBuilder<unknown>) {
+  return sql<{ id: string; amount: string; currency: string; title: string | null; occurred_at: Date | null }>`
+    with s as materialized (${set}),
+    -- Narrow to entries with a spending type first: the other fields are read for those only.
+    spend as materialized (
+      select distinct f.node_id from node_field f join s on s.id = f.node_id
+      where f.key = 'doc_type' and f.review <> 'rejected' and f.value_text in (${sql.join(SPEND_TYPES)})
+    ),
+    best as (
+      select distinct on (f.node_id, f.key) f.node_id, f.key, f.value_num, f.value_text
+      from node_field f join spend s on s.node_id = f.node_id
+      where f.key in ('amount_gross', 'currency', 'doc_type', 'issuer', 'invoice_no') and f.review <> 'rejected'
+      order by f.node_id, f.key, (f.origin = 'user') desc, (f.review in ('confirmed', 'corrected')) desc, f.confidence desc
+    ),
+    p as (
+      select node_id,
+             max(value_num) filter (where key = 'amount_gross') as amount,
+             upper(coalesce(max(value_text) filter (where key = 'currency'), 'EUR')) as currency,
+             max(value_text) filter (where key = 'doc_type') as doc_type,
+             lower(btrim(max(value_text) filter (where key = 'issuer'))) as issuer,
+             lower(btrim(max(value_text) filter (where key = 'invoice_no'))) as invoice_no
+      from best group by node_id
+    ),
+    c as (
+      select p.*, n.title, n.occurred_at from p join node n on n.id = p.node_id
+      where p.amount is not null and p.doc_type in (${sql.join(SPEND_TYPES)})
+        and not exists (select 1 from edge e join p p2 on p2.node_id = e.src
+                        where e.kind = 'attachment_of' and e.dst = p.node_id and e.review <> 'rejected' and p2.amount is not null)
+    )
+    select distinct on (coalesce(issuer || '|' || invoice_no, node_id::text))
+           node_id as id, amount, currency, title, occurred_at
+    from c
+    order by coalesce(issuer || '|' || invoice_no, node_id::text), occurred_at asc nulls last`;
 }
 
 export interface Totals {
   count: number;
-  /** Sum of amounts (EUR) over the members that have one; null when none has. */
-  sum: number | null;
+  /** Money spent, per currency (invoices and receipts only); empty when nothing has an amount. */
+  sums: Array<{ currency: string; amount: number }>;
+  /** Entries whose amount was counted. */
   withAmount: number;
 }
 
-export async function totals(tx: Tx, idsSubquery: RawBuilder<unknown>): Promise<Totals> {
-  const r = (await totalsSql(idsSubquery).execute(tx)).rows[0];
-  return { count: r?.count ?? 0, sum: r?.sum !== null && r?.sum !== undefined ? Number(r.sum) : null, withAmount: r?.with_amount ?? 0 };
+export function sumByCurrency(rows: Array<{ amount: string | number; currency: string }>): Totals['sums'] {
+  const by = new Map<string, number>();
+  for (const r of rows) by.set(r.currency, Math.round(((by.get(r.currency) ?? 0) + Number(r.amount)) * 100) / 100);
+  return [...by].map(([currency, amount]) => ({ currency, amount })).sort((a, b) => (a.currency === 'EUR' ? -1 : b.currency === 'EUR' ? 1 : a.currency.localeCompare(b.currency)));
+}
+
+export async function totals(tx: Tx, set: RawBuilder<unknown>, count?: number): Promise<Totals> {
+  const rows = (await amountRowsSql(set).execute(tx)).rows;
+  const n = count ?? (await sql<{ n: number }>`select count(*)::int as n from (${set}) s`.execute(tx)).rows[0]?.n ?? 0;
+  return { count: n, sums: sumByCurrency(rows), withAmount: rows.length };
 }
 
 // ---- Folder view: facets of a filtered set --------------------------------------------------------
 
 export interface TagFacet {
   id: string;
+  /** Every tag shown as this folder (a tag and a topic of the same name are one folder). */
+  ids: string[];
   type: string;
   title: string;
+  /** The URL segment that opens it: the name, or the id when the name would read as something else. */
+  segment: string;
   parentId: string | null;
   count: number;
   /** A child of a tag already on the path: shown first, as a subfolder. */
@@ -152,6 +236,8 @@ export interface FolderItem {
   title: string | null;
   occurredAt: Date | null;
   review: string | null;
+  /** On a tag page: the sub-tag the entry is a member through (it is not a direct member). */
+  via: { id: string; title: string } | null;
   meta: NodeMeta | null;
 }
 
@@ -164,10 +250,32 @@ export interface FolderView {
   items: FolderItem[];
 }
 
+/** A tag's URL segment: its name, unless that could be read as a year, a type or a path. */
+export const tagSegment = (t: { id: string; title: string }) => {
+  const s = t.title.toLowerCase();
+  return /\//.test(s) || /^(?:typ|type):/i.test(s) || /^(?:19|20)\d{2}(?:-\d{2})?$/.test(s) || /^q[1-4][-\s/]/.test(s) || UUID.test(s) ? t.id : s;
+};
+
+/** The filter of a folder path (tags by name or id, types, the period), in the person's time zone. */
+export async function folderFilter(tx: Tx, actor: Actor, facets: FolderFacet[], locale: Locale = 'de') {
+  const all = await visibleTags(tx, locale);
+  const stored = locale === 'de' ? all : await visibleTags(tx, 'de');
+  const resolved = resolveTagNames(all, facets.flatMap((f) => (f.kind === 'tag' ? [f.name] : [])), stored);
+  const period = facets.find((f): f is Extract<FolderFacet, { kind: 'period' }> => f.kind === 'period');
+  const filter: NodeFilter = {
+    tags: resolved,
+    types: facets.flatMap((f) => (f.kind === 'type' ? [f.key] : [])),
+    ...(period ? { range: period.range } : {}),
+    tz: await timezoneOf(tx, actor),
+  };
+  return { all, resolved, filter };
+}
+
 /**
  * One level of the folder tree: the set the path selects, the facets that still narrow it (tags that
- * co-occur, rolled up to their ancestors; years; doc types), its totals and its newest items. A few
- * grouped queries per level, every one under RLS.
+ * co-occur, rolled up to their ancestors; years; doc types), its totals and a page of its entries.
+ * The set is computed once per request (one statement for count, facets and items), then the
+ * amounts; every query under RLS.
  */
 export async function folderView(
   ctx: AppContext,
@@ -176,26 +284,25 @@ export async function folderView(
   opts: { locale?: Locale; limit?: number; offset?: number; sort?: 'asc' | 'desc'; tagId?: string } = {},
 ): Promise<FolderView> {
   return withTenant(ctx.db, actor, async (tx) => {
-    const all = await visibleTags(tx, opts.locale);
-    const stored = await visibleTags(tx, 'de');
-    const tagNames = facets.flatMap((f) => (f.kind === 'tag' ? [f.name] : []));
-    const resolved = resolveTagNames(all, tagNames, stored);
-    const filter: NodeFilter = {
-      tags: resolved,
-      types: facets.flatMap((f) => (f.kind === 'type' ? [f.key] : [])),
-      ...(facets.find((f) => f.kind === 'period') ? { range: (facets.find((f) => f.kind === 'period') as Extract<FolderFacet, { kind: 'period' }>).range } : {}),
-    };
-    const set = sql`select n.id from node n where ${filterSql('n', filter)}`;
-    const sum = await totals(tx, set);
+    const { all, resolved, filter } = await folderFilter(tx, actor, facets, opts.locale);
     const root = emptyFilter(filter);
-
-    const chosen = new Set(resolved.flatMap((r) => r.ids));
-    // Ancestors of a chosen tag never narrow it (every member of Zahnarzt is in Arzt).
-    const above = new Set<string>();
-    for (const id of chosen) for (let p = all.find((t) => t.id === id)?.parent_id; p && !above.has(p); p = all.find((t) => t.id === p)?.parent_id) above.add(p);
-    const counts = (
-      await sql<{ tag: string; count: number }>`
-        with recursive s as materialized (${set}),
+    const tz = filter.tz!;
+    const set = sql`select n.id from node n where ${filterSql('n', filter)}`;
+    const limit = Math.min(opts.limit ?? 50, 1000);
+    const viaIds = opts.tagId ? withDescendants(all, [opts.tagId]).filter((x) => x !== opts.tagId) : [];
+    const row = (
+      await sql<{
+        count: number;
+        tags: Array<{ key: string; count: number }> | null;
+        years: Array<{ year: number; count: number }> | null;
+        types: Array<{ key: string; count: number }> | null;
+        items: Array<{ id: string; type: string; title: string | null; occurred_at: string | null; review: string | null; via_id: string | null; via_title: string | null }> | null;
+      }>`
+        with recursive g(id, key) as (select * from unnest(${all.map((t) => t.id)}::uuid[], ${all.map((t) => t.title.toLowerCase())}::text[])),
+        s as materialized (
+          select n.id, n.type, n.title, n.occurred_at, n.created_at, ${localDay(sql.ref('n.occurred_at'), tz)} as day
+          from node n where ${filterSql('n', filter)}
+        ),
         m as (select distinct e.src, e.dst from edge e join s on s.id = e.src
               where e.kind in ('tagged_with', 'about_topic') and e.review <> 'rejected'),
         up(src, tag) as (
@@ -203,55 +310,80 @@ export async function folderView(
           union
           select up.src, t.parent_id from up join node t on t.id = up.tag where t.parent_id is not null
         )
-        select tag, count(distinct src)::int as count from up group by tag`.execute(tx)
-    ).rows;
-    const countOf = new Map(counts.map((c) => [c.tag, c.count]));
-    const tags: TagFacet[] = all
-      .filter((t) => !chosen.has(t.id) && !above.has(t.id))
-      .map((t) => ({ id: t.id, type: t.type, title: t.title, parentId: t.parent_id, count: countOf.get(t.id) ?? 0, child: !!t.parent_id && chosen.has(t.parent_id) }))
-      // Root: every top-level tag (the overview); deeper: what still narrows the set.
-      .filter((t) => (root ? !t.parentId : t.count > 0 && (t.count < sum.count || t.child)))
-      .sort((a, b) => Number(b.child) - Number(a.child) || b.count - a.count || a.title.localeCompare(b.title));
+        select
+          (select count(*)::int from s) as count,
+          (select json_agg(x) from (
+             select g.key, count(distinct up.src)::int as count from up join g on g.id = up.tag group by g.key) x) as tags,
+          (select json_agg(x) from (
+             select extract(year from day)::int as year, count(*)::int as count from s where day is not null group by 1 order by 1 desc) x) as years,
+          (select json_agg(x) from (
+             select f.value_text as key, count(distinct f.node_id)::int as count
+             from node_field f join s on s.id = f.node_id
+             where f.key = 'doc_type' and f.review <> 'rejected' and f.value_text is not null group by 1 order by 2 desc) x) as types,
+          (select json_agg(x) from (
+             select s.id, s.type, s.title, s.occurred_at,
+                    ${opts.tagId ? sql`(select e.review from edge e where e.src = s.id and e.dst = ${opts.tagId} and e.kind in ('tagged_with', 'about_topic') and e.review <> 'rejected' limit 1)` : sql`null`} as review,
+                    ${viaIds.length ? sql`v.id` : sql`null`} as via_id, ${viaIds.length ? sql`v.title` : sql`null`} as via_title
+             from s
+             ${
+               viaIds.length
+                 ? sql`left join lateral (select t.id, t.title from edge e join node t on t.id = e.dst
+                        where e.src = s.id and e.dst = any(${viaIds}::uuid[]) and e.kind in ('tagged_with', 'about_topic') and e.review <> 'rejected' limit 1) v on true`
+                 : sql``
+             }
+             order by s.occurred_at ${opts.sort === 'asc' ? sql`asc` : sql`desc`} nulls last, s.created_at desc
+             limit ${limit} offset ${opts.offset ?? 0}) x) as items`.execute(tx)
+    ).rows[0]!;
+    const sum = await totals(tx, set, row.count);
 
-    const years = (
-      await sql<{ year: number; count: number }>`
-        select extract(year from n.occurred_at)::int as year, count(*)::int as count
-        from node n where n.id in (${set}) and n.occurred_at is not null
-        group by 1 order by 1 desc`.execute(tx)
-    ).rows.filter((y) => !filter.range && (root || y.count < sum.count));
-    const types = filter.types.length
-      ? []
-      : (
-          await sql<{ key: string; count: number }>`
-            select f.value_text as key, count(distinct f.node_id)::int as count
-            from node_field f where f.node_id in (${set}) and f.key = 'doc_type' and f.review <> 'rejected' and f.value_text is not null
-            group by 1 order by 2 desc`.execute(tx)
-        ).rows.filter((x) => x.count < sum.count || root);
-
-    const limit = Math.min(opts.limit ?? 50, 200);
-    const items = (
-      await sql<{ id: string; type: string; title: string | null; occurred_at: Date | null; review: string | null }>`
-        select n.id, n.type, n.title, n.occurred_at,
-               ${opts.tagId ? sql`(select e.review from edge e where e.src = n.id and e.dst = ${opts.tagId} and e.kind in ('tagged_with', 'about_topic') limit 1)` : sql`null`} as review
-        from node n where ${filterSql('n', filter)}
-        order by n.occurred_at ${opts.sort === 'asc' ? sql`asc` : sql`desc`} nulls last, n.created_at desc
-        limit ${limit} offset ${opts.offset ?? 0}`.execute(tx)
-    ).rows;
-    const meta = await nodeMeta(tx, items.map((i) => i.id));
+    const chosen = new Set(resolved.flatMap((r) => r.ids));
     const byId = new Map(all.map((t) => [t.id, t]));
+    // Ancestors of a chosen tag never narrow it (every member of Zahnarzt is in Arzt).
+    const above = new Set<string>();
+    for (const id of chosen) for (let p = byId.get(id)?.parent_id; p && !above.has(p); p = byId.get(p)?.parent_id) above.add(p);
+    const countByKey = new Map((row.tags ?? []).map((g) => [g.key, g]));
+    // One folder per name: a tag and a topic called the same are one folder whose filter covers both.
+    const groups = new Map<string, typeof all>();
+    for (const t of all) {
+      if (chosen.has(t.id) || above.has(t.id)) continue;
+      const k = t.title.toLowerCase();
+      groups.set(k, [...(groups.get(k) ?? []), t]);
+    }
+    const tags: TagFacet[] = [...groups.values()]
+      .map((ts) => {
+        const t = ts.find((x) => x.type === 'topic') ?? ts[0]!;
+        const g = countByKey.get(t.title.toLowerCase());
+        const parentId = ts.find((x) => x.parent_id)?.parent_id ?? null;
+        return { id: t.id, ids: ts.map((x) => x.id), type: t.type, title: t.title, segment: ts.length > 1 ? t.title.toLowerCase() : tagSegment(t), parentId, count: g?.count ?? 0, child: ts.some((x) => !!x.parent_id && chosen.has(x.parent_id)) };
+      })
+      // Root: top-level tags with something in them (the overview); deeper: what still narrows the set.
+      .filter((t) => t.count > 0 && (root ? !t.parentId : t.count < row.count || t.child))
+      .sort((a, b) => Number(b.child) - Number(a.child) || b.count - a.count || a.title.localeCompare(b.title));
+    const years = filter.range ? [] : (row.years ?? []).filter((y) => root || y.count < row.count);
+    const types = filter.types.length ? [] : (row.types ?? []).filter((x) => root || x.count < row.count);
+    const items = row.items ?? [];
+    const meta = await nodeMeta(tx, items.map((i) => i.id));
     return {
       path: facets.map((f) => {
         if (f.kind !== 'tag') return { ...f, segment: facetSegment(f), title: f.kind === 'period' ? f.token : f.key };
         const r = resolved.find((x) => x.name === f.name);
         const t = r?.ids[0] ? byId.get(r.ids[0]) : undefined;
-        // A tag in the path by id shows by name; its segment becomes its name, so URLs stay readable.
-        return { ...f, segment: t ? t.title.toLowerCase() : f.name, title: t?.title ?? f.name, ids: r?.ids ?? [] };
+        // A tag in the path by id shows by name; its segment is its name where that is unambiguous.
+        return { ...f, segment: t ? (r!.ids.length > 1 ? t.title.toLowerCase() : tagSegment(t)) : f.name, title: t?.title ?? f.name, ids: r?.ids ?? [] };
       }),
       totals: sum,
       tags,
       years,
       types,
-      items: items.map((i) => ({ id: i.id, type: i.type, title: i.title, occurredAt: i.occurred_at, review: i.review, meta: meta.get(i.id) ?? null })),
+      items: items.map((i) => ({
+        id: i.id,
+        type: i.type,
+        title: i.title,
+        occurredAt: i.occurred_at ? new Date(i.occurred_at) : null,
+        review: i.review,
+        via: !i.review && i.via_id ? { id: i.via_id, title: i.via_title ?? '' } : null,
+        meta: meta.get(i.id) ?? null,
+      })),
     };
   });
 }
@@ -271,7 +403,8 @@ export async function tagPage(ctx: AppContext, actor: Actor, id: string, locale:
     const all = await visibleTags(tx, locale);
     const props = (tag.props ?? {}) as Record<string, unknown>;
     const ancestors: Array<{ id: string; title: string }> = [];
-    for (let p = tag.parent_id; p && ancestors.length < 10; ) {
+    const parentId = tag.parent_id && all.some((x) => x.id === tag.parent_id) ? tag.parent_id : null;
+    for (let p = parentId; p && ancestors.length < 10; ) {
       const t = all.find((x) => x.id === p);
       if (!t) break;
       ancestors.unshift({ id: t.id, title: t.title });
@@ -286,12 +419,13 @@ export async function tagPage(ctx: AppContext, actor: Actor, id: string, locale:
         order by e.confidence desc, n.occurred_at desc nulls last
         limit 50`.execute(tx)
     ).rows;
+    // Only this person's scan of the current description (another person's scan saw other entries).
     const scan = await tx
       .selectFrom('extraction')
       .select(['input_hash', 'finished_at', 'output'])
       .where('node_id', '=', id)
       .where('step', '=', SCAN_STEP)
-      .orderBy('started_at', 'desc')
+      .where('input_hash', '=', scanHash(tag.title, tag.summary, actor.userId))
       .executeTakeFirst();
     return {
       id: tag.id,
@@ -299,12 +433,13 @@ export async function tagPage(ctx: AppContext, actor: Actor, id: string, locale:
       title: builtinTitle((props.key as string | undefined) ?? null, tag.title, locale) ?? tag.title ?? '',
       description: tag.summary ?? '',
       color: typeof props.color === 'string' ? props.color : null,
-      parentId: tag.parent_id,
+      // A parent the person cannot see is not theirs to know about.
+      parentId,
       ancestors,
       children: all.filter((t) => t.parent_id === id).map((t) => ({ id: t.id, title: t.title })),
       personal: tag.visibility === 'personal',
       suggestions,
-      lastScan: scan ? { current: scan.input_hash === scanHash(tag.title, tag.summary), at: scan.finished_at, output: scan.output } : null,
+      lastScan: scan ? { current: true, at: scan.finished_at, output: scan.output } : null,
     };
   });
 }
@@ -317,13 +452,15 @@ export async function updateTag(
   actor: Actor,
   id: string,
   input: { title?: string; description?: string; parentId?: string | null; color?: string | null },
-): Promise<boolean> {
+): Promise<false | { members: number }> {
   return withTenant(ctx.db, actor, async (tx) => {
-    const tag = await tx.selectFrom('node').select(['id', 'props']).where('id', '=', id).where('type', 'in', [...TAG_TYPES]).where('deleted_at', 'is', null).executeTakeFirst();
+    const tag = await tx.selectFrom('node').select(['id', 'props', 'visibility', 'owner_id']).where('id', '=', id).where('type', 'in', [...TAG_TYPES]).where('deleted_at', 'is', null).executeTakeFirst();
     if (!tag) return false;
     if (input.parentId) {
-      const parent = await tx.selectFrom('node').select('id').where('id', '=', input.parentId).where('type', 'in', [...TAG_TYPES]).where('deleted_at', 'is', null).executeTakeFirst();
+      const parent = await tx.selectFrom('node').select(['id', 'visibility', 'owner_id']).where('id', '=', input.parentId).where('type', 'in', [...TAG_TYPES]).where('deleted_at', 'is', null).executeTakeFirst();
       if (!parent) throw new TagError('parent is not a tag');
+      // A shared tag under someone's personal tag would vanish from everyone else's tree.
+      if (parent.visibility === 'personal' && (tag.visibility === 'shared' || tag.owner_id !== parent.owner_id)) throw new TagError('parent less visible');
     }
     const props = { ...((tag.props ?? {}) as Record<string, unknown>) };
     if (input.color !== undefined) props.color = input.color;
@@ -343,7 +480,12 @@ export async function updateTag(
       if ((err as { code?: string }).code === '23514') throw new TagError('parent cycle');
       throw err;
     }
-    return true;
+    // What the move means for the parent's folder ("Telekom enthält jetzt auch 2 Einträge aus mobilfunk").
+    const members = input.parentId
+      ? ((await sql<{ n: number }>`select count(distinct e.src)::int as n from edge e join node n on n.id = e.src and n.deleted_at is null
+           where e.dst = ${id} and e.kind in ('tagged_with', 'about_topic') and e.review <> 'rejected'`.execute(tx)).rows[0]?.n ?? 0)
+      : 0;
+    return { members };
   });
 }
 
@@ -374,11 +516,33 @@ export async function changeMembers(ctx: AppContext, actor: Actor, tagId: string
     let removed = 0;
     const remove = [...new Set(input.remove ?? [])];
     if (remove.length) {
-      const edges = await tx.selectFrom('edge').selectAll().where('dst', '=', tagId).where('src', 'in', remove).where('kind', 'in', [...MEMBER_KINDS]).where('review', '<>', 'rejected').execute();
-      for (const e of edges) {
-        await tx.updateTable('edge').set({ review: 'rejected', updated_at: new Date() }).where('id', '=', e.id).execute();
-        await recordFeedback(tx, actor, 'edge', e.id, 'wrong', { kind: e.kind, src: e.src, dst: e.dst, origin: e.origin, confidence: e.confidence, review: e.review }, undefined, 'removed from tag');
-      }
+      // One statement for the edges, one for the feedback rows.
+      const edges = await tx
+        .updateTable('edge')
+        .set({ review: 'rejected', updated_at: new Date() })
+        .where('dst', '=', tagId)
+        .where('src', 'in', remove)
+        .where('kind', 'in', [...MEMBER_KINDS])
+        .where('review', '<>', 'rejected')
+        .returning(['id', 'kind', 'src', 'dst', 'origin', 'confidence'])
+        .execute();
+      if (edges.length)
+        await tx
+          .insertInto('feedback')
+          .values(
+            edges.map((e) => ({
+              id: newId(),
+              tenant_id: actor.tenantId,
+              user_id: actor.userId,
+              target_type: 'edge',
+              target_id: e.id,
+              verdict: 'wrong',
+              previous: json({ kind: e.kind, src: e.src, dst: e.dst, origin: e.origin, confidence: e.confidence }),
+              correction: null,
+              note: 'removed from tag',
+            })),
+          )
+          .execute();
       removed = edges.length;
     }
     return { added, removed };
@@ -417,14 +581,15 @@ export interface DescribedTag {
  * Tags with a user-written description that may be suggested for a node of `owner` (null: shared
  * node): shared tags, and the owner's own personal ones — never another person's.
  */
-export async function describedTags(tx: Tx, owner: string | null): Promise<DescribedTag[]> {
+export async function describedTags(tx: Tx, owner: string | null, limit = 200): Promise<DescribedTag[]> {
   return (
     await sql<DescribedTag>`
       select id, type, title, summary as description from node
       where type in ('tag', 'topic') and deleted_at is null and title is not null
         and coalesce(btrim(summary), '') <> ''
         and (visibility = 'shared' or owner_id = ${owner})
-      order by title limit 200`.execute(tx)
+      -- The most recently edited first: a cap keeps what the user works on now.
+      order by updated_at desc, title limit ${limit}`.execute(tx)
   ).rows;
 }
 
@@ -448,7 +613,8 @@ const SCAN_MAX_SUGGESTIONS = 100;
 /** Cosine similarity of a passage to the description; conservative, it only suggests. SPEC-GAP: uncalibrated (no eval set yet). */
 const SCAN_MIN_SIMILARITY = 0.75;
 
-const scanHash = (title: string | null, description: string | null) => hash(title ?? '', description ?? '');
+/** Per description and person: a scan only saw what that person can see. */
+const scanHash = (title: string | null, description: string | null, userId: string) => hash(title ?? '', description ?? '', userId);
 
 /**
  * Scans the newest entries the person can see for ones that fit the tag's description and adds
@@ -461,7 +627,7 @@ export async function scanTag(ctx: AppContext, actor: Actor, tagId: string): Pro
     tx.selectFrom('node').select(['id', 'type', 'title', 'summary']).where('id', '=', tagId).where('type', 'in', [...TAG_TYPES]).where('deleted_at', 'is', null).executeTakeFirst(),
   );
   if (!tag?.title || !tag.summary?.trim()) return { suggested: 0, scanned: 0, skipped: 'no description' };
-  const inputHash = scanHash(tag.title, tag.summary);
+  const inputHash = scanHash(tag.title, tag.summary, actor.userId);
   const done = await withTenant(ctx.db, actor, (tx) =>
     tx.selectFrom('extraction').select('id').where('node_id', '=', tagId).where('step', '=', SCAN_STEP).where('step_version', '=', SCAN_VERSION).where('input_hash', '=', inputHash).where('status', '=', 'succeeded').executeTakeFirst(),
   );

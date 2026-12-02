@@ -6,8 +6,7 @@ import { api, type SearchFilters } from '../api';
 import { useDomain } from '../components/domain';
 import { ResultRow } from '../components/ResultRow';
 import { useT } from '../i18n';
-import { formatMoney } from '../lib/format';
-import { filtersToSegments, folderUrl, rangeLabel, tagToken, withoutChip } from '../lib/tags';
+import { filtersToSegments, folderUrl, rangeLabel, sumsLabel, tagToken, withoutChip } from '../lib/tags';
 import { docTypeLabel } from './TagPage';
 
 export function SearchPage() {
@@ -22,12 +21,14 @@ export function SearchPage() {
   const { domain } = useDomain();
   // Ranking internals (timings, signals, ranks) only with ?debug=1.
   const debug = params.has('debug');
-  const r = useQuery({ queryKey: ['search', q, domain, literal.join(',')], queryFn: () => api.search(q, undefined, domain, literal), enabled: q.length > 0 });
+  const [more, setMore] = useState({ q, n: 0 });
+  const limit = 20 + (more.q === q ? more.n : 0);
+  const r = useQuery({ queryKey: ['search', q, domain, literal.join(','), limit], queryFn: () => api.search(q, undefined, domain, literal, limit), enabled: q.length > 0, placeholderData: (prev) => prev });
   const submit = (next: string, text = literal) => setParams({ q: next, ...(text.length ? { text: text.join(',') } : {}) });
   const f = r.data?.filters;
 
   return (
-    <div className="page">
+    <div className="page search-page-pad">
       <form
         className="search-head"
         onSubmit={(e) => {
@@ -48,8 +49,9 @@ export function SearchPage() {
             {f?.tags.map((x) => ` · ${x.title ?? x.name}`).join('')}
             {f?.types.map((x) => ` · ${docTypeLabel(x)}`).join('')}
             {f?.range && ` · ${rangeLabel(f.range)}`}
-            {r.data.totals?.sum != null && ` · ${t('tags.sum', { sum: formatMoney(r.data.totals.sum) })}`}
+            {(r.data.totals?.sums.length ?? 0) > 0 && ` · ${t('tags.sum', { sum: sumsLabel(r.data.totals!.sums) })}`}
           </p>
+          {r.data.signals.includes('date-relaxed') && <p className="meta-line">{t('search.relaxed')}</p>}
           {f && filtersToSegments(f).length > 0 && (
             <button type="button" className="btn sm ghost" onClick={() => navigate(folderUrl(filtersToSegments(f)))}>
               <FolderOpen /> {t('search.openAsFolder')}
@@ -92,6 +94,11 @@ export function SearchPage() {
           />
         ))}
         {r.data && r.data.hits.length === 0 && <div className="empty">{t('search.none')}</div>}
+        {r.data && r.data.hits.length >= limit && limit < 200 && (
+          <button type="button" className="btn ghost load-more" onClick={() => setMore({ q, n: limit - 20 + 40 })}>
+            {t('common.loadMoreHits')}
+          </button>
+        )}
       </div>
     </div>
   );

@@ -70,7 +70,7 @@ export function ResultRow({
           <span>{typeLabel(type)}</span>
           {meta?.from?.title && <span className="sub-from">{meta.from.title}</span>}
           {date && <span>{formatDate(date)}</span>}
-          {meta?.amount != null && <span className="sub-fact">{formatMoney(meta.amount)}</span>}
+          {meta?.amount != null && <span className="sub-fact">{formatMoney(meta.amount, meta.currency ?? 'EUR')}</span>}
           {meta?.due && <span className="sub-due">{t('search.due', { date: formatDate(meta.due) })}</span>}
           {meta?.connections ? <span>{t('palette.links', { count: meta.connections })}</span> : null}
           {facts}

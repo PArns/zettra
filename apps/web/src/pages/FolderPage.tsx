@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeftRight, CalendarDays, FileText, Folder, FolderTree, Hash, Search, X } from 'lucide-react';
+import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, type FolderFacet, type FolderView } from '../api';
 import { useDropActions } from '../components/drop';
@@ -7,8 +8,7 @@ import { ResultRow } from '../components/ResultRow';
 import { PageHeader } from '../components/ui';
 import { useT } from '../i18n';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
-import { formatMoney } from '../lib/format';
-import { folderUrl, searchUrl } from '../lib/tags';
+import { folderUrl, searchUrl, sumsLabel } from '../lib/tags';
 import { docTypeLabel } from './TagPage';
 
 /**
@@ -31,7 +31,10 @@ export function FolderPage() {
         return s;
       }
     });
-  const q = useQuery({ queryKey: ['folder', 'path', ...segments], queryFn: () => api.folder(segments, { limit: segments.length ? 100 : 20 }) });
+  const [more, setMore] = useState({ path: splat, n: 0 });
+  const extra = more.path === splat ? more.n : 0;
+  const limit = (segments.length ? 100 : 20) + extra;
+  const q = useQuery({ queryKey: ['folder', 'path', ...segments, limit], queryFn: () => api.folder(segments, { limit }), placeholderData: (prev) => prev });
   const v = q.data;
   const path = v?.path ?? [];
   const segs = path.map((p) => p.segment);
@@ -70,7 +73,7 @@ export function FolderPage() {
         <div className="folder-totals">
           <span className="tabular">
             {t('tags.entries', { count: v.totals.count })}
-            {v.totals.sum != null && ` · ${t('tags.sum', { sum: formatMoney(v.totals.sum) })}`}
+            {v.totals.sums.length > 0 && ` · ${t('tags.sum', { sum: sumsLabel(v.totals.sums) })}`}
           </span>
           <button type="button" className="btn sm ghost" onClick={() => navigate(searchUrl(query))}>
             <Search /> {t('tags.openInSearch')}
@@ -91,6 +94,11 @@ export function FolderPage() {
               <ResultRow key={i.id} id={i.id} type={i.type} title={i.title ?? t('common.untitled')} date={i.occurredAt} meta={i.meta} onOpen={() => navigate(`/n/${i.id}`)} tabbable />
             ))}
           </div>
+          {v.items.length < v.totals.count && (
+            <button type="button" className="btn ghost load-more" onClick={() => setMore({ path: splat, n: extra + 100 })}>
+              {t('common.loadMore', { count: v.totals.count - v.items.length })}
+            </button>
+          )}
         </section>
       )}
       {v && !root && v.items.length === 0 && <div className="empty">{t('tags.noEntries')}</div>}
@@ -117,7 +125,7 @@ function Facets({ v, root, open }: { v: FolderView; root: boolean; open: (seg: s
           <h2 className="section-title">{root ? t('folder.tags') : t('folder.narrowTags')}</h2>
           <div className="folder-grid">
             {v.tags.map((tag) => (
-              <TagTile key={tag.id} tag={tag} onOpen={() => open(tag.title.toLowerCase())} />
+              <TagTile key={tag.id} tag={tag} onOpen={() => open(tag.segment)} />
             ))}
           </div>
         </section>
@@ -158,6 +166,7 @@ function TagTile({ tag, onOpen }: { tag: FolderView['tags'][number]; onOpen: () 
     <button
       type="button"
       className={`folder-tile drop-target ${tag.child ? 'child' : ''} ${drop.over ? 'drop-over' : ''}`}
+      title={tag.title}
       onClick={onOpen}
       {...drop.props}
       {...nodeDragProps({ id: tag.id, type: tag.type, title: tag.title })}

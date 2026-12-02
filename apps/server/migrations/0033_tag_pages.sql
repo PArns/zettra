@@ -17,6 +17,9 @@ create or replace function zettra_parent_acyclic() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
   if new.parent_id is null or new.parent_id is not distinct from old.parent_id then return new; end if;
+  -- Two concurrent re-parents (A under B, B under A) would each pass the check alone: serialise
+  -- re-parenting per tenant for the rest of the transaction.
+  perform pg_advisory_xact_lock(hashtext('zettra-tag-parent:' || new.tenant_id::text));
   if new.parent_id = new.id or exists (
     with recursive up(id) as (
       select parent_id from node where id = new.parent_id

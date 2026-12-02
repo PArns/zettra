@@ -48,6 +48,8 @@ export const MAIL_LIMITS = {
   maxNesting: 3,
 } as const;
 const ENRICH_VERSION = `enrich-${ENRICH_PROMPT_VERSION}`;
+/** Described tags offered to the model (the prompt sends exactly these; they are part of the input hash). */
+const ENRICH_MAX_TAGS = 50;
 
 export function hash(...parts: string[]): string {
   return createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 32);
@@ -273,7 +275,7 @@ async function runSteps(ctx: AppContext, tenantId: string, nodeId: string, force
   const useLlm = ctx.router.llmAvailable(llmPolicy) && fullText.trim().length > 0;
   // The user's described tags are candidates for the model; they are part of its input (invariant 7).
   const userTags = useLlm
-    ? (await withTenant(ctx.db, asSystem(tenantId), (tx) => describedTags(tx, node.visibility === 'personal' ? node.owner_id : null))).map((t) => ({ name: t.title, description: t.description }))
+    ? (await withTenant(ctx.db, asSystem(tenantId), (tx) => describedTags(tx, node.visibility === 'personal' ? node.owner_id : null, ENRICH_MAX_TAGS))).map((t) => ({ name: t.title, description: t.description }))
     : [];
   const enrichHash = hash(fullText, useLlm ? ctx.router.describeLlm().model ?? '' : 'heuristic', ...(userTags.length ? [JSON.stringify(userTags)] : []));
   let enrichment: Enrichment | undefined;
