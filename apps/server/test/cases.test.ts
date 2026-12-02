@@ -33,6 +33,8 @@ async function settle() {
 const caseOf = async (nodeId: string) =>
   (await ctx.db.selectFrom('edge').select(['dst', 'review']).where('src', '=', nodeId).where('kind', '=', 'in_case').where('review', '<>', 'rejected').executeTakeFirst())?.dst;
 const api = () => createApi(ctx, actor);
+const createCaseVia = async (title: string) =>
+  (await (await api().request('/api/cases', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }) })).json()) as { id: string };
 
 describe('cases assemble themselves', () => {
   let contract = '';
@@ -160,5 +162,43 @@ describe('cases assemble themselves', () => {
     await ctx.db.insertInto('edge').values({ id: crypto.randomUUID(), tenant_id: actor.tenantId, src: a, dst: b, kind: 'related', origin: 'user', confidence: 1, review: 'confirmed' }).execute();
     await backfillCases(ctx);
     expect(await caseOf(a)).toBeUndefined();
+  });
+
+  it('a drop can be undone: only a link or membership the user just created is deleted', async () => {
+    const json = { 'content-type': 'application/json' };
+    const a = await add('Gartenplan Frühjahr: Beete, Hochbeet, Kompost', 'garten-plan.txt');
+    const b = await add('Rechnung Baumarkt: Hochbeet Lärche 120 x 80 cm', 'garten-rechnung.txt');
+    const first = (await (await api().request('/api/edges', { method: 'POST', headers: json, body: JSON.stringify({ src: a, dst: b, kind: 'related' }) })).json()) as { id: string; created: boolean };
+    expect(first.created).toBe(true);
+    // The same link again confirms what is there: nothing new to undo.
+    const again = (await (await api().request('/api/edges', { method: 'POST', headers: json, body: JSON.stringify({ src: a, dst: b, kind: 'related' }) })).json()) as { id: string; created: boolean };
+    expect(again).toEqual({ id: first.id, created: false });
+    expect((await api().request(`/api/edges/${first.id}`, { method: 'DELETE' })).status).toBe(200);
+    expect(await ctx.db.selectFrom('edge').select('id').where('id', '=', first.id).executeTakeFirst()).toBeUndefined();
+    expect((await api().request(`/api/edges/${first.id}`, { method: 'DELETE' })).status).toBe(404);
+
+    // Machine edges and rejections are never deleted this way.
+    const machine = crypto.randomUUID();
+    const rejected = crypto.randomUUID();
+    await ctx.db
+      .insertInto('edge')
+      .values([
+        { id: machine, tenant_id: actor.tenantId, src: b, dst: a, kind: 'related', origin: 'heuristic', confidence: 0.6, review: 'unreviewed' },
+        { id: rejected, tenant_id: actor.tenantId, src: a, dst: b, kind: 'mentions', origin: 'user', confidence: 1, review: 'rejected' },
+      ])
+      .execute();
+    expect((await api().request(`/api/edges/${machine}`, { method: 'DELETE' })).status).toBe(404);
+    expect((await api().request(`/api/edges/${rejected}`, { method: 'DELETE' })).status).toBe(404);
+
+    // Adding to a case answers the membership edge; deleting it takes the node out again.
+    const caseId = (await createCaseVia('Garten 2026')).id;
+    const put = (await (await api().request(`/api/cases/${caseId}/members/${a}`, { method: 'PUT' })).json()) as { ok: boolean; edgeId: string; created: boolean };
+    expect(put.created).toBe(true);
+    const inCase = async () => !!(await ctx.db.selectFrom('edge').select('id').where('src', '=', a).where('dst', '=', caseId).where('kind', '=', 'in_case').executeTakeFirst());
+    expect(await inCase()).toBe(true);
+    expect((await getCase(ctx, actor, caseId))!.members).toBe(1);
+    expect((await api().request(`/api/edges/${put.edgeId}`, { method: 'DELETE' })).status).toBe(200);
+    expect(await inCase()).toBe(false);
+    expect((await getCase(ctx, actor, caseId))!.members).toBe(0);
   });
 });
