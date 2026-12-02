@@ -338,7 +338,18 @@ function TaskPeek({ d, onClose }: { d: NodeDetail; onClose: () => void }) {
         <span className="tabular">{formatDate(due)}</span> <DueChip iso={due} kind={dueKind(kind)} />
       </>,
     ]);
-  if (forEdge)
+  // A meeting's task links to the meeting page, at the moment it was said or written.
+  const meeting = d.node.props as { meetingId?: string; at?: number; utteranceId?: string | null };
+  // Its context is the meeting page (marks and transcript), not a document preview.
+  const fromMeeting = !!forEdge && meeting.meetingId === forEdge.other_id;
+  if (fromMeeting)
+    rows.push([
+      t('meeting.actions.forMeeting'),
+      <Link className="link-btn" to={`/meeting/${meeting.meetingId}${meeting.at != null ? `?t=${meeting.at}${meeting.utteranceId ? `&u=${meeting.utteranceId}` : ''}` : ''}`} onClick={onClose}>
+        {forEdge.other_title ?? t('common.untitled')}
+      </Link>,
+    ]);
+  else if (forEdge)
     rows.push([
       t('dash.peek.for'),
       <button type="button" className="link-btn" onClick={() => actions.peek({ id: forEdge.other_id, type: forEdge.other_type, title: forEdge.other_title })}>
@@ -374,6 +385,7 @@ function TaskPeek({ d, onClose }: { d: NodeDetail; onClose: () => void }) {
       )}
       <LetterView letter={letter} />
       {forEdge &&
+        !fromMeeting &&
         (doc.data ? (
           <>
             <PeekFields fields={doc.data.fields} />

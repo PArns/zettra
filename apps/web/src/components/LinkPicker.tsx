@@ -18,6 +18,7 @@ export function LinkPicker({
   onPick,
   placeholder,
   confirmLabel,
+  types,
 }: {
   source: TargetNode;
   onClose: () => void;
@@ -27,6 +28,8 @@ export function LinkPicker({
   placeholder?: string;
   /** What Enter does, shown in the footer ("verknüpfen", "hinzufügen"). */
   confirmLabel?: string;
+  /** Only these node types (e.g. ['person'] for an assignee). */
+  types?: string[];
 }) {
   const t = useT();
   const actions = useDropActions();
@@ -37,11 +40,12 @@ export function LinkPicker({
   const suggest = useQuery({ queryKey: ['suggest', dq], queryFn: () => api.suggest(dq), enabled: dq.length > 0, placeholderData: keepPreviousData });
   // With an empty query, the last few entries are the likely candidates.
   const dash = useQuery({ queryKey: ['dashboard'], queryFn: api.dashboard, staleTime: 30_000 });
+  const fits = (n: { id: string; type: string }) => n.id !== source.id && (!types || types.includes(n.type));
   const recent = (dash.data?.recent ?? [])
-    .filter((n) => n.id !== source.id)
+    .filter(fits)
     .slice(0, 5)
     .map((n) => ({ id: n.id, type: n.type, title: n.title ?? t('common.untitled'), occurredAt: n.occurred_at ?? null, meta: null }));
-  const items = dq ? (suggest.data ?? []).filter((s) => s.id !== source.id).slice(0, 10) : recent;
+  const items = dq ? (suggest.data ?? []).filter(fits).slice(0, 10) : recent;
   useEffect(() => input.current?.focus(), []);
   useEffect(() => setSel(0), [dq]);
 

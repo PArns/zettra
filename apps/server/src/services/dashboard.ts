@@ -55,7 +55,7 @@ export async function dashboard(ctx: AppContext, actor: Actor) {
       userName: user?.display_name ?? '',
       counts: Object.fromEntries(counts.rows.map((r) => [r.type, r.count])),
       status: Object.fromEntries(status.rows.map((r) => [r.status, r.count])),
-      reviewPending: review.edges + review.fields,
+      reviewPending: review.edges + review.fields + review.actions,
       recent,
       deadlines: deadlines.rows,
       topics: topics.rows,
