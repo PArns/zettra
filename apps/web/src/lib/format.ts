@@ -1,3 +1,4 @@
+import { calendarDays } from './due';
 import type { Field } from '../api';
 import { intlLocale, lookup, t } from '../i18n';
 
@@ -34,6 +35,11 @@ export function formatWeekdayDate(d: Date): string {
 }
 
 /** "Montag, 3. Dezember 2026" / "Monday 3 December 2026". */
+/** "Do., 10.12." — a near date that still names its weekday. */
+export function formatShortDay(iso: string): string {
+  return cached('shortday', (tag) => new Intl.DateTimeFormat(tag, { weekday: 'short', day: '2-digit', month: '2-digit' })).format(new Date(iso.length === 10 ? `${iso}T12:00:00` : iso));
+}
+
 export function formatLongDate(d: Date): string {
   return cached('ldate', (tag) => new Intl.DateTimeFormat(tag, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })).format(d);
 }
@@ -59,8 +65,10 @@ export function relativeTime(iso: string | null | undefined, now = Date.now()): 
   const abs = Math.abs(diff);
   if (abs < 60) return relFmt().format(Math.round(diff), 'second');
   if (abs < 3600) return relFmt().format(Math.round(diff / 60), 'minute');
-  if (abs < 86400) return relFmt().format(Math.round(diff / 3600), 'hour');
-  if (abs < 86400 * 45) return relFmt().format(Math.round(diff / 86400), 'day');
+  // Hours only within the same calendar day; otherwise calendar days ("gestern" means yesterday).
+  const days = calendarDays(new Date(now), new Date(iso));
+  if (days === 0) return relFmt().format(Math.round(diff / 3600), 'hour');
+  if (Math.abs(days) < 45) return relFmt().format(days, 'day');
   return formatDate(iso);
 }
 

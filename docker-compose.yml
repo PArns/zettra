@@ -42,7 +42,7 @@ services:
       # Files wait (and retry) while the scanner is unavailable instead of being processed unscanned.
       AV_REQUIRED: "true"
     ports:
-      - "${ZETTRA_PORT:-4000}:4000"
+      - "0.0.0.0:${ZETTRA_PORT:-4000}:4000" # reachable from the LAN, not only localhost
     volumes:
       - zettra-data:/data
       - ${ZETTRA_INBOX:-./data/inbox}:/inbox

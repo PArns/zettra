@@ -349,7 +349,7 @@ function AccountDialog({ user, onClose }: { user: NonNullable<AuthStatus['user']
   const saveProfile = async (patch: { displayName?: string; locale?: 'de' | 'en' | null }) => {
     try {
       await api.updateProfile(patch);
-      toast(t('auth.saved'));
+      toast(t('auth.profileSaved'));
       void qc.invalidateQueries({ queryKey: ['auth'] });
     } catch (e) {
       toast(t('common.error', { message: (e as Error).message }));

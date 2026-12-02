@@ -28,6 +28,16 @@ export interface AppUserTable {
   created_at: DefaultTimestamp;
   last_login_at: Timestamp | null;
   locale: string | null;
+  dashboard: JsonNullable;
+}
+
+export interface NodeUserStateTable {
+  tenant_id: string;
+  user_id: string;
+  node_id: string;
+  seen_at: Timestamp | null;
+  done_at: Timestamp | null;
+  updated_at: DefaultTimestamp;
 }
 
 export interface CredentialTable {
@@ -331,4 +341,5 @@ export interface DB {
   note_mark: NoteMarkTable;
   speaker_question: SpeakerQuestionTable;
   page_version: PageVersionTable;
+  node_user_state: NodeUserStateTable;
 }

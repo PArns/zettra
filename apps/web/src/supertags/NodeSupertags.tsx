@@ -10,33 +10,33 @@ import { FieldValueEdit } from './FieldValue';
 
 type TagLook = { key: string; icon: string | null; color: string | null; builtin?: boolean };
 
-/** Built-in supertags: lucide glyph, the emoji they were seeded with, and the node type whose hue they wear. */
-const BUILTIN: Record<string, [LucideIcon, string, string?]> = {
+/** Built-in supertags: lucide glyph and the emoji they were seeded with. */
+const BUILTIN: Record<string, [LucideIcon, string]> = {
   invoice: [Receipt, '🧾'],
   contract: [FileText, '📄'],
   policy: [ShieldCheck, '🛡️'],
   payslip: [Banknote, '💶'],
   authority_letter: [Landmark, '🏛️'],
-  person: [User, '👤', 'person'],
-  org: [Building2, '🏢', 'org'],
-  event: [Calendar, '📅', 'event'],
-  task: [ListChecks, '✅', 'task'],
-  case: [Briefcase, '🗂️', 'other'],
+  person: [User, '👤'],
+  org: [Building2, '🏢'],
+  event: [Calendar, '📅'],
+  task: [ListChecks, '✅'],
+  case: [Briefcase, '🗂️'],
   project: [Rocket, '🚀'],
   car: [Car, '🚗'],
   home: [House, '🏠'],
 };
 
 /**
- * A supertag's icon tile: a lucide glyph in the type's hue (node-type supertags wear `--t-*`, the
- * others their own colour). An emoji only shows when the user chose one.
+ * A supertag's icon tile: a lucide glyph in the colour the user picked for the type (built-in
+ * ones too). An emoji only shows when the user chose one.
  */
 export function SupertagIcon({ s, size = 'md' }: { s: TagLook; size?: 'sm' | 'md' }) {
   const b = s.builtin ? BUILTIN[s.key] : undefined;
   const emoji = s.icon && s.icon !== b?.[1] ? s.icon : null;
   const Icon = b?.[0] ?? Hash;
   return (
-    <span className={`st-tile ${size} ${b?.[2] ? `type-${b[2]}` : ''}`} data-color={s.color ?? undefined} aria-hidden="true">
+    <span className={`st-tile ${size}`} data-color={s.color ?? undefined} aria-hidden="true">
       {emoji ?? <Icon />}
     </span>
   );

@@ -2,14 +2,16 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, CalendarRange } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../api';
+import { api, type UpcomingEvent } from '../api';
+import { Agenda, dayOf } from '../dash/agenda';
 import { intlLocale, useT } from '../i18n';
 import { addDays, CAL_KINDS, groupByDay, parseYmd, startOfWeek, today } from '../lib/calendar';
 import { CalendarItem } from './CalendarItem';
 import { useDomain } from './domain';
+import { DashCard } from '../dash/layout';
 
-/** Two weeks on the Zia page: a dot per item kind and day; a day opens its items inline. */
-export function MiniCalendar() {
+/** Appointments on the Zia page: two weeks with a dot per item kind and day, and the week's agenda under it; another day opens its items inline. */
+export function MiniCalendar({ events }: { events: UpcomingEvent[] }) {
   const t = useT();
   const { domain } = useDomain();
   const now = today();
@@ -21,18 +23,20 @@ export function MiniCalendar() {
   const tag = intlLocale();
   const days = Array.from({ length: 14 }, (_, i) => addDays(from, i));
   const items = byDay.get(sel) ?? [];
+  const todays = events.filter((e) => dayOf(e) === now).length;
 
   return (
-    <div className="glass card mini-cal">
-      <div className="card-head">
-        <span className="ico">
-          <CalendarRange />
-        </span>
-        {t('calendar.twoWeeks')}
+    <DashCard
+      id="calendar"
+      icon={CalendarRange}
+      className="mini-cal"
+      count={todays ? t('dash.events.today', { count: todays }) : events.length ? t('dash.events.week', { count: events.length }) : t('dash.events.none')}
+      more={
         <Link to={`/calendar?d=${sel}`} className="more">
           {t('calendar.open')} <ArrowRight size={12} />
         </Link>
-      </div>
+      }
+    >
       <div className="mini-grid" role="grid">
         {days.map((d) => {
           const list = byDay.get(d) ?? [];
@@ -58,18 +62,23 @@ export function MiniCalendar() {
           );
         })}
       </div>
-      <div className="mini-list">
-        <div className="mini-date">{new Intl.DateTimeFormat(tag, { weekday: 'long', day: 'numeric', month: 'long' }).format(parseYmd(sel))}</div>
-        {items.slice(0, 5).map((i) => (
-          <CalendarItem key={`${i.kind}-${i.id}`} item={i} />
-        ))}
-        {items.length > 5 && (
-          <Link to={`/calendar?d=${sel}`} className="cal-more">
-            {t('calendar.more', { count: items.length - 5 })}
-          </Link>
-        )}
-        {items.length === 0 && <div className="feed-empty">{t('calendar.emptyDay')}</div>}
-      </div>
-    </div>
+      {/* Today selected: the week's appointments as an agenda; another day: everything on it. */}
+      {sel === now ? (
+        <Agenda events={events} />
+      ) : (
+        <div className="mini-list">
+          <div className="mini-date">{new Intl.DateTimeFormat(tag, { weekday: 'long', day: 'numeric', month: 'long' }).format(parseYmd(sel))}</div>
+          {items.slice(0, 5).map((i) => (
+            <CalendarItem key={`${i.kind}-${i.id}`} item={i} />
+          ))}
+          {items.length > 5 && (
+            <Link to={`/calendar?d=${sel}`} className="cal-more">
+              {t('calendar.more', { count: items.length - 5 })}
+            </Link>
+          )}
+          {items.length === 0 && <div className="feed-empty">{t('calendar.emptyDay')}</div>}
+        </div>
+      )}
+    </DashCard>
   );
 }

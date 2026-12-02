@@ -12,7 +12,7 @@ import { getCase, listCases } from './services/cases.js';
 import { recall, remember } from './services/memory.js';
 import { domainIdForKey, inDomainSql, listDomains, setDomain } from './services/domains.js';
 import { ingest } from './services/ingest.js';
-import { attention, contracts, ledger, openTasks, updateTask } from './services/assistant.js';
+import { attention, contracts, createTask, ledger, openTasks, updateTask } from './services/assistant.js';
 import { getNode, neighbors, reviewEdge, reviewQueue } from './services/nodes.js';
 import { search } from './services/search.js';
 import { getMeeting, personStatements } from './services/meetings.js';
@@ -480,36 +480,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
       },
     },
     async ({ title, due, forNode, kind, agent }) => {
-      const result = await withTenant(ctx.db, actor.tenantId, async (tx) => {
-        if (forNode) {
-          const target = await tx.selectFrom('node').select('id').where('id', '=', forNode).where('deleted_at', 'is', null).executeTakeFirst();
-          if (!target) return undefined;
-        }
-        const id = newId();
-        await tx
-          .insertInto('node')
-          .values({
-            id,
-            tenant_id: actor.tenantId,
-            space_id: actor.spaceId,
-            owner_id: actor.userId || null,
-            type: 'task',
-            title,
-            occurred_at: due ? new Date(`${due}T00:00:00Z`) : null,
-            source: 'agent',
-            source_ref: null,
-            status: 'ready',
-            props: json({ kind: kind ?? 'todo', done: false, confidence: 1, origin: 'agent', agent: agent ?? 'mcp-agent', review: 'unreviewed' }),
-          })
-          .execute();
-        if (forNode) {
-          await tx
-            .insertInto('edge')
-            .values({ id: newId(), tenant_id: actor.tenantId, src: id, dst: forNode, kind: 'due_for', origin: 'agent', confidence: 0.9, review: 'unreviewed', evidence: json([{ agent: agent ?? 'mcp-agent', reason: 'task created by agent' }]), extraction_id: null })
-            .execute();
-        }
-        return id;
-      });
+      const result = await createTask(ctx, actor, { title, due, forNode, kind, origin: 'agent', agent });
       return result ? text({ taskId: result }) : { ...text('forNode not found'), isError: true };
     },
   );

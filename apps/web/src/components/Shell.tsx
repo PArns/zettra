@@ -87,12 +87,14 @@ export function Shell({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => setDrawer(false), [location.pathname]);
   useEffect(() => recordPath(location.pathname + location.search), [location.pathname, location.search]);
-  // A short fade-and-rise of the content column on every page change (transform and opacity only).
+  // A short fade-and-rise of the content column when the section changes (transform and opacity
+  // only). Moving inside a section (/types/a → /types/b) keeps the page still: no jump.
   const mainRef = useRef<HTMLElement>(null);
+  const section = location.pathname.split('/')[1];
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     mainRef.current?.animate?.([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
-  }, [location.pathname]);
+  }, [section]);
 
   // Files dropped anywhere that no target claims → Briefkasten.
   useEffect(() => {
