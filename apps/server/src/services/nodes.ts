@@ -294,17 +294,32 @@ export async function reviewField(
   });
 }
 
-/** Manual link created by the user — confirmed by definition. */
-export async function addEdge(ctx: AppContext, actor: Actor, src: string, dst: string, kind: string) {
+/**
+ * Manual link created by the user — confirmed by definition. `created` is false when the link
+ * existed already (a suggestion it confirms, or a link drawn before): then there is nothing to undo.
+ */
+export async function addEdge(ctx: AppContext, actor: Actor, src: string, dst: string, kind: string): Promise<{ id: string; created: boolean }> {
   if (src === dst) throw new Error('cannot link a node to itself');
   return withTenant(ctx.db, actor, async (tx) => {
-    const id = newId();
-    await tx
+    const row = await tx
       .insertInto('edge')
-      .values({ id, tenant_id: actor.tenantId, src, dst, kind, origin: 'user', confidence: 1, review: 'confirmed' })
+      .values({ id: newId(), tenant_id: actor.tenantId, src, dst, kind, origin: 'user', confidence: 1, review: 'confirmed' })
       .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doUpdateSet({ review: 'confirmed', origin: 'user', updated_at: new Date() }))
-      .execute();
-    return id;
+      .returning(['id', sql<boolean>`(xmax = 0)`.as('created')])
+      .executeTakeFirstOrThrow();
+    return { id: row.id, created: row.created };
+  });
+}
+
+/**
+ * Undo of a link the user just made (a drop, "Rückgängig" in the toast): deletes the edge only
+ * while it is the user's own confirmed link. Machine edges and rejections (which keep suppressing
+ * a re-creation) are never deleted here. Returns the removed edge's kind and target, or null.
+ */
+export async function removeUserEdge(ctx: AppContext, actor: Actor, id: string): Promise<{ kind: string; dst: string } | null> {
+  return withTenant(ctx.db, actor, async (tx) => {
+    const row = await tx.deleteFrom('edge').where('id', '=', id).where('origin', '=', 'user').where('review', '=', 'confirmed').returning(['kind', 'dst']).executeTakeFirst();
+    return row ?? null;
   });
 }
 

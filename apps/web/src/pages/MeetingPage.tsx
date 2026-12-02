@@ -6,7 +6,9 @@ import { InkCanvas, type InkStroke } from '../components/InkCanvas';
 import { MeetingActions } from '../components/MeetingActions';
 import { SpeakerQuestion } from '../components/SpeakerQuestion';
 import { PageHeader, PageSkeleton, useToast } from '../components/ui';
+import { useDropActions } from '../components/drop';
 import { useT } from '../i18n';
+import { useDropTarget } from '../lib/dnd';
 import { extensionFor, fmtClock, MarkBatcher, meetingApi, pickRecorderMime, speakerNumbers, type Mark, type MeetingView, type StrokePayload } from '../lib/meeting';
 
 /** /meeting/new — name the meeting (optionally for a calendar event: ?event=<id>), then record. */
@@ -68,6 +70,8 @@ function MeetingView({ m }: { m: MeetingView }) {
   const [params] = useSearchParams();
   const noteId = m.note.id;
   const refresh = useCallback(() => void qc.invalidateQueries({ queryKey: ['meeting', noteId] }), [qc, noteId]);
+  const dropActions = useDropActions();
+  const drop = useDropTarget(dropActions.ontoNode({ id: noteId, type: 'note', title: m.note.title ?? null }));
   const fail = useCallback((e: unknown) => toast(t('common.error', { message: (e as Error).message })), [toast, t]);
 
   // ---- recording -------------------------------------------------------------------------------
@@ -190,8 +194,9 @@ function MeetingView({ m }: { m: MeetingView }) {
 
   const status = rec.phase === 'uploading' ? t('meeting.uploading') : m.recording && !PROCESSED.includes(m.recording.status) ? t('meeting.processing') : null;
 
+  // Files and entries dropped on the meeting hang on its note (attachments, links), as on a note page.
   return (
-    <div className="page meeting">
+    <div className={`page meeting drop-target ${drop.over ? 'drop-over' : ''}`} {...drop.props}>
       <PageHeader icon={NotebookPen} kicker={t('meeting.kicker')} title={m.note.title ?? t('common.untitled')}>
         {m.event && (
           <Link className="chip" to={`/n/${m.event.id}`}>

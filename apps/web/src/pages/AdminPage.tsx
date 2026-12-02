@@ -7,6 +7,7 @@ import { PageHeader, PageSkeleton, useToast } from '../components/ui';
 import { TimeZoneField } from '../components/TimeZoneField';
 import { lookup, useT } from '../i18n';
 import { formatDate, formatMoney, formatNumber } from '../lib/format';
+import { fieldsSubmitOnEnter, submitOnEnter } from '../lib/keys';
 import { intlLocale } from '../i18n';
 
 const TOKEN_KEY = 'zettra.adminToken';
@@ -149,6 +150,7 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
               aria-label={t('admin.ai.apiKey')}
               style={{ flex: 1, minWidth: 200 }}
               autoComplete="new-password"
+              onKeyDown={submitOnEnter(() => key.length >= 10 && ai.mutate({ anthropicKey: key }))}
             />
             <button className="btn primary" disabled={key.length < 10} onClick={() => ai.mutate({ anthropicKey: key })}>
               {t('common.save')}
@@ -384,6 +386,8 @@ function GoogleSettings({ token, o, onSaved }: { token: string; o: AdminOverview
     },
     onError: (e) => toast((e as Error).message),
   });
+  const googleReady = clientId.length >= 10 && (o.google.configured || !!secret);
+  const saveGoogle = () => googleReady && !save.isPending && save.mutate();
   return (
     <div className="admin-card panel">
       <div className="prop">
@@ -399,7 +403,7 @@ function GoogleSettings({ token, o, onSaved }: { token: string; o: AdminOverview
       <div className="prop">
         <div className="prop-key">{t('admin.google.clientId')}</div>
         <div className="prop-value">
-          <input className="field" style={{ flex: 1 }} value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="….apps.googleusercontent.com" aria-label={t('admin.google.clientId')} />
+          <input className="field" style={{ flex: 1 }} value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="….apps.googleusercontent.com" aria-label={t('admin.google.clientId')} onKeyDown={submitOnEnter(saveGoogle)} />
         </div>
       </div>
       <div className="prop">
@@ -414,8 +418,9 @@ function GoogleSettings({ token, o, onSaved }: { token: string; o: AdminOverview
             placeholder={o.google.configured ? t('admin.google.keepUnchanged') : 'GOCSPX-…'}
             aria-label={t('admin.google.clientSecret')}
             autoComplete="new-password"
+            onKeyDown={submitOnEnter(saveGoogle)}
           />
-          <button className="btn primary" disabled={clientId.length < 10 || (!o.google.configured && !secret)} onClick={() => save.mutate()}>
+          <button className="btn primary" disabled={!googleReady} onClick={saveGoogle}>
             {t('common.save')}
           </button>
         </div>
@@ -619,8 +624,9 @@ function GroupRow({
   const docCount = docs.trim() === '' ? null : /^\d+$/.test(docs.trim()) ? Number(docs.trim()) : undefined;
   const valid = name.trim().length > 0 && bytes !== undefined && docCount !== undefined;
   const others = all.groups.filter((x) => x.id !== grp?.id);
+  const submit = () => valid && onSave({ name: name.trim(), maxBytes: bytes, maxDocs: docCount, features });
   return (
-    <tr className={grp ? '' : 'new-row'}>
+    <tr className={grp ? '' : 'new-row'} onKeyDown={fieldsSubmitOnEnter(submit)}>
       <td className="g-name">
         <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('admin.groups.newGroup')} aria-label={t('admin.groups.name')} maxLength={60} />
         {isDefault && <div className="faint" style={{ marginTop: 4 }}>{t('admin.groups.isDefault')}</div>}
@@ -646,7 +652,7 @@ function GroupRow({
       <td className="tabular g-members" data-label={t('admin.groups.members')}>{grp ? formatNumber(grp.members) : ''}</td>
       <td className="g-actions">
         <div className="group-actions">
-          <button className="btn sm primary" disabled={!valid} onClick={() => valid && onSave({ name: name.trim(), maxBytes: bytes, maxDocs: docCount, features })}>
+          <button className="btn sm primary" disabled={!valid} onClick={submit}>
             {grp ? t('common.save') : t('admin.groups.create')}
           </button>
           {grp && !isDefault && (

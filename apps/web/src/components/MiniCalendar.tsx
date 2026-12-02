@@ -5,7 +5,9 @@ import { Link } from 'react-router-dom';
 import { api, type UpcomingEvent } from '../api';
 import { Agenda, dayOf } from '../dash/agenda';
 import { intlLocale, useT } from '../i18n';
-import { addDays, CAL_KINDS, groupByDay, parseYmd, startOfWeek, today } from '../lib/calendar';
+import { addDays, CAL_KINDS, groupByDay, parseYmd, startOfWeek, today, type CalItem } from '../lib/calendar';
+import { roveFocus } from '../lib/keys';
+import { useDayDrop } from './drop';
 import { CalendarItem } from './CalendarItem';
 import { useDomain } from './domain';
 import { DashCard } from '../dash/layout';
@@ -37,30 +39,11 @@ export function MiniCalendar({ events, ahead }: { events: UpcomingEvent[]; /** D
         </Link>
       }
     >
-      <div className="mini-grid" role="grid">
-        {days.map((d) => {
-          const list = byDay.get(d) ?? [];
-          const kinds = CAL_KINDS.filter((k) => list.some((i) => i.kind === k));
-          const date = parseYmd(d);
-          return (
-            <button
-              key={d}
-              type="button"
-              className={`mini-day ${d === now ? 'today' : ''} ${d === sel ? 'sel' : ''} ${d < now ? 'past' : ''}`}
-              onClick={() => setSel(d)}
-              aria-pressed={d === sel}
-              aria-label={`${new Intl.DateTimeFormat(tag, { weekday: 'long', day: 'numeric', month: 'long' }).format(date)}: ${list.length}`}
-            >
-              <span className="wd">{new Intl.DateTimeFormat(tag, { weekday: 'narrow' }).format(date)}</span>
-              <span className="num">{date.getDate()}</span>
-              <span className="dots">
-                {kinds.map((k) => (
-                  <i key={k} className={`k-${k}`} />
-                ))}
-              </span>
-            </button>
-          );
-        })}
+      {/* One tab stop (the selected day); ←/→ walk the days. Each day takes drops (move, follow-up). */}
+      <div className="mini-grid" role="group" aria-label={t('calendar.open')} onKeyDown={(e) => roveFocus(e, [...e.currentTarget.querySelectorAll<HTMLElement>('.mini-day')], { orientation: 'horizontal' })}>
+        {days.map((d) => (
+          <MiniDay key={d} d={d} list={byDay.get(d) ?? []} now={now} sel={sel} onPick={setSel} />
+        ))}
       </div>
       {/* Today selected: the week's appointments as an agenda; another day: everything on it. */}
       {sel === now ? (
@@ -80,5 +63,31 @@ export function MiniCalendar({ events, ahead }: { events: UpcomingEvent[]; /** D
         </div>
       )}
     </DashCard>
+  );
+}
+
+function MiniDay({ d, list, now, sel, onPick }: { d: string; list: CalItem[]; now: string; sel: string; onPick: (d: string) => void }) {
+  const tag = intlLocale();
+  const drop = useDayDrop(d);
+  const kinds = CAL_KINDS.filter((k) => list.some((i) => i.kind === k));
+  const date = parseYmd(d);
+  return (
+    <button
+      type="button"
+      className={`mini-day drop-target ${d === now ? 'today' : ''} ${d === sel ? 'sel' : ''} ${d < now ? 'past' : ''} ${drop.over ? 'drop-over' : ''}`}
+      onClick={() => onPick(d)}
+      aria-pressed={d === sel}
+      tabIndex={d === sel ? 0 : -1}
+      aria-label={`${new Intl.DateTimeFormat(tag, { weekday: 'long', day: 'numeric', month: 'long' }).format(date)}: ${list.length}`}
+      {...drop.props}
+    >
+      <span className="wd">{new Intl.DateTimeFormat(tag, { weekday: 'narrow' }).format(date)}</span>
+      <span className="num">{date.getDate()}</span>
+      <span className="dots">
+        {kinds.map((k) => (
+          <i key={k} className={`k-${k}`} />
+        ))}
+      </span>
+    </button>
   );
 }

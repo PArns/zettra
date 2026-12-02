@@ -149,7 +149,8 @@ function TaskDialog({ node, onClose }: { node: ActionNode; onClose: () => void }
   );
 }
 
-function CaseDialog({ node, onClose }: { node: ActionNode; onClose: () => void }) {
+/** Pick an open case for an entry (or start a new one): the keyboard way to drop it on a case. */
+export function CaseDialog({ node, onClose }: { node: ActionNode; onClose: () => void }) {
   const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
@@ -170,7 +171,7 @@ function CaseDialog({ node, onClose }: { node: ActionNode; onClose: () => void }
   });
   if (creating) return <NewCaseDialog nodeIds={[node.id]} onClose={onClose} />;
   return (
-    <DialogShell title={t('dash.case.title', { title: node.title ?? t('common.untitled') })} icon={<Briefcase />} onClose={onClose}>
+    <DialogShell title={t('dash.case.title', { title: node.title ?? t('common.untitled') })} icon={<Briefcase />} onClose={onClose} onSubmit={() => rows[0] && !add.isPending && add.mutate(rows[0].id)}>
       <input className="field" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('dash.case.filter')} aria-label={t('dash.case.filter')} />
       <div className="dash-pick" role="list">
         {cases.isPending && <div className="skeleton dash-pick-skel" aria-hidden="true" />}

@@ -19,6 +19,8 @@ import { Ellipsis } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useI18n, useT, LOCALES, type Locale } from '../i18n';
 import { statusLabel } from '../lib/format';
+import { roveFocus } from '../lib/keys';
+import { isTopLayer, popLayer, pushLayer } from '../lib/layers';
 
 export function iconFor(type: string, contentKind?: string | null): LucideIcon {
   if (type === 'email') return Mail;
@@ -162,6 +164,8 @@ export function Track({ className = '', children, ...rest }: HTMLAttributes<HTML
     const place = () => {
       const on = el.querySelector<HTMLElement>(':scope > .on, :scope > .active, :scope > [aria-pressed="true"], :scope > [aria-selected="true"]');
       el.style.setProperty('--thumb-o', on ? '1' : '0');
+      // One tab stop per track (the active segment); ←/→ move between segments.
+      for (const b of segments(el)) b.tabIndex = !on || b === on ? 0 : -1;
       if (!on) return;
       el.style.setProperty('--thumb-x', `${on.offsetLeft}px`);
       el.style.setProperty('--thumb-w', `${on.offsetWidth}px`);
@@ -178,11 +182,21 @@ export function Track({ className = '', children, ...rest }: HTMLAttributes<HTML
       mo.disconnect();
     };
   }, []);
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    rest.onKeyDown?.(e);
+    if (e.defaultPrevented || e.target === e.currentTarget || e.altKey || e.metaKey || e.ctrlKey) return;
+    // Arrow keys select like a radio group: focus moves and the segment is chosen.
+    roveFocus(e, segments(e.currentTarget), { orientation: 'horizontal', wrap: true })?.click();
+  };
   return (
-    <div ref={ref} className={`track ${className}`} {...rest}>
+    <div ref={ref} className={`track ${className}`} {...rest} onKeyDown={onKeyDown}>
       {children}
     </div>
   );
+}
+
+function segments(el: HTMLElement): HTMLElement[] {
+  return [...el.querySelectorAll<HTMLElement>(':scope > button:not([disabled]), :scope > a[href]')];
 }
 
 /** DE | EN segmented switch; the choice is persisted by the i18n provider. */
@@ -251,9 +265,6 @@ export function useLeaving(ms = 220) {
   return { leaving, gone, remove, restore };
 }
 
-/** Open dialogs, oldest first. */
-const openDialogs: object[] = [];
-
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
@@ -263,20 +274,22 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([t
 export function useDialog(ref: React.RefObject<HTMLElement | null>, onClose: () => void) {
   const close = useRef(onClose);
   close.current = onClose;
+  // The opener is read on the first render, before an autoFocus inside the dialog moves the focus.
+  const [opener] = useState(() => (typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null)));
   useEffect(() => {
     const el = ref.current;
-    const trigger = document.activeElement as HTMLElement | null;
-    const token = {};
-    openDialogs.push(token);
+    const trigger = opener;
+    const token = pushLayer();
     if (el && !el.contains(document.activeElement)) (el.querySelector<HTMLElement>('[autofocus], input, textarea, select') ?? el.querySelector<HTMLElement>(FOCUSABLE) ?? el).focus();
     const onKey = (e: KeyboardEvent) => {
       // Only the topmost dialog handles keys (a dialog opened from a side panel closes alone).
-      if (!el || openDialogs[openDialogs.length - 1] !== token) return;
+      if (!el || !isTopLayer(token)) return;
       if (e.key === 'Escape') {
+        if (editorPopupOpen()) return;
         e.stopPropagation();
         close.current();
       } else if (e.key === 'Tab') {
-        const items = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
+        const items = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null && x.tabIndex >= 0);
         if (!items.length) return;
         const first = items[0]!;
         const last = items[items.length - 1]!;
@@ -291,7 +304,7 @@ export function useDialog(ref: React.RefObject<HTMLElement | null>, onClose: () 
     };
     document.addEventListener('keydown', onKey, true);
     return () => {
-      openDialogs.splice(openDialogs.indexOf(token), 1);
+      popLayer(token);
       document.removeEventListener('keydown', onKey, true);
       if (trigger && document.contains(trigger)) trigger.focus();
     };
@@ -306,42 +319,114 @@ export function Portal({ children }: { children: ReactNode }) {
   return createPortal(children, document.body);
 }
 
-/** Rarely used actions behind a "…" button, so the visible row keeps only what matters. */
-/** Closes a popover on a click outside `ref` or on Escape, while `open`. */
+/** An editor's "/" or "@" popup takes the Escape itself (it closes first, the dialog stays). */
+function editorPopupOpen(): boolean {
+  return !!document.querySelector('.ed-menu');
+}
+
+/**
+ * A layer that is not a modal (a menu, a popover, an answer panel): while `open` it is on the layer
+ * stack, so Escape closes only the topmost layer and global shortcuts stay quiet.
+ */
+export function useLayer(open: boolean, onEscape: () => void) {
+  const esc = useRef(onEscape);
+  esc.current = onEscape;
+  useEffect(() => {
+    if (!open) return;
+    const token = pushLayer();
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !isTopLayer(token) || editorPopupOpen()) return;
+      e.stopPropagation();
+      esc.current();
+    };
+    document.addEventListener('keydown', key, true);
+    return () => {
+      popLayer(token);
+      document.removeEventListener('keydown', key, true);
+    };
+  }, [open]);
+}
+
+/**
+ * Closes a popover on a click outside `ref` or on Escape, while `open`. Escape hands the focus
+ * back to the popover's trigger (`[aria-haspopup]` or `[aria-expanded]` inside `ref`).
+ */
 export function useDismiss(open: boolean, close: () => void, ref: RefObject<HTMLElement | null>) {
+  useLayer(open, () => {
+    close();
+    ref.current?.querySelector<HTMLElement>('[aria-haspopup], [aria-expanded]')?.focus();
+  });
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && close();
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && close();
     window.addEventListener('mousedown', away);
-    window.addEventListener('keydown', esc);
-    return () => {
-      window.removeEventListener('mousedown', away);
-      window.removeEventListener('keydown', esc);
-    };
+    return () => window.removeEventListener('mousedown', away);
   }, [open, close, ref]);
 }
 
+/**
+ * Keyboard for a `role="menu"` list: focus goes to the first item when it opens, ↑/↓/Home/End
+ * move (wrapping), Tab closes it. Spread the result on the menu element.
+ */
+export function useMenuKeys(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) menuItems(ref.current)[0]?.focus({ preventScroll: true });
+  }, [open]);
+  return {
+    ref,
+    onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.key === 'Tab') close();
+      else roveFocus(e, menuItems(e.currentTarget), { wrap: true });
+    },
+  };
+}
+
+function menuItems(el: HTMLElement | null): HTMLElement[] {
+  return el ? [...el.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])')] : [];
+}
+
+/** Rarely used actions behind a "…" button, so the visible row keeps only what matters. */
 export function MoreMenu({ items }: { items: Array<{ icon: LucideIcon; label: string; onSelect: () => void; danger?: boolean }> }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  useDismiss(open, () => setOpen(false), ref);
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(open, close, ref);
+  const keys = useMenuKeys(open, close);
   return (
     <div className="menu-wrap" ref={ref}>
-      <button type="button" className="icon-btn" aria-label={t('common.moreActions')} title={t('common.moreActions')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={t('common.moreActions')}
+        title={t('common.moreActions')}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          // ↓ opens the menu as well (focus lands on its first item).
+          if (e.key === 'ArrowDown' && !open) {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+      >
         <Ellipsis />
       </button>
       {open && (
-        <div className="menu menu-icons" role="menu">
+        <div className="menu menu-icons" role="menu" {...keys}>
           {items.map(({ icon: Icon, label, onSelect, danger }) => (
             <button
               key={label}
               type="button"
               className={danger ? 'danger' : undefined}
               role="menuitem"
+              tabIndex={-1}
               onClick={() => {
                 setOpen(false);
+                // The menu (and the focused item) is gone: keep the focus on the trigger.
+                ref.current?.querySelector<HTMLElement>('[aria-haspopup]')?.focus();
                 onSelect();
               }}
             >

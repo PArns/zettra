@@ -6,6 +6,7 @@ import { api } from '../api';
 import { ActionEditForm } from '../components/MeetingActions';
 import { NodeIcon, PageHeader, useLeaving, useToast } from '../components/ui';
 import { DueChip } from '../dash/due';
+import { useHotkeys } from '../components/Hotkeys';
 import { useT } from '../i18n';
 import { nodeDragProps } from '../lib/dnd';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, originLabel } from '../lib/format';
@@ -169,18 +170,13 @@ export function Review() {
     });
   };
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (editing || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      const item = flat[sel];
-      if (e.key === 'j' || e.key === 'ArrowDown') setSel((s) => Math.min(s + 1, flat.length - 1));
-      else if (e.key === 'k' || e.key === 'ArrowUp') setSel((s) => Math.max(s - 1, 0));
-      else if (item && (e.key === 'y' || e.key === 'Enter')) decide([item], true);
-      else if (item && (e.key === 'n' || e.key === 'Backspace')) decide([item], false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
+  // Page keys: j/k or ↑/↓ move, y/↵ confirm, n/⌫ reject (they win over the global "n").
+  const item = flat[sel];
+  const down = () => setSel((s) => Math.min(s + 1, flat.length - 1));
+  const up = () => setSel((s) => Math.max(s - 1, 0));
+  const yes = () => !editing && item && decide([item], true);
+  const no = () => !editing && item && decide([item], false);
+  useHotkeys({ j: down, arrowdown: down, k: up, arrowup: up, y: yes, enter: yes, n: no, backspace: no });
 
   useEffect(() => setSel((s) => Math.min(s, Math.max(0, flat.length - 1))), [flat.length]);
 

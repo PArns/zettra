@@ -5,11 +5,11 @@ import { useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { CalendarItem } from '../components/CalendarItem';
 import { useDomain } from '../components/domain';
-import { useDropActions } from '../components/drop';
+import { useDayDrop } from '../components/drop';
+import { useHotkeys } from '../components/Hotkeys';
 import { Track } from '../components/ui';
 import { intlLocale, useT, type MessageKey } from '../i18n';
 import { addDays, addMonths, CAL_KINDS, groupByDay, parseYmd, startOfMonth, startOfWeek, today, type CalItem, type CalKind } from '../lib/calendar';
-import { useDropTarget } from '../lib/dnd';
 import { formatLongDate } from '../lib/format';
 
 type View = 'month' | 'week' | 'agenda';
@@ -93,18 +93,8 @@ export function CalendarPage() {
     setSelected(today());
   };
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === 'ArrowLeft') step(-1);
-      else if (e.key === 'ArrowRight') step(1);
-      else if (e.key === 't') goToday();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
+  // ← → page, t jumps to today (not while a field, button or segment has the keys).
+  useHotkeys({ arrowleft: () => step(-1), arrowright: () => step(1), t: goToday });
   useEffect(() => {
     if (params.get('d')) setParams({}, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -205,17 +195,6 @@ export function CalendarPage() {
       </div>
     </div>
   );
-}
-
-/** Drop target for a whole day: tasks move there, files are uploaded. */
-function useDayDrop(day: string) {
-  const t = useT();
-  const actions = useDropActions();
-  const label = new Intl.DateTimeFormat(intlLocale(), { weekday: 'short', day: 'numeric', month: 'short' }).format(parseYmd(day));
-  return useDropTarget({
-    files: { label: t('dnd.uploadInbox'), run: (files) => actions.upload(files, {}, t('dnd.uploadInbox')) },
-    node: (n) => (n.bucket || n.type === 'task' ? { label: t('dnd.moveTo', { date: label }), run: () => actions.reschedule(n, day, label) } : null),
-  });
 }
 
 function DayCell({

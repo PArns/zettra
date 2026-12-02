@@ -1,7 +1,7 @@
 import { calendarView } from '../services/calendar-view.js';
 import { caseCandidates, dismissCandidate, suggestForCase, suggestForTitle } from '../services/case-suggest.js';
 import { listMemories, recall, remember, setReview, updateMemory } from '../services/memory.js';
-import { assignCases, leaveCases, CASE_EDGES, createCase, getCase, listCases, rebuildCases, setCaseMember, updateCase } from '../services/cases.js';
+import { assignCases, leaveCases, CASE_EDGES, createCase, getCase, listCases, rebuildCases, refreshCaseById, setCaseMember, updateCase } from '../services/cases.js';
 import { messages } from '../i18n.js';
 import {
   addMarks,
@@ -62,6 +62,7 @@ import { dashboard, getLayout, importantMails, recentJobs, setLayout, setNodeSta
 import { ingest, reprocess } from '../services/ingest.js';
 import {
   addEdge,
+  removeUserEdge,
   allExist,
   attachToNote,
   deleteNode,
@@ -1043,10 +1044,18 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
   app.post('/api/edges', async (c) => {
     const input = parse(z.object({ src: uuid, dst: uuid, kind: z.enum(EDGE_KINDS) }), await c.req.json());
-    const id = await addEdge(ctx, actor, input.src, input.dst, input.kind);
+    const { id, created } = await addEdge(ctx, actor, input.src, input.dst, input.kind);
     // A link the user draws can join two matters into one case.
     if ((CASE_EDGES as readonly string[]).includes(input.kind)) await withTenant(ctx.db, actor, (tx) => assignCases(tx, actor, input.src));
-    return c.json({ id }, 201);
+    return c.json({ id, created }, 201);
+  });
+  // "Rückgängig" right after a drop: only the user's own confirmed link goes (never machine edges
+  // or rejections). SPEC-GAP: a case formed by the link (assignCases) is not taken apart again.
+  app.delete('/api/edges/:id', async (c) => {
+    const gone = await removeUserEdge(ctx, actor, parse(uuid, c.req.param('id')));
+    if (!gone) throw new HttpError(404, 'edge not found');
+    if (gone.kind === 'in_case') await refreshCaseById(ctx, actor, gone.dst);
+    return c.json({ ok: true });
   });
 
   // ---- Zia's memory --------------------------------------------------------------------------
@@ -1126,8 +1135,9 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({ ok: true });
   });
   app.put('/api/cases/:id/members/:nodeId', async (c) => {
-    if (!(await setCaseMember(ctx, actor, parse(uuid, c.req.param('id')), parse(uuid, c.req.param('nodeId')), true))) throw new HttpError(404, 'not found');
-    return c.json({ ok: true });
+    const r = await setCaseMember(ctx, actor, parse(uuid, c.req.param('id')), parse(uuid, c.req.param('nodeId')), true);
+    if (!r) throw new HttpError(404, 'not found');
+    return c.json({ ok: true, ...r });
   });
   app.delete('/api/cases/:id/members/:nodeId', async (c) => {
     if (!(await setCaseMember(ctx, actor, parse(uuid, c.req.param('id')), parse(uuid, c.req.param('nodeId')), false))) throw new HttpError(404, 'not found');

@@ -640,14 +640,46 @@ Feedback while dragging:
 | a task | the "erledigt" zone | marks it done |
 | a node | the Ask box | asks Zia about it |
 | an e-mail | Wichtig / Unwichtig / Spam in the inbox | sets the mail class |
+| a document, mail or note | a calendar day (page or the start page's two weeks) / a "Zu erledigen" bucket | a follow-up task due then ("Wiedervorlage") |
+| files | the notes page | a new note with them attached |
+| files or a node | a note in the notes list, a meeting | attached / linked to that note |
+
+Every toast of a drop that can be taken back offers "Rückgängig": a new link or case membership
+is deleted again (`DELETE /api/edges/:id`, only the user's own confirmed edge — never a machine
+edge or a rejection), a moved task gets its old date back, a follow-up is dismissed. A drop that only
+confirmed what was there has nothing to undo. Files a target inside took (an editor, a drop zone)
+never reach the global inbox drop as well.
 
 Every drop has a click or keyboard alternative:
-- on node pages: "Datei anhängen", "Verknüpfen …" (search picker), "+ Tag", the domain switch and
-  "Zia fragen";
+- on node pages: "Datei anhängen", "Verknüpfen …" (search picker), "Zu Vorgang hinzufügen …"
+  (case picker, Enter takes the first match), "+ Tag", the domain switch and "Zia fragen";
 - in the feed: a reschedule menu on each task;
 - in the inbox: the mail-class buttons.
 
 Sources are draggable only on fine pointers, so touch scrolling is not affected.
+
+## Keyboard
+
+One system for every page (`lib/keys.ts`, `lib/layers.ts`, `components/Hotkeys.tsx`):
+- **Shortcuts** register with `useHotkeys` (a page's bindings win over global ones) and one window
+  listener dispatches them. They never fire while typing (unless ⌘/Ctrl is held), while a dialog or
+  menu is open, or for Enter, Space and arrows on a focused button, link or list row.
+  `/` and ⌘K search, `n` new note, `u` upload, `?` the cheat sheet, `g` + `d i n k v p m e` go to
+  Start, Briefkasten, Notizen, Kalender, Vorgänge, Prüfen, Gedächtnis, Einstellungen. Pages add their
+  own (Prüfen: j/k y/n; Kalender: ← → t; the side panel: j/k e s p c).
+- **"?"** opens the cheat sheet (`ShortcutsDialog`); the palette lists it as "Tastenkürzel".
+- **Layers:** dialogs (`useDialog`), menus and popovers (`useDismiss`, `useLayer`) and the "+" sheet
+  are one stack. Escape closes only the topmost (an editor's "/" or "@" popup first); focus returns to
+  the opener (read on the dialog's first render, before any autofocus).
+- **Roving focus:** a `Track` is one tab stop; ←/→ move and select. Menus (`useMenuKeys`) focus their
+  first item, ↑/↓/Home/End wrap, Tab closes. Lists (dashboard cards, notes, the two weeks) are one
+  tab stop with arrows inside.
+- **Enter:** single fields submit on Enter (`submitOnEnter`), field groups without a form (a table
+  row, a settings card) through `fieldsSubmitOnEnter`, multiline ones on ⌘/Ctrl+Enter. Pickers
+  (case picker, map start) take the first match on Enter.
+- **Command palette:** typed words run commands before the search results ("neue notiz",
+  "hochladen", "einstellungen", "kalender" …, umlauts optional, `commandScore`); the empty palette
+  offers the common creations. It is a combobox with `aria-activedescendant`.
 
 ## Connection map
 

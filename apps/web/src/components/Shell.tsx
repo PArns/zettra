@@ -27,8 +27,8 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { api, type Domain, type Feature, type Topic } from '../api';
 import { useT } from '../i18n';
 import { setDragMode, useDragState, useDropTarget } from '../lib/dnd';
@@ -40,7 +40,8 @@ import { useDropActions } from './drop';
 import { Fab } from './Fab';
 import { Onboarding } from './Onboarding';
 import { SetupAssistantHost, openSetupAssistant } from './onboarding/SetupAssistant';
-import { Ambient, Brand, LanguageSwitch, useDismiss, useToast } from './ui';
+import { Ambient, Brand, LanguageSwitch, useDismiss, useLayer, useMenuKeys, useToast } from './ui';
+import { ShortcutsHost, useHotkeyRoot, useHotkeys } from './Hotkeys';
 import { AccountRow } from './AuthGate';
 import { useUpload } from './useUpload';
 import { useMe } from './useMe';
@@ -75,25 +76,25 @@ export function Shell({ children }: { children: ReactNode }) {
   const dash = useQuery({ queryKey: ['dashboard'], queryFn: api.dashboard, refetchInterval: 5000 });
   const topics = useQuery({ queryKey: ['topics'], queryFn: api.topics, refetchInterval: 15000 });
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setPalette((p) => !p);
-      }
-      if (e.key === 'Escape') setDrawer(false);
-      // "/" opens the quick search unless the user is typing or a dialog is open.
-      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const el = e.target as HTMLElement | null;
-        const typing = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
-        if (typing || document.querySelector('[role="dialog"]')) return;
-        e.preventDefault();
-        setPalette(true);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  const navigate = useNavigate();
+  useHotkeyRoot();
+  useLayer(drawer, () => setDrawer(false));
+  // "/" and ⌘K open the quick search; "g" then a letter goes to a page (see the "?" sheet).
+  useHotkeys(
+    {
+      '/': () => setPalette(true),
+      'mod+k': () => setPalette((p) => !p),
+      'g d': () => navigate('/'),
+      'g i': () => navigate('/inbox'),
+      'g n': () => navigate('/notes'),
+      'g k': () => navigate('/calendar'),
+      'g v': () => navigate('/cases'),
+      'g p': () => navigate('/review'),
+      'g m': () => navigate('/memory'),
+      'g e': () => navigate('/connections'),
+    },
+    'global',
+  );
   useEffect(() => setDrawer(false), [location.pathname]);
   useEffect(() => recordPath(location.pathname + location.search), [location.pathname, location.search]);
   // A short fade-and-rise of the content column when the section changes (transform and opacity
@@ -125,7 +126,8 @@ export function Shell({ children }: { children: ReactNode }) {
     const drop = (e: DragEvent) => {
       depth = 0;
       setDragMode(null);
-      if (!hasFiles(e)) return;
+      // A target inside (an editor, a drop zone) took the files already: never upload twice.
+      if (!hasFiles(e) || e.defaultPrevented) return;
       e.preventDefault();
       const files = [...(e.dataTransfer?.files ?? [])];
       if (files.length) upload.mutate(files);
@@ -392,6 +394,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
       <SetupAssistantHost />
+      <ShortcutsHost />
       {showOnboarding && (
         <Onboarding
           onDone={() => {
@@ -437,7 +440,9 @@ function DomainPicker({ domain, domains, setDomain }: { domain: string; domains:
   const t = useT();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  useDismiss(open, () => setOpen(false), ref);
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(open, close, ref);
+  const keys = useMenuKeys(open, close);
   // While something is dragged the areas open by themselves, so a drop can still set the area.
   const drag = useDragState();
   const show = open || drag.mode === 'node' || drag.mode === 'files';
@@ -445,6 +450,7 @@ function DomainPicker({ domain, domains, setDomain }: { domain: string; domains:
   const pick = (k: string) => {
     setDomain(k);
     setOpen(false);
+    ref.current?.querySelector<HTMLElement>('[aria-haspopup]')?.focus();
   };
   return (
     <div className="sb-domains menu-wrap" ref={ref}>
@@ -454,8 +460,8 @@ function DomainPicker({ domain, domains, setDomain }: { domain: string; domains:
         <ChevronDown className="chev" />
       </button>
       {show && (
-        <div className="menu domain-menu" role="menu">
-          <button type="button" role="menuitemradio" aria-checked={domain === 'all'} onClick={() => pick('all')}>
+        <div className="menu domain-menu" role="menu" {...keys}>
+          <button type="button" role="menuitemradio" tabIndex={-1} aria-checked={domain === 'all'} onClick={() => pick('all')}>
             <span className="dot" style={{ background: 'var(--ink-3)' }} /> {t('nav.allDomainsLong')}
           </button>
           {domains.map((d) => (
@@ -476,6 +482,7 @@ function DomainChip({ d, on, onPick }: { d: Domain; on: boolean; onPick: () => v
     <button
       type="button"
       role="menuitemradio"
+      tabIndex={-1}
       aria-checked={on}
       className={`drop-target ${drop.over ? 'drop-over' : ''}`}
       onClick={onPick}

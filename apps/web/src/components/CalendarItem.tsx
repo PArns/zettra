@@ -23,7 +23,7 @@ export function CalendarItem({ item, compact = false }: { item: CalItem; compact
 
   const drag =
     item.kind === 'task'
-      ? nodeDragProps({ id: item.id, type: 'task', title: item.title, bucket: 'calendar' })
+      ? nodeDragProps({ id: item.id, type: 'task', title: item.title, bucket: 'calendar', due: item.date.slice(0, 10) })
       : item.kind === 'event'
         ? nodeDragProps({ id: item.id, type: 'event', title: item.title })
         : item.kind === 'deadline'

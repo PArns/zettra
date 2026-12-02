@@ -460,8 +460,8 @@ export async function createCase(ctx: AppContext, actor: Actor, title: string, n
   });
 }
 
-async function setMembership(tx: Tx, actor: Actor, caseId: string, nodeId: string, member: boolean): Promise<void> {
-  await tx
+async function setMembership(tx: Tx, actor: Actor, caseId: string, nodeId: string, member: boolean): Promise<{ id: string; created: boolean }> {
+  const row = await tx
     .insertInto('edge')
     .values({
       id: newId(),
@@ -476,17 +476,28 @@ async function setMembership(tx: Tx, actor: Actor, caseId: string, nodeId: strin
       extraction_id: null,
     })
     .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doUpdateSet({ review: member ? 'confirmed' : 'rejected', origin: 'user', updated_at: new Date() }))
-    .execute();
+    .returning(['id', sql<boolean>`(xmax = 0)`.as('created')])
+    .executeTakeFirstOrThrow();
+  return { id: row.id, created: row.created };
 }
 
-/** Add (confirmed) or remove (rejected — stays out on later runs) a member, by explicit user action. */
-export async function setCaseMember(ctx: AppContext, actor: Actor, caseId: string, nodeId: string, member: boolean): Promise<boolean> {
+/**
+ * Add (confirmed) or remove (rejected — stays out on later runs) a member, by explicit user action.
+ * Returns the membership edge (`created`: it did not exist before, so an undo may delete it), or
+ * null when the case or the node is not there.
+ */
+export async function setCaseMember(ctx: AppContext, actor: Actor, caseId: string, nodeId: string, member: boolean): Promise<{ edgeId: string; created: boolean } | null> {
   return withTenant(ctx.db, actor, async (tx) => {
     const c = await tx.selectFrom('node').select('id').where('id', '=', caseId).where('type', '=', 'case').where('deleted_at', 'is', null).executeTakeFirst();
     const n = await tx.selectFrom('node').select('id').where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst();
-    if (!c || !n) return false;
-    await setMembership(tx, actor, caseId, nodeId, member);
+    if (!c || !n) return null;
+    const e = await setMembership(tx, actor, caseId, nodeId, member);
     await refreshCase(tx, caseId);
-    return true;
+    return { edgeId: e.id, created: e.created };
   });
+}
+
+/** After a membership edge was removed (undo of an add): the case's dates and counts follow. */
+export async function refreshCaseById(ctx: AppContext, actor: Actor, caseId: string): Promise<void> {
+  await withTenant(ctx.db, actor, (tx) => refreshCase(tx, caseId));
 }

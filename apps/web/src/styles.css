@@ -2293,7 +2293,7 @@ table.grid tr.dim td { opacity: 0.74; }
 }
 
 /* Phone polish. */
-@media (hover: none) { .kbd, .palette-foot, .fab-item-aside .kbd { display: none; } }
+@media (hover: none) { .kbd:not(.keys-row .kbd), .palette-foot, .fab-item-aside .kbd { display: none; } }
 h1.page-title, .title-input, .case-title, .tl-title, .candidate-title { text-wrap: balance; overflow-wrap: break-word; hyphens: manual; }
 .nowrap-id { white-space: nowrap; }
 
@@ -2993,3 +2993,16 @@ textarea.title-input { min-height: max(36px, 1.15em); }
 .case-card { --glow-hue: var(--st); }
 .review-group { --glow-hue: var(--tc, var(--glow-color)); }
 /* ===== end surface glow ================================================================== */
+
+/* ===== Keyboard: shortcut sheet, palette commands, focus ================================== */
+.keys-sheet { width: min(920px, 100%); max-height: min(86vh, 720px); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.keys-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.keys-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px 28px; }
+.keys-group h3 { margin: 8px 0 4px; font-size: 11px; font-weight: 650; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); }
+.keys-group dl { margin: 0; }
+.keys-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 36px; }
+.keys-row dt { display: flex; gap: 4px; flex-wrap: wrap; }
+.keys-row dd { margin: 0; color: var(--ink-2); }
+.palette-cmd .kbd { margin-left: auto; }
+/* Map slips get a clear blue ring on keyboard focus (SVG has no outline). */
+.map-node:focus-visible .slip { stroke: var(--blue); stroke-width: 2.5; }

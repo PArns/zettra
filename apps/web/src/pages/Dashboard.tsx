@@ -39,9 +39,9 @@ import { useDropActions } from '../components/drop';
 import { MiniCalendar } from '../components/MiniCalendar';
 import { useSoonDays } from '../components/ReminderFields';
 import { CaseStatusChip } from '../components/cases';
-import { dueForBucket, nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
+import { canFollowUp, dueForBucket, nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
 import { currentLocale, useT, type MessageKey } from '../i18n';
-import { CountUp, MoreMenu, NodeIcon, Portal, useDialog, useLeaving, useToast } from '../components/ui';
+import { CountUp, MoreMenu, NodeIcon, Portal, useDialog, useLayer, useLeaving, useToast } from '../components/ui';
 import { useNewNote } from '../components/editor/NewNote';
 import { useFeature } from '../components/useMe';
 import { daysUntil, formatDate, formatMoney, greeting, reasonLabel, relativeTime } from '../lib/format';
@@ -354,11 +354,7 @@ function AnswerCard({ r, onClose }: { r: AskResult; onClose: () => void }) {
             ? t('zia.mode.results')
             : t('zia.mode.extractive')
           : '';
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useLayer(true, onClose);
   return (
     <div className="answer glass pop" role="region" aria-label={r.question}>
       <div className="answer-head">
@@ -790,10 +786,12 @@ function FeedGroup({ bucket, children }: { bucket: TaskItem['bucket']; children:
   const drop = useDropTarget(
     movable
       ? {
-          node: (n) =>
-            n.bucket && n.bucket !== bucket
-              ? { label: t(BUCKET_LABEL[bucket]), run: () => actions.reschedule(n, dueForBucket(bucket, soonDays), t(`zia.feed.buckets.${bucket}`)) }
-              : null,
+          node: (n) => {
+            const when = t(`zia.feed.buckets.${bucket}`);
+            if (n.bucket) return n.bucket !== bucket ? { label: t(BUCKET_LABEL[bucket]), run: () => actions.reschedule(n, dueForBucket(bucket, soonDays), when) } : null;
+            // A mail, document or note dropped here becomes a follow-up due in that bucket.
+            return canFollowUp(n) ? { label: t('dnd.followUpBucket', { when }), run: () => actions.followUp(n, dueForBucket(bucket, soonDays), when) } : null;
+          },
         }
       : null,
   );
@@ -812,7 +810,7 @@ function TaskRowShell({ task, leaving, children }: { task: TaskItem; leaving?: b
   // A task dragged onto another task means nothing; the bucket around it takes that drop.
   const drop = useDropTarget({ ...spec, node: (n) => (n.bucket ? null : spec.node!(n)) });
   return (
-    <div className={`task-row drop-target ${drop.over ? 'drop-over' : ''} ${leaving ? 'leaving' : ''}`} {...nodeDragProps({ ...target, bucket: task.bucket })} {...drop.props}>
+    <div className={`task-row drop-target ${drop.over ? 'drop-over' : ''} ${leaving ? 'leaving' : ''}`} {...nodeDragProps({ ...target, bucket: task.bucket, due: task.due })} {...drop.props}>
       {children}
     </div>
   );

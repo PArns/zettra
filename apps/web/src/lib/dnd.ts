@@ -19,6 +19,8 @@ export interface DragNode {
   bucket?: string;
   /** Set for a member dragged out of a case's timeline. */
   caseId?: string;
+  /** A task's due date before the drag (YYYY-MM-DD or null), so a move can be undone. */
+  due?: string | null;
 }
 
 export type DragMode = 'files' | 'node' | 'task' | 'member' | null;
@@ -186,6 +188,19 @@ export function useDropTarget(spec: DropSpec | null) {
     },
   };
   return { over, props };
+}
+
+/**
+ * What a drop on a calendar day or a "Zu erledigen" bucket does with a node: a task moves (its due
+ * date), an entry with content gets a follow-up task, the rest (people, topics, events) nothing.
+ */
+export function canFollowUp(n: Pick<DragNode, 'type' | 'bucket' | 'caseId'>): boolean {
+  return !n.bucket && !n.caseId && ['document', 'email', 'note', 'transcript', 'case'].includes(n.type);
+}
+
+export function dayDropKind(n: Pick<DragNode, 'type' | 'bucket' | 'caseId'>): 'move' | 'followUp' | null {
+  if (n.bucket || n.type === 'task') return 'move';
+  return canFollowUp(n) ? 'followUp' : null;
 }
 
 /** Local calendar date as YYYY-MM-DD, `offset` days from today. */

@@ -1,8 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { api, type DropLinkKind } from '../api';
-import { useT } from '../i18n';
-import type { DragNode, DropSpec } from '../lib/dnd';
+import { intlLocale, useT } from '../i18n';
+import { dayDropKind, useDropTarget, type DragNode, type DropSpec } from '../lib/dnd';
+import { parseYmd } from '../lib/calendar';
 import { useToast } from './ui';
 import { friendlyError } from './useMe';
 
@@ -21,8 +22,21 @@ export function useDropActions() {
   const toast = useToast();
   const t = useT();
   return useMemo(() => {
-    const ok = (message: string) => {
-      toast(message);
+    const ok = (message: string, undo?: () => Promise<unknown>) => {
+      // Every drop that can be taken back offers "Rückgängig" in its toast (no confirmations).
+      toast(
+        message,
+        undo
+          ? {
+              label: t('dnd.undo'),
+              run: () =>
+                void undo().then(() => {
+                  toast(t('dnd.toast.undone'));
+                  void qc.invalidateQueries();
+                }, fail),
+            }
+          : undefined,
+      );
       void qc.invalidateQueries();
     };
     const fail = (e: unknown) => toast(friendlyError(e) ?? t('common.error', { message: (e as Error).message }));
@@ -31,11 +45,20 @@ export function useDropActions() {
     const upload = (files: File[], target: Parameters<typeof api.uploadTo>[1], what: string) =>
       api.uploadTo(files, target).then(() => ok(t('dnd.toast.uploaded', { count: files.length, what })), fail);
     const link = (src: DragNode, dst: TargetNode, kind: string) =>
-      api.addEdge(src.id, dst.id, kind).then(() => ok(t('dnd.toast.linked', { a: name(src), b: name(dst) })), fail);
+      api.addEdge(src.id, dst.id, kind).then((r) => ok(t('dnd.toast.linked', { a: name(src), b: name(dst) }), r.created ? () => api.removeEdge(r.id) : undefined), fail);
     const setDomain = (node: DragNode, key: string, title: string) =>
       api.setDomain(node.id, key).then((r) => ok(t('dnd.toast.domainSet', { title: name(node), domain: title, count: r.reclassified })), fail);
     const reschedule = (task: DragNode, due: string, when: string) =>
-      api.updateTask(task.id, { due }).then(() => ok(t('dnd.toast.moved', { title: name(task), when })), fail);
+      api.updateTask(task.id, { due }).then(
+        () => ok(t('dnd.toast.moved', { title: name(task), when }), task.due !== undefined ? () => api.updateTask(task.id, { due: task.due ?? null }) : undefined),
+        fail,
+      );
+    /** A document, mail or note dropped on a day or bucket gets a follow-up task due then. */
+    const followUp = (node: DragNode, due: string, when: string) =>
+      api.createTask({ title: t('dnd.followUpTitle', { title: name(node) }), due, forNode: node.id }).then(
+        (r) => ok(t('dnd.toast.followUp', { title: name(node), when }), () => api.updateTask(r.id, { dismissed: true })),
+        fail,
+      );
     const complete = (task: DragNode) => api.updateTask(task.id, { done: true }).then(() => ok(t('zia.feed.doneToast')), fail);
 
     /** Drop onto a case: files become members (`in_case`), nodes are added as confirmed members. */
@@ -51,7 +74,8 @@ export function useDropActions() {
             ? null
             : {
                 label: t('cases.drop.add', { title }),
-                run: () => api.addCaseMember(target.id, n.id).then(() => ok(t('cases.toast.added', { a: name(n), b: title })), fail),
+                run: () =>
+                  api.addCaseMember(target.id, n.id).then((r) => ok(t('cases.toast.added', { a: name(n), b: title }), r.created && r.edgeId ? () => api.removeEdge(r.edgeId!) : undefined), fail),
               },
       };
     };
@@ -105,6 +129,23 @@ export function useDropActions() {
       }),
     });
 
-    return { upload, link, setDomain, reschedule, complete, ontoNode, ontoCase, ontoDomain, ontoTagName };
+    return { upload, link, setDomain, reschedule, followUp, complete, ontoNode, ontoCase, ontoDomain, ontoTagName };
   }, [qc, toast, t]);
 }
+
+/** Drop target for a whole day: tasks move there, documents, mails and notes get a follow-up, files are uploaded. */
+export function useDayDrop(day: string) {
+  const t = useT();
+  const actions = useDropActions();
+  const label = new Intl.DateTimeFormat(intlLocale(), { weekday: 'short', day: 'numeric', month: 'short' }).format(parseYmd(day));
+  return useDropTarget({
+    files: { label: t('dnd.uploadInbox'), run: (files) => actions.upload(files, {}, t('dnd.uploadInbox')) },
+    node: (n) => {
+      const kind = dayDropKind(n);
+      if (kind === 'move') return { label: t('dnd.moveTo', { date: label }), run: () => actions.reschedule(n, day, label) };
+      if (kind === 'followUp') return { label: t('dnd.followUpOn', { date: label }), run: () => actions.followUp(n, day, label) };
+      return null;
+    },
+  });
+}
+
