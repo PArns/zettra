@@ -1430,9 +1430,13 @@ body[data-drag='member'] .tl-item { opacity: 0.85; }
 @media (max-width: 1100px) { .meeting-grid { grid-template-columns: 1fr; } }
 .meeting-grid h2:first-child { margin-top: 8px; }
 .ink-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
-.ink-swatches { display: inline-flex; gap: 6px; }
+.ink-swatches { display: inline-flex; gap: 12px; }
 .ink-swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--glass-hi); box-shadow: 0 0 0 1px var(--line); cursor: pointer; }
 .ink-swatch.on { box-shadow: 0 0 0 2px var(--blue); }
+/* Small visuals, 36 px touch targets: the hit area reaches past the drawn dot / pill. */
+.ink-swatch, .meeting-time { position: relative; }
+.ink-swatch::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; }
+.meeting-time::after { content: ''; position: absolute; inset: -8px -2px; }
 .ink-dot { display: inline-block; border-radius: 50%; background: var(--ink); vertical-align: middle; }
 .ink-sheet { display: block; width: 100%; aspect-ratio: 1000 / 1400; touch-action: none; border-radius: var(--r-xl); background: var(--panel-solid); box-shadow: 0 0 0 1px var(--line), var(--shadow-1); cursor: crosshair; }
 .ink-sheet.tool-select { cursor: pointer; }
@@ -2131,6 +2135,7 @@ table.grid tbody tr.leaving td { animation: leave 0.22s ease-in forwards; }
 .acct-control { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
 .acct-control .field { flex: 1; min-width: 0; }
 .acct-control.acct-stack { flex-direction: column; align-items: stretch; gap: 4px; }
+.acct-control.acct-stack .field { flex: none; }
 .acct-hint { font-size: 12px; }
 .admin-tz { display: flex; flex-direction: column; gap: 4px; margin-top: var(--s-2); font-size: 12px; }
 .admin-tz .field { min-width: 200px; }
@@ -2898,9 +2903,9 @@ textarea.title-input { min-height: max(36px, 1.15em); }
   .table-wrap.panel table.groups-table td { min-width: 0; }
   .groups-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; font-size: 12px; font-weight: 560; color: var(--ink-3); }
   .groups-table td.g-name, .groups-table td.g-features, .groups-table td.g-members, .groups-table td.g-actions { grid-column: 1 / -1; }
-  .groups-table td.g-members { display: flex; align-items: baseline; gap: 6px; }
+  .table-wrap.panel table.groups-table td.g-members { display: flex; align-items: baseline; gap: 6px; }
   .groups-table td.g-members::before { display: inline; margin: 0; }
-  .groups-table td.g-members:empty { display: none; }
+  .table-wrap.panel table.groups-table td.g-members:empty { display: none; }
   .groups-table td:first-child .field, .groups-table .groups-docs, .groups-table .budget-input { width: 100%; }
   .groups-table .budget-input .field { flex: 1; min-width: 0; }
   .group-actions { min-width: 0; }

@@ -153,7 +153,9 @@ function QuarantineDetail({ item, showOwner }: { item: QuarantineItem; showOwner
         : t('quarantinePage.from.email', { title: item.parent.title ?? '—' })
       : t('quarantinePage.from.archive', { title: item.parent.title ?? '—' })
     : null;
-  const scanner = item.av?.engine === 'clamav' ? (item.av.version ?? 'ClamAV') : t('quarantinePage.heuristic');
+  // Older scans stored no engine: a clean/infected verdict can only have come from the scanner.
+  const scanned = item.av?.engine === 'clamav' || item.av?.status === 'infected' || item.av?.status === 'clean';
+  const scanner = scanned ? (item.av?.version ?? 'ClamAV') : t('quarantinePage.heuristic');
   return (
     <div className="q-detail" id={`qd-${item.id}`} role="region" aria-label={t('quarantinePage.details', { name: item.name })}>
       <section className="q-findings">
@@ -189,7 +191,7 @@ function QuarantineDetail({ item, showOwner }: { item: QuarantineItem; showOwner
           )}
         </dd>
         <dt>{t('quarantinePage.size')}</dt>
-        <dd className="tabular">{item.sizeBytes == null ? '—' : formatBytes(item.sizeBytes, tag)}</dd>
+        <dd className="tabular">{item.sizeBytes == null ? '—' : item.sizeBytes < 1024 ? `${item.sizeBytes} B` : formatBytes(item.sizeBytes, tag)}</dd>
         <dt>{t('quarantinePage.type')}</dt>
         <dd>{item.mime ?? '—'}</dd>
         {showOwner && item.owner && (

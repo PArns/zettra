@@ -24,7 +24,7 @@ export class ClamAv {
 
   /** e.g. "ClamAV 1.4.3/27482/Mon Dec  1 08:00:00 2026" — engine + signature database version. */
   async version(): Promise<string> {
-    return (await this.command('zVERSION\0')).trim();
+    return (await this.command('zVERSION\0')).replace(/\0/g, '').trim();
   }
 
   private version_: { at: number; value: string | undefined } | undefined;
