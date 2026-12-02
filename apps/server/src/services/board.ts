@@ -36,6 +36,8 @@ export interface BoardCard {
   case: { id: string; title: string | null } | null;
   /** Machine-made and not yet touched by the person: 'zia' (found in a document) or 'agent' (MCP). */
   machine: 'zia' | 'agent' | null;
+  /** Assigned to the account's own person node, or nobody's and created by this person ("Nur meine"). */
+  mine: boolean;
 }
 
 export interface Board {
@@ -46,6 +48,8 @@ export interface Board {
   truncated: Record<BoardStatus, number>;
   /** Open tasks outside the selected domain (they have none or another one). */
   outsideDomain: number;
+  /** The account is linked to its person node ("Das bin ich"), so assigned cards can be "mine". */
+  linked: boolean;
 }
 
 /** Every open task plus the done ones of the last `doneDays` (all with `doneDays = null`), per column at most COLUMN_LIMIT. */
@@ -62,7 +66,7 @@ export async function boardTasks(
     const rows = await sql<{
       id: string; title: string; props: Record<string, unknown>; source: string | null; due: string | null;
       done: boolean; done_at: string; col: BoardStatus; rank: string; placed_by_user: boolean; rn: number; total: number;
-      assignee_id: string | null; assignee: string | null; case_id: string | null; case_title: string | null;
+      assignee_id: string | null; assignee: string | null; case_id: string | null; case_title: string | null; mine: boolean;
     }>`
       with base as (
         select t.*, ${DONE} as done, ${doneAt} as done_at,
@@ -80,8 +84,12 @@ export async function boardTasks(
       )
       select t.id, t.title, t.props, t.source, to_char(t.occurred_at, 'YYYY-MM-DD') as due, t.done, t.done_at, t.col, t.rank,
              t.placed_by_user, t.rn::int, t.total,
-             a.id as assignee_id, a.title as assignee, cs.id as case_id, cs.title as case_title
+             a.id as assignee_id, a.title as assignee, cs.id as case_id, cs.title as case_title,
+             -- Mine: assigned to my person node; or assigned to nobody (no edge, no bare name) and mine.
+             case when a.id is not null then a.id = me.person_id
+                  else t.props->>'assigneeName' is null and t.owner_id = zettra_user() end as mine
       from ranked t
+      left join app_user me on me.id = zettra_user()
       left join lateral (
         select p.id, p.title from edge x join node p on p.id = x.dst and p.deleted_at is null
         where x.src = t.id and x.kind = 'assigned_to' and x.review <> 'rejected'
@@ -96,6 +104,7 @@ export async function boardTasks(
         limit 1) cs on true
       where t.rn <= ${COLUMN_LIMIT} or t.placed
       order by t.col, t.rn`.execute(tx);
+    const linked = !!actor.userId && !!(await tx.selectFrom('app_user').select('person_id').where('id', '=', actor.userId).executeTakeFirst())?.person_id;
     const extra = await sql<{ hidden: number; outside: number }>`
       select count(*) filter (where ${DONE} and ${cutoff}::text is not null and ${doneAt} < ${cutoff} and ${inDomain})::int as hidden,
              count(*) filter (where not ${DONE} and not ${inDomain})::int as outside
@@ -108,6 +117,7 @@ export async function boardTasks(
       hiddenDone: extra.rows[0]?.hidden ?? 0,
       outsideDomain: opts.domainId ? (extra.rows[0]?.outside ?? 0) : 0,
       truncated,
+      linked,
       cards: rows.rows.map((r) => {
         const props = r.props ?? {};
         const assigneeName = r.assignee ?? (typeof props.assigneeName === 'string' ? props.assigneeName : null);
@@ -124,6 +134,7 @@ export async function boardTasks(
           assignee: assigneeName ? { id: r.assignee ? r.assignee_id : null, title: assigneeName } : null,
           case: r.case_id ? { id: r.case_id, title: r.case_title } : null,
           machine: !untouched ? null : r.source === 'agent' && props.review === 'unreviewed' ? 'agent' : r.source === 'action' && !props.userEdited ? 'zia' : null,
+          mine: !!r.mine,
         };
       }),
     };

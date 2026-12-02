@@ -5,6 +5,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { createApi, firstRunSetupCode } from './api/app.js';
 import { purgeSessions, setupRequired } from './services/auth.js';
 import { createAppContext } from './app-context.js';
+import { LiveHub } from './services/live.js';
 import { loadConfig } from './config.js';
 import { startWorker } from './worker.js';
 
@@ -13,7 +14,8 @@ const { ctx, actor, close } = await createAppContext(config);
 const stops: Array<() => void | Promise<void>> = [];
 
 if (config.ROLE === 'api' || config.ROLE === 'all') {
-  const app = createApi(ctx, actor);
+  const live = new LiveHub(config.DATABASE_URL);
+  const app = createApi(ctx, actor, live);
   if (config.WEB_DIST_DIR) {
     // Production: serve the built web UI and fall back to index.html for client routes.
     const root = resolve(config.WEB_DIST_DIR);
@@ -48,6 +50,8 @@ if (config.ROLE === 'api' || config.ROLE === 'all') {
   }
   const purge = setInterval(() => void purgeSessions(ctx).catch(() => undefined), 6 * 3600_000);
   stops.push(() => clearInterval(purge));
+  // Open live streams first: the server only closes once no connection is left.
+  stops.push(() => live.stop());
   stops.push(() => new Promise<void>((r) => server.close(() => r())));
 }
 

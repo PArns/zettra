@@ -34,6 +34,7 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { api, type Domain, type Feature, type Topic } from '../api';
 import { useT } from '../i18n';
 import { setDragMode, useDragState, useDropTarget } from '../lib/dnd';
+import { useLive } from '../lib/live';
 import { useInstall } from '../lib/pwa';
 import { recordPath } from '../lib/trail';
 import { CommandPalette } from './CommandPalette';
@@ -75,6 +76,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const upload = useUpload();
   const location = useLocation();
   const drag = useDragState();
+  useLive();
   const dash = useQuery({ queryKey: ['dashboard'], queryFn: api.dashboard, refetchInterval: 5000 });
   const topics = useQuery({ queryKey: ['topics'], queryFn: api.topics, refetchInterval: 15000 });
 
