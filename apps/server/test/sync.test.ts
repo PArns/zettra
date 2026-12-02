@@ -329,6 +329,18 @@ describe('calendar sync and meeting notes', () => {
     // Shared by Bea: everyone sees it.
     expect((await createApi(ctx, asBea).request(`/api/accounts/${acc.id}`, json('PATCH', { shared: true }))).status).toBe(200);
     expect((await listAccounts(ctx, actor)).find((a) => a.id === acc.id)?.shared).toBe(true);
+    expect((await listAccounts(ctx, asBea)).find((a) => a.id === acc.id)?.sharedByYou).toBe(true);
+    expect((await listAccounts(ctx, actor)).find((a) => a.id === acc.id)?.sharedByYou).toBe(false);
+
+    // Making it personal again: not for someone else who merely sees it, but for Bea or an admin.
+    expect(await updateAccount(ctx, actor, acc.id, { shared: false })).toBe('forbidden');
+    expect((await listAccounts(ctx, actor)).find((a) => a.id === acc.id)?.shared).toBe(true);
+    expect(await updateAccount(ctx, asBea, acc.id, { shared: false })).toBe(true);
+    expect((await listAccounts(ctx, actor)).some((a) => a.id === acc.id)).toBe(false);
+    expect(await updateAccount(ctx, asBea, acc.id, { shared: true })).toBe(true);
+    expect(await updateAccount(ctx, actor, acc.id, { shared: false }, true)).toBe(true); // admin takes it over
+    expect((await listAccounts(ctx, asBea)).some((a) => a.id === acc.id)).toBe(false);
+    expect(await updateAccount(ctx, actor, acc.id, { shared: true })).toBe(true);
 
     // Without the connectors feature a personal account does not sync.
     const g = (await saveGroup(ctx, actor.tenantId, { name: 'Ohne Konten', maxBytes: null, maxDocs: null, features: FEATURES.filter((f) => f !== 'connectors') })) as string;

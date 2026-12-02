@@ -16,19 +16,25 @@ export interface PageDoc extends PageNode {
 }
 
 /** Block nodes whose children are themselves blocks (no own text line). */
-const CONTAINERS = new Set(['doc', 'bulletList', 'orderedList', 'taskList', 'blockquote', 'callout', 'listItem', 'taskItem', 'table', 'tableRow', 'tableCell', 'tableHeader']);
+const CONTAINERS = new Set([
+  'doc', 'bulletList', 'orderedList', 'taskList', 'blockquote', 'callout', 'listItem', 'taskItem', 'table', 'tableRow', 'tableCell', 'tableHeader',
+  'toggle', 'columns', 'column',
+]);
+/** Blocks without text of their own: rules, drawings, embedded nodes and live lists. */
+const NO_TEXT = new Set(['horizontalRule', 'ink', 'embed', 'openTasks', 'linkedNodes']);
 
-/** Plain text of a page: one line per text block, mentions as their label. */
+/** Plain text of a page: one line per text block, mentions as their label, date chips as ISO dates. */
 export function pageText(doc: PageNode): string {
   const lines: string[] = [];
   const inline = (n: PageNode): string => {
     if (n.type === 'text') return n.text ?? '';
     if (n.type === 'hardBreak') return '\n';
     if (n.type === 'mention') return String(n.attrs?.label ?? n.attrs?.id ?? '');
+    if (n.type === 'date') return String(n.attrs?.date ?? '');
     return (n.content ?? []).map(inline).join('');
   };
   const walk = (n: PageNode): void => {
-    if (n.type === 'horizontalRule') return;
+    if (NO_TEXT.has(n.type)) return;
     if (CONTAINERS.has(n.type)) {
       for (const c of n.content ?? []) walk(c);
       return;
@@ -40,19 +46,30 @@ export function pageText(doc: PageNode): string {
   return lines.join('\n');
 }
 
-/** Ids of the nodes a page mentions (`@` / `[[` links), unique, in order. */
+/** Ids of the nodes a page mentions (`@` / `[[` links) or embeds (cards), unique, in order. */
 export function pageMentions(doc: PageNode): string[] {
   const ids = new Set<string>();
   const walk = (n: PageNode): void => {
-    if (n.type === 'mention' && typeof n.attrs?.id === 'string') ids.add(n.attrs.id);
+    if ((n.type === 'mention' || n.type === 'embed') && typeof n.attrs?.id === 'string') ids.add(n.attrs.id);
     for (const c of n.content ?? []) walk(c);
   };
   walk(doc);
   return [...ids];
 }
 
-/** A to-do item's own text (without nested items), whitespace-normalised. */
-const todoText = (n: PageNode) => pageText({ type: 'doc', content: (n.content ?? []).filter((c) => c.type !== 'taskList') }).replace(/\s+/g, ' ').trim();
+/** A to-do item's own lines (without nested items). */
+const ownLines = (n: PageNode) => (n.content ?? []).filter((c) => c.type !== 'taskList');
+/** Drops date chips: the due date is the task's, not part of the key, so moving it keeps the task. */
+const withoutDates = (n: PageNode): PageNode => ({ ...n, content: (n.content ?? []).filter((c) => c.type !== 'date').map(withoutDates) });
+/** A to-do item's own text (without nested items and date chips), whitespace-normalised. */
+const todoText = (n: PageNode) => pageText(withoutDates({ type: 'doc', content: ownLines(n) })).replace(/\s+/g, ' ').trim();
+/** Inline nodes of a given type on the item's own lines. */
+const own = (n: PageNode, type: string): PageNode[] => {
+  const out: PageNode[] = [];
+  const walk = (x: PageNode) => (x.type === type ? out.push(x) : (x.content ?? []).forEach(walk));
+  ownLines(n).forEach(walk);
+  return out;
+};
 
 /**
  * The page with the to-do `key` (its text, lower-cased — the key a task keeps of it) ticked or
@@ -68,14 +85,27 @@ export function setPageTodo(doc: PageDoc, key: string, checked: boolean): PageDo
   return copy;
 }
 
-/** The to-do items of a page (`taskItem`), with their text and checkbox, unique by text. */
-export function pageTodos(doc: PageNode): Array<{ text: string; checked: boolean }> {
-  const out = new Map<string, { text: string; checked: boolean }>();
+export interface PageTodo {
+  text: string;
+  checked: boolean;
+  /** The first date chip on the item's line (YYYY-MM-DD): the due date the user picked. */
+  due?: string;
+  /** Nodes `@`-mentioned on the item's line (an assignee when one is a person). */
+  mentions: string[];
+}
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** The to-do items of a page (`taskItem`), with their text, checkbox, chip date and mentions, unique by text. */
+export function pageTodos(doc: PageNode): PageTodo[] {
+  const out = new Map<string, PageTodo>();
   const walk = (n: PageNode): void => {
     if (n.type === 'taskItem') {
       // Only the item's own line; nested items are their own to-dos.
       const text = todoText(n);
-      if (text && !out.has(text.toLowerCase())) out.set(text.toLowerCase(), { text, checked: n.attrs?.checked === true });
+      const due = own(n, 'date').map((d) => String(d.attrs?.date ?? '')).find((d) => ISO_DAY.test(d));
+      const mentions = own(n, 'mention').map((m) => m.attrs?.id).filter((id): id is string => typeof id === 'string');
+      if (text && !out.has(text.toLowerCase())) out.set(text.toLowerCase(), { text, checked: n.attrs?.checked === true, ...(due ? { due } : {}), mentions });
     }
     for (const c of n.content ?? []) walk(c);
   };

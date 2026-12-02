@@ -63,6 +63,8 @@ describe('L4: tenant-wide settings need an owner', () => {
     expect((await call('POST', `/api/nodes/${membersNote}/security`, { action: 'quarantine' }, M)).status).toBe(200);
     // Reprocess must not re-scan (and maybe clear) a blocked file outside the quarantine's rules.
     expect((await call('POST', `/api/nodes/${membersNote}/reprocess`, undefined, O)).status).toBe(409);
+    // The password-ZIP export of a blocked file is an admin's.
+    expect((await call('POST', `/api/quarantine/${membersNote}/zip`, undefined, M)).status).toBe(403);
   });
 });
 

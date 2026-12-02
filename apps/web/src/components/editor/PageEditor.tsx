@@ -1,17 +1,24 @@
 import { generateHTML, type Editor, type JSONContent } from '@tiptap/core';
+import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bold, Code, Ellipsis, FileText, Heading2, History, Italic, Link as LinkIcon, PenLine, Strikethrough, X } from 'lucide-react';
+import { Bold, Code, Ellipsis, FileText, Heading2, Highlighter, History, Italic, Link as LinkIcon, PenLine, Strikethrough, Type, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useT } from '../../i18n';
 import { relativeTime } from '../../lib/format';
 import { api } from '../../api';
+import { NODE_MIME, type DragNode } from '../../lib/dnd';
 import { Portal, useDialog, useToast } from '../ui';
-import { groupSessions } from './sessions';
-import { pasteMarkdown, pageExtensions } from './extensions';
+import { BlockMenu, turnInto } from './BlockMenu';
+import { pasteMarkdown, pageExtensions, type EditorHost } from './extensions';
+import { parseNodeLink } from './links';
 import { PageConflict, pageApi, type PageState } from './pageApi';
+import { groupSessions } from './sessions';
+import { SLASH, TURN_INTO } from './slash';
+import { TableBar } from './TableBar';
+import './editor.css';
 
 type Status = 'saved' | 'dirty' | 'saving' | 'conflict' | 'error';
 // Each save is a version (append-only), so wait for a real pause; the drawer groups bursts.
@@ -66,6 +73,11 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
   const [history, setHistory] = useState(false);
   const [linking, setLinking] = useState(false);
   const [moreFormats, setMoreFormats] = useState(false);
+  const [turning, setTurning] = useState(false);
+  const [blockMenu, setBlockMenu] = useState<{ pos: number; anchor: DOMRect } | null>(null);
+  const [words, setWords] = useState(0);
+  const files = useRef<HTMLInputElement>(null);
+  const surface = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const inflight = useRef(false);
   const again = useRef(false);
@@ -92,6 +104,8 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
         provenance.current = {};
         setStatus(dirty.current ? 'dirty' : 'saved');
         void qc.invalidateQueries({ queryKey: ['node', id] });
+        // A saved to-do (or a new link) changes what the live blocks list.
+        void qc.invalidateQueries({ queryKey: ['tasks-block'] });
       } catch (e) {
         dirty.current = true;
         if (e instanceof PageConflict) {
@@ -110,20 +124,19 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
     [id, qc],
   );
 
-  // A note's files hang on it (`attachment_of`); the text gets a link to each one.
-  const attach = (files: File[], at?: number) =>
-    void api.uploadTo(files, { linkTo: id, linkKind: 'attachment_of' }).then(
+  // A page's files hang on it (`attachment_of`); each lands as a card where it was dropped.
+  const attach = (list: File[], at?: number) =>
+    void api.uploadTo(list, { linkTo: id, linkKind: 'attachment_of' }).then(
       ({ results }) => {
-        // Own paragraph: the links never glue onto a sentence (or onto a title taken from line one).
-        const links = { type: 'paragraph', content: results.flatMap((r, i) => [...(i ? [{ type: 'text', text: ' ' }] : []), { type: 'mention', attrs: { id: r.nodeId, label: r.filename } }]) };
-        const chain = editorRef.current?.chain().focus();
-        void (at === undefined ? chain?.insertContent(links) : chain?.insertContentAt(at, links))?.run();
+        if (editorRef.current) insertBlocks(editorRef.current, results.map((r) => ({ type: 'embed', attrs: { id: r.nodeId, label: r.filename } })), at);
         void qc.invalidateQueries({ queryKey: ['node', id] });
       },
       (e: Error) => toast(t('upload.failed', { message: e.message })),
     );
 
-  const extensions = useMemo(() => pageExtensions(t, id), [t, id]);
+  // Callbacks for the blocks (stable object; the extensions are built once per page).
+  const host = useRef<EditorHost>({ pickFiles: () => files.current?.click(), openBlockMenu: (pos, anchor) => setBlockMenu({ pos, anchor }) }).current;
+  const extensions = useMemo(() => pageExtensions(t, id, host), [t, id, host]);
   const editor = useEditor({
     extensions,
     ...(page.doc
@@ -135,22 +148,46 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
     editorProps: {
       attributes: { class: 'ed-content', 'aria-label': t('editor.page') },
       handlePaste: (_view, event) => {
-        const files = [...(event.clipboardData?.files ?? [])];
-        if (mode === 'note' && files.length) {
-          attach(files);
+        const pasted = [...(event.clipboardData?.files ?? [])];
+        if (mode === 'note' && pasted.length) {
+          attach(pasted);
+          return true;
+        }
+        // A Zettra link on its own becomes a card of that entry.
+        const linked = parseNodeLink(event.clipboardData?.getData('text/plain') ?? '', location.origin);
+        if (linked && linked !== id && editorRef.current) {
+          insertBlocks(editorRef.current, [{ type: 'embed', attrs: { id: linked } }]);
           return true;
         }
         return editorRef.current ? pasteMarkdown(editorRef.current, event) : false;
       },
-      // Files dropped into a note's text are attached and linked where they land.
+      // Files dropped into a note's text are attached where they land; an entry dragged from the
+      // sidebar, search or a list becomes a card there (instead of the page-wide "link" drop).
       handleDrop: (view, event, _slice, moved) => {
-        const files = [...(event.dataTransfer?.files ?? [])];
-        if (mode !== 'note' || moved || files.length === 0) return false;
-        attach(files, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos);
+        if (moved) return false;
+        const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+        const raw = event.dataTransfer?.getData(NODE_MIME);
+        if (raw) {
+          event.stopPropagation();
+          try {
+            const n = JSON.parse(raw) as DragNode;
+            if (n.id === id) return true;
+            if (editorRef.current) insertBlocks(editorRef.current, [{ type: 'embed', attrs: { id: n.id, label: n.title } }], at);
+          } catch {
+            // Not ours: ignore.
+          }
+          return true;
+        }
+        const dropped = [...(event.dataTransfer?.files ?? [])];
+        if (mode !== 'note' || dropped.length === 0) return false;
+        event.stopPropagation();
+        attach(dropped, at);
         return true;
       },
     },
-    onUpdate: () => {
+    onCreate: ({ editor: e }) => setWords(countWords(e)),
+    onUpdate: ({ editor: e }) => {
+      setWords(countWords(e));
       dirty.current = true;
       if (!blocked.current) setStatus('dirty');
       clearTimeout(timer.current);
@@ -166,6 +203,17 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
       void save();
     }
   }, [editor, seedCopy, page.version, save]);
+
+  // "#b-…" (a copied block link) scrolls to that block and marks it briefly.
+  useEffect(() => {
+    const m = /^#b-([\w-]+)$/.exec(location.hash);
+    const el = m && editor?.view.dom.querySelector<HTMLElement>(`[data-bid="${m[1]}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center' });
+    el.classList.add('ed-flash');
+    const h = setTimeout(() => el.classList.remove('ed-flash'), 1600);
+    return () => clearTimeout(h);
+  }, [editor]);
 
   // Leaving the page (route change or tab close) still stores the last keystrokes.
   useEffect(() => {
@@ -195,6 +243,7 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
     <div className={`ed ${mode}`}>
       <div className="ed-bar">
         {mode === 'document' && <span className="ed-title">{t('editor.page')}</span>}
+        <span className="ed-words num">{t('editor.words', { count: words })}</span>
         <span className={`ed-status ${status}`} role="status" aria-live="polite">
           {statusLabel}
         </span>
@@ -226,22 +275,37 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
           </button>
         </div>
       )}
-      <BubbleMenu editor={editor} className="ed-bubble">
+      <BubbleMenu
+        editor={editor}
+        className="ed-bubble"
+        // Text only: a selected card, live list or drawing has its own controls.
+        shouldShow={({ view, state, from, to, element }) => {
+          const sel = state.selection;
+          const focused = view.hasFocus() || element.contains(document.activeElement);
+          return focused && editor.isEditable && sel instanceof TextSelection && !sel.empty && state.doc.textBetween(from, to).length > 0 && !editor.isActive('codeBlock');
+        }}
+      >
         <FormatButton on={editor.isActive('bold')} label={t('editor.format.bold')} run={() => editor.chain().focus().toggleBold().run()}>
           <Bold />
         </FormatButton>
         <FormatButton on={editor.isActive('italic')} label={t('editor.format.italic')} run={() => editor.chain().focus().toggleItalic().run()}>
           <Italic />
         </FormatButton>
-        <FormatButton on={editor.isActive('heading', { level: 2 })} label={t('editor.format.heading')} run={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>
-          <Heading2 />
+        <FormatButton on={editor.isActive('highlight')} label={t('editor.format.highlight')} run={() => editor.chain().focus().toggleMark('highlight').run()}>
+          <Highlighter />
         </FormatButton>
         <FormatButton on={editor.isActive('link') || linking} label={t('editor.format.link')} run={() => setLinking(true)}>
           <LinkIcon />
         </FormatButton>
-        {/* The rarer marks wait behind "⋯", so the bubble stays four 36 px buttons wide. */}
+        <FormatButton on={turning} label={t('editor.format.turnInto')} run={() => setTurning((x) => !x)}>
+          <Type />
+        </FormatButton>
+        {/* The rarer marks wait behind "⋯", so the bubble stays six 36 px buttons wide. */}
         {moreFormats ? (
           <>
+            <FormatButton on={editor.isActive('heading', { level: 2 })} label={t('editor.format.heading')} run={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>
+              <Heading2 />
+            </FormatButton>
             <FormatButton on={editor.isActive('strike')} label={t('editor.format.strike')} run={() => editor.chain().focus().toggleStrike().run()}>
               <Strikethrough />
             </FormatButton>
@@ -253,6 +317,25 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
           <FormatButton on={false} label={t('editor.moreFormats')} run={() => setMoreFormats(true)}>
             <Ellipsis />
           </FormatButton>
+        )}
+        {turning && (
+          <div className="ed-bubble-turn menu menu-icons" role="menu">
+            {TURN_INTO.map((key) => (
+              <button
+                key={key}
+                type="button"
+                role="menuitem"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setTurning(false);
+                  const { $from } = editor.state.selection;
+                  turnInto(editor, $from.depth ? $from.before(1) : 0, key, host);
+                }}
+              >
+                {SLASH.find((s) => s.key === key)!.icon} {t(`editor.slash.${key}` as 'editor.slash.text')}
+              </button>
+            ))}
+          </div>
         )}
         {linking && (
           <LinkField
@@ -267,7 +350,19 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
           />
         )}
       </BubbleMenu>
+      <input
+        ref={files}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          const picked = [...(e.target.files ?? [])];
+          e.target.value = '';
+          if (picked.length) attach(picked);
+        }}
+      />
       <div
+        ref={surface}
         className="ed-surface"
         onClick={(e) => {
           // @-mentions are links to other nodes: open them inside the app.
@@ -279,7 +374,9 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
         }}
       >
         <EditorContent editor={editor} />
+        <TableBar editor={editor} surface={surface} />
       </div>
+      {blockMenu && <BlockMenu editor={editor} pos={blockMenu.pos} anchor={blockMenu.anchor} noteId={id} host={host} onClose={() => setBlockMenu(null)} />}
       {history && (
         <HistoryDrawer
           nodeId={id}
@@ -298,6 +395,27 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
       )}
     </div>
   );
+}
+
+/**
+ * Puts cards next to the top-level block at `at` (default: the cursor): in place of it when it is
+ * an empty line, else right after it. Valid wherever the cursor is (code, table, a sentence), and
+ * still right when an upload finishes after more typing.
+ */
+function insertBlocks(editor: Editor, blocks: JSONContent[], at?: number): void {
+  const { doc } = editor.state;
+  const $at = doc.resolve(Math.min(at ?? editor.state.selection.from, doc.content.size));
+  if ($at.depth === 0) return void editor.chain().focus().insertContentAt($at.pos, blocks).run();
+  const block = $at.node(1);
+  const empty = block.type.name === 'paragraph' && block.content.size === 0;
+  const range = empty ? { from: $at.before(1), to: $at.after(1) } : $at.after(1);
+  editor.chain().focus().insertContentAt(range, blocks).run();
+}
+
+/** Words of the page, for the footer count (cheap even for long pages: one text walk). */
+function countWords(editor: Editor): number {
+  const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, ' ', ' ');
+  return text.match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu)?.length ?? 0;
 }
 
 function FormatButton({ on, label, run, children }: { on: boolean; label: string; run: () => void; children: React.ReactNode }) {

@@ -308,6 +308,45 @@ docker build --secret id=extra_ca,src=/path/to/proxy-ca.pem -t zettra .
 
 The GPU overlay (`docker-compose.gpu.yml`) has not been run here (no GPU in the build environment).
 
+### Install as an app (PWA)
+
+Zettra can be installed like an app: in Chrome or Edge via the install icon in the address bar or
+*Mehr → Als App installieren* in the sidebar; in Safari via *Teilen → Zum Home-Bildschirm*
+(iPhone, iPad) or *Ablage → Zum Dock hinzufügen* (Mac). The app opens in its own window, has
+shortcuts (Neue Notiz, Suche, Briefkasten, Hochladen), takes files and links from the share sheet
+on Android/ChromeOS, and opens PDFs and images ("Öffnen mit Zettra") on desktop Chrome — both land
+in the quick note. A small service worker keeps the app's code for a fast start and shows an
+offline page; it never stores `/api` responses or your files.
+
+### HTTPS for installing as app
+
+Browsers install apps only from a secure origin: `http://localhost:4000` works on the machine
+running Zettra, but `http://192.168.x.x:4000` from another device does not. Options:
+
+- **Tailscale:** `tailscale serve --bg 4000` gives `https://<machine>.<tailnet>.ts.net` with a
+  publicly trusted certificate on every device in your tailnet — nothing to install on phones.
+- **Caddy with its own CA (built in, off by default):**
+
+  ```bash
+  ZETTRA_HTTPS_HOST=192.168.1.10 docker compose --profile https up -d
+  ```
+
+  Serves `https://192.168.1.10` (a host name works too; `ZETTRA_HTTPS_PORT` changes the port).
+  Each device must trust Caddy's root certificate once:
+
+  ```bash
+  docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt zettra-root.crt
+  ```
+
+  Import it on the Mac (Keychain, "Always Trust"), on iOS (install the profile, then *Settings →
+  General → About → Certificate Trust Settings*) or on Android (*Settings → Security → Install
+  certificate → CA certificate*).
+- **mkcert:** `mkcert -install && mkcert zettra.lan 192.168.1.10` and put the certificate into
+  any reverse proxy in front of port 4000; install mkcert's root CA on the other devices.
+
+Behind any of these, set `PUBLIC_URL` to the HTTPS address (and `TRUST_PROXY=true` for a proxy
+that sets `X-Forwarded-For`); session cookies become `Secure` automatically.
+
 ## Local development
 
 Requirements: Node 22, pnpm 10, PostgreSQL 16+ with `pgvector` and `pg_trgm`. The connecting
@@ -364,5 +403,16 @@ pnpm bench -- 20000
 
 `pnpm test` needs a reachable Postgres (`TEST_DATABASE_URL`, default
 `postgres://postgres@localhost:5432/postgres`); each test file creates its own database.
+
+Two opt-in tests run against real servers (skipped otherwise):
+
+```bash
+# Mail sync against a real IMAP server: starts a GreenMail container on a free port (needs
+# Docker), syncs mails with an attachment as the account owner, hits a document limit, resumes.
+IMAP_LIVE_TEST=1 pnpm -C apps/server exec vitest run test/imap-live.test.ts
+# Virus scan against a real clamd (e.g. a port forwarded to the stack's clamav container).
+CLAMAV_TEST_HOST=127.0.0.1:3310 pnpm -C apps/server exec vitest run test/clamav-live.test.ts
+```
+
 `pnpm bench` seeds a synthetic graph into its own tenant and checks the latency budgets of
 design doc §7.5 (add `--vectors` for the HNSW path).

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#eef6fb" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b1424" media="(prefers-color-scheme: dark)" />
+    <title>Offline – Zettra</title>
+    <!-- Served by the service worker when the server cannot be reached: self-contained, no requests. -->
+    <style>
+      :root { color-scheme: light dark; --bg: oklch(0.972 0.01 235); --ink: oklch(0.24 0.035 252); --ink-2: oklch(0.42 0.03 250); --blue: oklch(0.56 0.19 256); --card: oklch(1 0 0 / 0.7); }
+      @media (prefers-color-scheme: dark) { :root { --bg: oklch(0.15 0.022 255); --ink: oklch(0.96 0.008 230); --ink-2: oklch(0.78 0.02 235); --blue: oklch(0.66 0.16 252); --card: oklch(0.22 0.03 255 / 0.7); } }
+      body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: max(24px, env(safe-area-inset-top)) 24px; box-sizing: border-box; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif; }
+      main { max-width: 420px; text-align: center; padding: 32px 28px; border-radius: 24px; background: var(--card); box-shadow: 0 0 0 1px oklch(0.5 0.05 250 / 0.12), 0 24px 60px -30px oklch(0.3 0.1 250 / 0.5); }
+      svg { width: 56px; height: 56px; }
+      h1 { font-size: 20px; margin: 16px 0 6px; letter-spacing: -0.01em; }
+      p { margin: 0 0 6px; color: var(--ink-2); }
+      a { display: inline-block; margin-top: 18px; padding: 10px 20px; border-radius: 999px; background: var(--blue); color: #fff; font-weight: 600; text-decoration: none; }
+      a:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <defs>
+          <linearGradient id="f" x1="4" y1="2" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#2FD4C8" /><stop offset=".55" stop-color="#1E9BEF" /><stop offset="1" stop-color="#2F5BEA" />
+          </linearGradient>
+        </defs>
+        <path d="M16 1.5c9.2 0 14.5 5.3 14.5 14.5S25.2 30.5 16 30.5 1.5 25.2 1.5 16 6.8 1.5 16 1.5z" fill="url(#f)" />
+        <path d="M10 11.5h11L10.5 21h11.5" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+        <circle cx="10" cy="11.5" r="2.3" fill="#fff" /><circle cx="22" cy="21" r="2.3" fill="#fff" />
+      </svg>
+      <h1>Offline – Zettra ist gerade nicht erreichbar</h1>
+      <p>Prüfe die Verbindung zu deinem Zettra-Server und versuche es dann erneut.</p>
+      <p lang="en">Offline – Zettra can't be reached right now.</p>
+      <a href="/">Erneut versuchen</a>
+    </main>
+  </body>
+</html>

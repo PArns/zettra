@@ -63,6 +63,8 @@ export interface AccountView {
   stats: Record<string, unknown>;
   /** Tenant-shared (no owner): everyone in the tenant sees and syncs into it. */
   shared: boolean;
+  /** The viewer shared it, so they (besides admins) may make it personal again. */
+  sharedByYou: boolean;
 }
 
 /**
@@ -81,7 +83,7 @@ export interface AccountRow {
   owner_id: string | null;
 }
 
-function view(r: { id: string; kind: string; name: string; config: unknown; secret_ref: string | null; last_sync_at: Date | null; last_error: string | null; cursor: unknown; owner_id: string | null }): AccountView {
+function view(r: { id: string; kind: string; name: string; config: unknown; secret_ref: string | null; last_sync_at: Date | null; last_error: string | null; cursor: unknown; owner_id: string | null; shared_by: string | null }, viewer = ''): AccountView {
   const config = { ...(r.config as Record<string, unknown>) };
   const domains = accountDomains(config);
   const meta = { domain: domains[0] ?? null, domains, domainMode: (config.domainMode as string | undefined) ?? 'mostly', enabled: config.enabled !== false };
@@ -100,12 +102,13 @@ function view(r: { id: string; kind: string; name: string; config: unknown; secr
     lastError: r.last_error,
     stats: ((r.cursor as Record<string, unknown>)?.stats as Record<string, unknown>) ?? {},
     shared: r.owner_id === null,
+    sharedByYou: r.owner_id === null && !!viewer && r.shared_by === viewer,
   };
 }
 
 export async function listAccounts(ctx: AppContext, actor: Actor): Promise<AccountView[]> {
   return withTenant(ctx.db, actor, async (tx) =>
-    (await tx.selectFrom('account').select(['id', 'kind', 'name', 'config', 'secret_ref', 'last_sync_at', 'last_error', 'cursor', 'owner_id']).where(visibleTo(actor)).orderBy('created_at').execute()).map(view),
+    (await tx.selectFrom('account').select(['id', 'kind', 'name', 'config', 'secret_ref', 'last_sync_at', 'last_error', 'cursor', 'owner_id', 'shared_by']).where(visibleTo(actor)).orderBy('created_at').execute()).map((r) => view(r, actor.userId)),
   );
 }
 
@@ -125,7 +128,7 @@ export async function createAccount(ctx: AppContext, actor: Actor, input: Accoun
         privacy: 'local_only',
         owner_id: actor.userId || null,
       })
-      .returning(['id', 'kind', 'name', 'config', 'secret_ref', 'last_sync_at', 'last_error', 'cursor', 'owner_id'])
+      .returning(['id', 'kind', 'name', 'config', 'secret_ref', 'last_sync_at', 'last_error', 'cursor', 'owner_id', 'shared_by'])
       .executeTakeFirstOrThrow();
     return view(row);
   });
@@ -136,13 +139,18 @@ export async function updateAccount(
   actor: Actor,
   id: string,
   patch: { name?: string; domain?: string | null; domains?: string[]; domainMode?: z.infer<typeof domainMode>; enabled?: boolean; password?: string; config?: Record<string, unknown>; shared?: boolean },
-) {
+  /** Tenant admin (or no login): may make any shared account personal. */
+  admin = false,
+): Promise<boolean | 'forbidden'> {
   return withTenant(ctx.db, actor, async (tx) => {
-    const row = await tx.selectFrom('account').select(['config', 'owner_id']).where('id', '=', id).where(visibleTo(actor)).executeTakeFirst();
+    const row = await tx.selectFrom('account').select(['config', 'owner_id', 'shared_by']).where('id', '=', id).where(visibleTo(actor)).executeTakeFirst();
     if (!row) return false;
-    // Sharing is the owner's decision; a shared account becomes personal again only for the person
-    // who takes it over (the API lets only an owner of the tenant do that: it hides the history).
-    const owner = patch.shared === true && row.owner_id === actor.userId ? null : patch.shared === false && row.owner_id === null ? actor.userId || null : row.owner_id;
+    // Sharing is the owner's decision. Making a shared account personal again is the decision of
+    // whoever shared it, or a tenant admin; it then belongs to the person who does it.
+    const unshare = patch.shared === false && row.owner_id === null;
+    if (unshare && !admin && !(row.shared_by && row.shared_by === actor.userId)) return 'forbidden';
+    const share = patch.shared === true && row.owner_id !== null && row.owner_id === actor.userId;
+    const owner = share ? null : unshare ? actor.userId || null : row.owner_id;
     const config = { ...(row.config as Record<string, unknown>) };
     if (patch.domains !== undefined || patch.domain !== undefined) {
       config.domains = patch.domains ?? (patch.domain ? [patch.domain] : []);
@@ -158,6 +166,7 @@ export async function updateAccount(
         ...(patch.name ? { name: patch.name } : {}),
         ...(patch.password ? { secret_ref: ctx.secrets.encrypt(patch.password, `account:${id}`) } : {}),
         owner_id: owner,
+        ...(share ? { shared_by: actor.userId || null } : unshare ? { shared_by: null } : {}),
       })
       .where('id', '=', id)
       .execute();

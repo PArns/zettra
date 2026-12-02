@@ -38,10 +38,51 @@ describe('pageTodos', () => {
       ],
     };
     expect(pageTodos(doc)).toEqual([
-      { text: 'Reifen bestellen', checked: false },
-      { text: 'Termin machen', checked: true },
-      { text: 'Rückruf Werkstatt', checked: true },
+      { text: 'Reifen bestellen', checked: false, mentions: [] },
+      { text: 'Termin machen', checked: true, mentions: [] },
+      { text: 'Rückruf Werkstatt', checked: true, mentions: [] },
     ]);
+  });
+});
+
+describe('editor blocks', () => {
+  const chipItem = {
+    type: 'taskItem',
+    attrs: { checked: false },
+    content: [
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: 'Angebot an ' },
+          { type: 'mention', attrs: { id: 'p1', label: 'Anna' } },
+          { type: 'text', text: ' schicken ' },
+          { type: 'date', attrs: { date: '2026-12-04' } },
+        ],
+      },
+    ],
+  };
+  const page: PageDoc = {
+    type: 'doc',
+    content: [
+      { type: 'toggle', attrs: { open: false }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Details' }] }, { type: 'paragraph', content: [{ type: 'text', text: 'versteckt' }] }] },
+      { type: 'columns', content: [{ type: 'column', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'links' }] }] }, { type: 'column', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'rechts' }] }] }] },
+      { type: 'embed', attrs: { id: 'd1' } },
+      { type: 'openTasks', attrs: { scope: 'note' } },
+      { type: 'taskList', content: [chipItem] },
+    ],
+  };
+  it('reads text inside toggles and columns; embeds and live lists have none; a date chip reads as its date', () => {
+    expect(pageText(page)).toBe('Details\nversteckt\nlinks\nrechts\nAngebot an Anna schicken 2026-12-04');
+  });
+  it('an embedded node counts as a mention (one link edge)', () => {
+    expect(pageMentions(page)).toEqual(['d1', 'p1']);
+  });
+  it("a to-do's chip is its due date, not part of its key; its @mentions are listed", () => {
+    expect(pageTodos(page)).toEqual([{ text: 'Angebot an Anna schicken', checked: false, due: '2026-12-04', mentions: ['p1'] }]);
+    const moved = structuredClone(page);
+    ((moved.content![4]!.content![0]!.content![0]!.content![3]!).attrs = { date: '2026-12-11' });
+    expect(pageTodos(moved)[0]).toMatchObject({ text: 'Angebot an Anna schicken', due: '2026-12-11' });
+    expect(setPageTodo(page, 'angebot an anna schicken', true)).toBeDefined();
   });
 });
 
@@ -63,9 +104,9 @@ describe('setPageTodo', () => {
     const before = page();
     const next = setPageTodo(before, 'termin machen', true)!;
     expect(pageTodos(next)).toEqual([
-      { text: 'Reifen bestellen', checked: false },
-      { text: 'Termin machen', checked: true },
-      { text: 'Rückruf', checked: true },
+      { text: 'Reifen bestellen', checked: false, mentions: [] },
+      { text: 'Termin machen', checked: true, mentions: [] },
+      { text: 'Rückruf', checked: true, mentions: [] },
     ]);
     expect(pageTodos(before).find((t) => t.text === 'Termin machen')!.checked).toBe(false); // input untouched
     expect(pageTodos(setPageTodo(next, 'rückruf', false)!).find((t) => t.text === 'Rückruf')!.checked).toBe(false);

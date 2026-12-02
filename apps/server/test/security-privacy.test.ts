@@ -61,6 +61,7 @@ async function everythingVisibleTo(cookie: string, a: Actor): Promise<string> {
   // The mail itself, its file and preview, its neighbours.
   out += (await call('GET', `/api/nodes/${mailId}`, undefined, cookie)).text;
   out += (await call('GET', `/api/nodes/${mailId}/file`, undefined, cookie)).text;
+  out += (await call('GET', `/api/nodes/${mailId}/card`, undefined, cookie)).text;
   // Entities (people/orgs) stay visible; their edges to personal mails do not.
   const people = await withTenant(ctx.db, a, (tx) => tx.selectFrom('node').select('id').where('type', 'in', ['person', 'org']).execute());
   for (const p of people) {
@@ -135,6 +136,7 @@ describe('M2: personal accounts are private on every read path', () => {
       expect((await call('GET', `/api/nodes/${mailId}`, undefined, cookie)).status).toBe(404);
       expect((await call('GET', `/api/nodes/${mailId}/file`, undefined, cookie)).status).toBe(404);
       expect((await call('GET', `/api/nodes/${mailId}/thumb`, undefined, cookie)).status).toBe(404);
+      expect((await call('GET', `/api/nodes/${mailId}/card`, undefined, cookie)).status).toBe(404); // editor embeds
       expect((await call('POST', `/api/nodes/${mailId}/reprocess`, undefined, cookie)).status).toBe(404);
       expect((await call('PATCH', `/api/nodes/${mailId}`, { title: 'gekapert' }, cookie)).status).toBe(404);
     }

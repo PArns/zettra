@@ -109,8 +109,8 @@ a fixed corner. It is one shared rule at the end of `styles.css` ("Surface glow"
   | --- | --- | --- | --- | --- |
   | Dialog | quick search, account, onboarding, setup, modals, confirm dialogs, history drawer | top left (behind the title) | `--glow-dialog` 40 % | 48 % |
   | Sheet | the "+" sheet | bottom right (where it grows from) | 40 % | 48 % |
-  | Card | panels, `.glass` cards, case cards and banner, summary box, security banner | top right | `--glow-card` 30 % | 12 % |
-  | Chrome | sidebar | bottom left | 30 % | 12 % |
+  | Card | panels, `.glass` cards, case cards and banner, summary box, security banner | top right | `--glow-card` 30 % | 20 % |
+  | Chrome | sidebar | bottom left | 30 % | 20 % |
   | Pop | menus, map popovers, toasts, a note's file chips | top left, small | `--glow-pop` 16 % | 16 % |
   | None | table rows and list rows, search results, timeline items, tables in a `.table-wrap` (inbox, admin tenants and groups), document text, preview, the handwriting sheet, calendar grid, the peek panel, tooltips, fields | | | |
 
@@ -119,6 +119,12 @@ a fixed corner. It is one shared rule at the end of `styles.css` ("Surface glow"
   dialog `--ink` 13.1 / 12.9, `--ink-3` 5.4 / 5.4; card `--ink` 11.6 / 10.7, `--ink-3` 4.8 / 4.5;
   "+" sheet `--ink-3` 5.7 / 5.6; sidebar `--ink-3` 5.9 / 6.4. Dark cards are weakest because
   their translucent fill already shows the light field.
+- **Dark cards at 20 %** (was 12 %): `--ink-3` in dark mode went from `oklch(0.70 0.025 240)` to
+  `oklch(0.72 0.025 240)` (relative luminance 0.345 → 0.375) so cards and the sidebar carry a
+  visible glow. Measured on the dashboard at 1440 px, worst 6 × 6 px spot in the glow corner over
+  nine samples across the light field's 72 s drift: cards 4.67:1 (12 %, old ink) → 4.97:1 (20 %,
+  new ink); sidebar 5.98:1 → 6.33:1. At 20 % with the old ink the cards would have dropped to
+  4.62:1. Light mode is unchanged.
 - **Adding a surface:** put its class in the shared selector, and in the tier rule if it is not a
   card. Do not paint gradients per component.
 
@@ -172,8 +178,14 @@ It opens a frosted sheet:
 - **Neue Notiz:** creates an empty note (`POST /api/notes`) and opens it in the editor
   (`useNewNote`, also behind `n`, the command palette's empty state, the notes page and the
   dashboard's "Zuletzt bearbeitet").
-- **Schnelle Notiz:** a textarea. ⌘/Ctrl+Enter saves via `POST /api/inbox/note`, and a toast
-  offers "Öffnen"; the same text again says "Gibt es schon". "Im Editor öffnen" moves the text into
+- **Schnelle Notiz:** a small editor (`editor/QuickEditor.tsx`, loaded when the sheet opens, in a
+  fixed 148 px box that is the same before and after it loads) with the page editor's "@" (entries,
+  people, date chips like `@morgen`) and a short "/" menu: Liste, Nummerierte Liste, Überschrift,
+  Aufgabe, Datum, Verweis, Dokument einbetten, Bild oder Datei (no tables or layout in a quick
+  capture). Escape closes an open menu first, then the sheet. Saving sends the plain text (the
+  note's file and the duplicate check, `quickText`) and the rich page, so mentions become links
+  and to-dos tasks; "Im Editor öffnen" carries the rich content into the new note. ⌘/Ctrl+Enter saves via `POST /api/inbox/note`, and a toast
+  offers "Öffnen"; the same text again says "Gibt es schon". "Im Editor öffnen" moves the content into
   a real note. The key hint is hidden on touch screens.
   Files come along: drop them on the sheet, paste a screenshot, use the paperclip, or (on touch
   screens) the camera button (`accept="image/*" capture`). Each file uploads right away with its
@@ -181,7 +193,7 @@ It opens a frosted sheet:
   waits for running uploads. Saving links the files to the note as `attachment_of`; files without
   text are just uploads. The note page lists its files as thumbnail chips (open, × detaches), and
   each file shows "aus Notiz …". Files dropped or pasted into a note's text attach the same way and
-  leave an `@` link in their own paragraph.
+  appear there as cards (see "Editor").
 - **Datei hochladen:** a file picker, or drop files on the sheet (`/api/inbox`). Progress shows
   while uploading, then the live status of each file.
 - **Meeting aufnehmen:** links to `/meeting/new`. The row has a slot (`.fab-item-aside`,
@@ -397,15 +409,7 @@ Datenschutz · Erste Dokumente · Rundgang.
   ("Privat · 02.12. · 2 Tags ›") that opens the properties; no tabs — "Verknüpft (n)" toggles the
   links in place. Kinds (supertags) are not offered on notes. To-dos in a note are real tasks
   (the user's own, confirmed) and show in "Zu erledigen"; ticking the box in the note finishes them.
-  The editor's bubble has four 36 px buttons (B, I, Überschrift, Link) and "…"; the slash menu leads
-  with Überschrift, Liste, To-do, Verweis, Tabelle, Trennlinie, knows German synonyms ("aufgabe"),
-  and its popups stay inside the viewport.
-  "Handschrift" (`/hand`, `/zeichnen`) inserts a drawing sheet (`components/editor/InkBlock.tsx`
-  around `InkCanvas`): pen with pressure, colours, widths, eraser; Pointer Events, so pen, finger
-  and mouse draw, and once a pen is seen touches are ignored. The page JSON keeps only the block's
-  id; the strokes are stored per note and block (`ink_stroke`, `/api/nodes/:id/ink/:block`). Where
-  the page is read-only the sheet shows without tools. The default navy ink is drawn light on the
-  dark sheet.
+  The editor itself is described under "Editor".
 - **A fresh quick note:** it is titled from its first line at once and its page starts from the
   typed text, so opening it from the toast never shows "note.md" or an empty editor while Zia is
   still processing; the pipeline may later refine the title (it is not a user title).
@@ -438,6 +442,62 @@ Datenschutz · Erste Dokumente · Rundgang.
   - key hints are hidden on touch screens.
 - **Domains:** one look everywhere (`DomainTag`, `.domain-btn`): a dot and the label on a tint,
   solid only when selected.
+
+## Editor
+
+The note editor (`components/editor/`, TipTap) aims at Notion/Craft comfort without more chrome:
+everything new lives behind "/", "@", the ⋮⋮ handle or the selection bubble, and a plain note
+looks exactly as before.
+
+- **Slash menu** (`slash.tsx`): grouped — Zuletzt (the last three used, per browser), Basis,
+  Aufgaben, Einbetten, Medien, Layout — each row an icon tile, the label and a one-line
+  description, 44 px tall, about eight rows before it scrolls. Typing filters into one flat list,
+  best match first (label start, word start, synonym), German synonyms with or without umlauts
+  ("aufgabe", "aufgaben-liste", "tabelle", "einbetten", "spalten", "warnung"). Arrow keys keep the
+  active row in view.
+- **Cards** (`Embed`, `BlockViews.tsx`): any entry — document, PDF, image, mail, note, case,
+  person — as a live card: thumbnail or type tile, title, type, sender, amount, due date (typed
+  fields from `GET /api/nodes/:id/card`), a fixed 72 px row with a skeleton while loading. The
+  chevron opens an inline preview (the 480 px page/image thumbnail, beside the text excerpt for
+  PDFs; the mail body); the row opens the entry, ↗ opens it in a new tab. A card comes from
+  `/einbetten` (a search field in place), a pasted Zettra link (`/n/…`, `/case/…` of this host), an
+  entry dragged from the sidebar, search or a list (it lands as a card instead of the page-wide
+  "verknüpfen" drop), a file uploaded with "Bild oder Datei", pasted or dropped (it is attached
+  to the note and shown as a card), or "Als Karte einbetten" on a line of `@`-links.
+- **Links in the graph:** an embed is a `mentions` edge like an `@`-mention (`origin = user`,
+  confirmed, page evidence). Removing it takes back only what the page added: a page-only edge is
+  deleted; an edge that also has another reason (drawn by hand, a confirmed suggestion) stays with
+  its origin, review and evidence and only loses the page marker.
+- **Tasks:** "Aufgabe" (`/aufgabe`) is a checkbox that is a real task (as before). `@morgen`,
+  `@freitag`, `@15.12.`, `@in 3 tagen` offer a **date chip** after the matching entries, resolved
+  with the server's due-phrase rules (`@zettra/core/due`); `/datum` inserts today. On a to-do the
+  chip is the task's due date — moving the chip moves the date, the task keeps its identity (the
+  chip is not part of its key), and a date set elsewhere stays until the chip changes. An
+  `@`-mentioned person on a to-do is its assignee (`assigned_to`, user, confirmed). Chips are
+  amber for today/tomorrow and red when past. No priority field (kept simple).
+- **Offene Aufgaben** (`/offene`): a live list — "Diese Notiz", "Mit Verknüpften" (tasks of
+  entries the note links to) or "Alle" (`GET /api/tasks?for=&scope=`), "Bald fällig" filters to
+  overdue/today/this week; ✓ finishes a task at once. **Verknüpfte Dokumente** lists the note's
+  links (not area, tags, topics).
+- **Tables:** while the cursor is in a table, a small bar floats above its right edge (no layout
+  change): Zeile, Spalte (the cursor moves into the new cells), Kopfzeile, Ausrichtung
+  (links/mittig/rechts per cell) and "…" with the deletes. Columns resize by dragging their
+  border; Tab/Shift-Tab walk the cells, Tab in the last cell adds a row. Long tables scroll inside
+  (max 70 vh) under a sticky header row; on phones the table scrolls sideways inside itself, never
+  the page. No column types or sums (kept simple).
+- **More blocks:** Aufklappbar (the first line is the summary; open state saved), Zwei Spalten
+  (stacked under 640 px; Tab jumps to the next column), Hinweis / Warnung / Erfolg boxes, Code
+  with colours (lowlight, loaded only when a page has code), Trennlinie, Handschrift (unchanged).
+- **⋮⋮ handle:** drag to move; click for the block menu — Umwandeln in (Text, Überschriften,
+  Listen, Aufgabe, Zitat, Hinweis, Aufklappbar, Code), Duplizieren, Nach oben/unten, Link zum Block
+  kopieren (`/n/<id>#b-<anchor>`; opening it scrolls to the block and flashes it), Löschen. Hidden
+  on touch phones, where the text gets the full width.
+- **Bubble** (text selections only, never on a selected card): B, I, Markieren (`==text==`,
+  ⌘⇧H), Link, Umwandeln in …, and "…" for Überschrift, Durchgestrichen, Code — 36 px buttons.
+- **Footer:** the word count sits beside the save state. Autosave, versions, history, conflicts
+  and restore are unchanged; a 500-block page types in well under a millisecond per key.
+- Every block also renders as plain HTML, so the history preview shows cards as links, chips as
+  dates and toggles with a ▸.
 
 ## Live data
 
@@ -484,6 +544,21 @@ favicon in `index.html` is the same drawing). The wordmark is "Zettra" in Geist 
   - the sidebar becomes a floating drawer.
 
   No page scrolls sideways at 390 px.
+
+## Installed app (PWA)
+
+- `public/manifest.webmanifest`: standalone window, light theme colour (the `theme-color` metas in
+  `index.html` follow light/dark), icons from the logo (`scripts/make-icons.mjs`: any, maskable,
+  monochrome, Apple touch icon), screenshots for Chrome's install sheet, shortcuts (Neue Notiz →
+  `/?action=new-note`, Suche, Briefkasten, Hochladen → `/?action=upload`).
+- Share sheet and "open with" files arrive in the quick note of the "+" (`/?action=share`; the
+  service worker parks them in a cache, the page uploads them through the normal API).
+- "Als App installieren" sits under "Mehr" only while the browser offers an install (Chrome/Edge)
+  or in Safari (a hint toast); installed, it is gone.
+- A new release shows the toast "Neue Version – Neu laden".
+- No window-controls overlay: the pages have no top bar to host the window buttons, and on macOS
+  they would sit on the sidebar's lockup. The OS title bar takes the theme colour instead.
+- `viewport-fit=cover`: the shell pads by the safe-area insets (notch, home indicator).
 
 ## Zia: the start page
 

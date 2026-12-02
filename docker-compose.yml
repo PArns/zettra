@@ -52,7 +52,22 @@ services:
       - zettra-data:/data
       - ${ZETTRA_INBOX:-./data/inbox}:/inbox
 
+  # Optional, off by default: HTTPS on the LAN with Caddy's own CA, so Zettra can be installed as
+  # an app from other devices (browsers only install over HTTPS or on localhost). See README.
+  #   ZETTRA_HTTPS_HOST=192.168.1.10 docker compose --profile https up -d
+  caddy:
+    image: caddy:2
+    profiles: [https]
+    restart: unless-stopped
+    depends_on: [zettra]
+    command: caddy reverse-proxy --from https://${ZETTRA_HTTPS_HOST:-localhost} --to zettra:4000 --internal-certs
+    ports:
+      - "0.0.0.0:${ZETTRA_HTTPS_PORT:-443}:443"
+    volumes:
+      - caddy-data:/data
+
 volumes:
   pgdata:
   zettra-data:
   clamav-db:
+  caddy-data:

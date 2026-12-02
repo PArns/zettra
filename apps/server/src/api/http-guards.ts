@@ -27,7 +27,9 @@ export function limitBodies(config: Config): MiddlewareHandler {
 
 /**
  * CSP for the built SPA (Vite emits no inline scripts). Inline style attributes are React's,
- * blob: covers local previews and recordings, wasm-unsafe-eval pdf.js' image decoders.
+ * blob: covers local previews and recordings, wasm-unsafe-eval pdf.js' image decoders. The
+ * offline page's inline <style> is covered by style-src 'unsafe-inline' (which React's style
+ * attributes need anyway); scripts stay 'self' only.
  */
 export const CSP = [
   "default-src 'self'",
@@ -37,7 +39,8 @@ export const CSP = [
   "media-src 'self' blob:",
   "font-src 'self' data:",
   "connect-src 'self'",
-  "worker-src 'self' blob:",
+  "worker-src 'self' blob:", // the PWA service worker (sw.js) and pdf.js' worker
+  "manifest-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

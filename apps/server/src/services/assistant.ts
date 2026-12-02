@@ -1,3 +1,4 @@
+import { NOT_CONNECTIONS } from './node-meta.js';
 import { actionTitle, buildGiroCode, cancellationLetter, type ActionTitleKind, type ActionTitleParams, type Locale } from '@zettra/core';
 import { formats, messages } from '../i18n.js';
 import { sql } from 'kysely';
@@ -56,7 +57,19 @@ const localToday = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-export async function openTasks(ctx: AppContext, actor: Actor, today = localToday(), domainId?: string, locale: Locale = 'de', soonDays?: number): Promise<TaskItem[]> {
+/**
+ * Open tasks by due date. `about` narrows them to the tasks for one node (a note's own to-dos), or
+ * also those for the nodes it links to (`linked`) — the "Offene Aufgaben" block in the editor.
+ */
+export async function openTasks(
+  ctx: AppContext,
+  actor: Actor,
+  today = localToday(),
+  domainId?: string,
+  locale: Locale = 'de',
+  soonDays?: number,
+  about?: { nodeId: string; linked: boolean },
+): Promise<TaskItem[]> {
   const horizon = soonDays ?? (await reminderPrefs(ctx, actor)).days;
   return withTenant(ctx.db, actor, async (tx) => {
     const rows = await sql<{
@@ -74,6 +87,7 @@ export async function openTasks(ctx: AppContext, actor: Actor, today = localToda
         and coalesce((t.props->>'dismissed')::boolean, false) = false
         and (t.props->>'snoozedUntil' is null or t.props->>'snoozedUntil' <= ${today})
         and ${domainId ? inDomainSql('t', domainId) : sql<boolean>`true`}
+        and ${about ? aboutSql(about.nodeId, about.linked) : sql<boolean>`true`}
       order by t.occurred_at asc nulls last, t.created_at desc
       limit 200`.execute(tx);
     return rows.rows.map((r) => {
@@ -92,6 +106,16 @@ export async function openTasks(ctx: AppContext, actor: Actor, today = localToda
       };
     });
   });
+}
+
+/** The task is for the node, or (linked) for a node joined to it by a live, non-rejected link. */
+function aboutSql(nodeId: string, linked: boolean) {
+  const targets = linked
+    ? sql`(select ${nodeId}::uuid union
+           select case when l.src = ${nodeId}::uuid then l.dst else l.src end from edge l
+           where (l.src = ${nodeId}::uuid or l.dst = ${nodeId}::uuid) and l.review <> 'rejected' and l.kind <> all(${NOT_CONNECTIONS}::text[]))`
+    : sql`(select ${nodeId}::uuid)`;
+  return sql<boolean>`exists (select 1 from edge f where f.src = t.id and f.kind = 'due_for' and f.dst in ${targets})`;
 }
 
 export async function updateTask(

@@ -6,7 +6,7 @@ import { api, type Field, type NodeDetail } from '../api';
 import { canPreview } from '../components/MailSecurity';
 import { Thumb } from '../components/Thumb';
 import { iconFor, Portal, useDialog, useToast } from '../components/ui';
-import { useT } from '../i18n';
+import { useT, type MessageKey } from '../i18n';
 import { dueKind, type DueKind } from '../lib/due';
 import { fieldLabel, fieldValue, formatDate, formatLongDate, formatMoney, formatTime, typeLabel } from '../lib/format';
 import { useDashActions, type ActionNode } from './actions';
@@ -46,6 +46,13 @@ export function Peek({ node, list, onStep, onClose }: { node: ActionNode; list: 
     setSeen(true);
     if (node.type === 'email' && node.unread !== false) void actions.setState(node.id, { seen: true });
   }, [node.id, node.type, node.unread, actions]);
+
+  // The footer names only the keys this entry offers (an appointment has none to tick or pay).
+  const [keys, setKeys] = useState<string[]>([]);
+  useEffect(() => {
+    const found = [...(ref.current?.querySelectorAll<HTMLElement>('[data-key]') ?? [])].map((b) => b.dataset.key!);
+    setKeys(['e', 's', 'p', 'c'].filter((k) => found.includes(k)));
+  }, [d, type]);
 
   const onKey = (e: React.KeyboardEvent) => {
     const tag = (e.target as HTMLElement).tagName;
@@ -112,7 +119,7 @@ export function Peek({ node, list, onStep, onClose }: { node: ActionNode; list: 
           )}
           </div>
           <footer className="peek-foot">
-            <span className="peek-keys">{t('dash.peek.keys')}</span>
+            <span className="peek-keys">{[t('dash.peek.keyStep'), ...keys.map((k) => t(`dash.peek.key.${k}` as MessageKey))].join(' · ')}</span>
             <Link to={`/n/${node.id}`} className="btn primary" onClick={onClose}>
               <ArrowUpRight /> {t('dash.open')}
             </Link>
@@ -155,6 +162,8 @@ function NodePeek({ d, seen, setSeen, onClose }: { d: NodeDetail; seen: boolean;
       rows.push([t('dash.peek.when'), p.allDay ? formatDate(p.start) : `${formatLongDate(s)}, ${formatTime(s)}${p.end ? `–${formatTime(new Date(p.end))}` : ''}`]);
     }
     if (p.location) rows.push([t('dash.peek.where'), p.location]);
+    const people = d.edges.filter((e) => e.kind === 'participant' && e.direction === 'out' && e.review !== 'rejected').map((e) => e.other_title).filter(Boolean);
+    if (people.length) rows.push([t('dash.peek.with'), people.join(', ')]);
   } else if (d.node.occurred_at) {
     rows.push([t('dash.peek.date'), formatDate(d.node.occurred_at)]);
   }
@@ -423,7 +432,8 @@ function PeekContent({ d }: { d: NodeDetail }) {
           {text.length > TEXT_CAP ? ' …' : ''}
         </div>
       ) : (
-        !image && <div className="feed-empty">{t('node.noText')}</div>
+        // An appointment without a description says nothing here; its facts are above.
+        !image && d.node.type !== 'event' && <div className="feed-empty">{t('node.noText')}</div>
       )}
     </div>
   );

@@ -25,3 +25,29 @@ export function shouldOpen(s: { authEnabled: boolean; user: { onboardedAt?: stri
 export function reopenMode(user: { onboardingStep?: string | null } | null | undefined): 'continue' | 'again' {
   return user?.onboardingStep && resumeIndex(user.onboardingStep) > 0 ? 'continue' : 'again';
 }
+
+const RESUME_KEY = 'zettra:setup-resume';
+
+/** Before leaving for Google's sign-in from the assistant: reopen it at the connect step on return. */
+export function markSetupResume(): void {
+  try {
+    sessionStorage.setItem(RESUME_KEY, 'connect');
+  } catch {
+    /* storage blocked: the assistant just stays closed */
+  }
+}
+
+/**
+ * Back from Google's redirect (`?google=connected|error`) with the assistant open before: the step
+ * to reopen at, once (the marker is consumed). Null otherwise.
+ */
+export function takeSetupResume(search: string, storage: Pick<Storage, 'getItem' | 'removeItem'> | undefined = globalThis.sessionStorage): number | null {
+  try {
+    const step = storage?.getItem(RESUME_KEY);
+    if (!step || !new URLSearchParams(search).has('google')) return null;
+    storage!.removeItem(RESUME_KEY);
+    return resumeIndex(step);
+  } catch {
+    return null;
+  }
+}

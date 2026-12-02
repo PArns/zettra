@@ -371,6 +371,8 @@ export interface Account {
   stats: Record<string, unknown>;
   /** Tenant-shared (visible to everyone); otherwise the signed-in person's own account. */
   shared?: boolean;
+  /** You shared it: you (or an admin) may make it personal again. */
+  sharedByYou?: boolean;
 }
 
 /** A security-blocked file (server: services/quarantine.ts). */
@@ -664,6 +666,16 @@ export const api = {
   quarantineCount: () => request<{ count: number }>('/api/quarantine/count'),
   rescanQuarantined: (id: string) => request<{ verdict: 'clean' | 'suspicious' | 'quarantined' }>(`/api/quarantine/${id}/rescan`, { method: 'POST', ...jsonBody({}) }),
   releaseQuarantined: (id: string) => request<{ ok: true }>(`/api/quarantine/${id}/release`, { method: 'POST', ...jsonBody({ confirm: true }) }),
+  /** Admins: the blocked file as a password ZIP; the password comes once, in a header. */
+  quarantineZip: async (id: string): Promise<{ blob: Blob; password: string; filename: string }> => {
+    const res = await fetch(`/api/quarantine/${id}/zip`, { method: 'POST', headers: { 'x-zettra-locale': currentLocale() } });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new ApiError(res.status, data.error ?? `${res.status} ${res.statusText}`, data);
+    }
+    const name = /filename\*=UTF-8''([^;]+)/.exec(res.headers.get('content-disposition') ?? '')?.[1];
+    return { blob: await res.blob(), password: res.headers.get('x-zip-password') ?? '', filename: name ? decodeURIComponent(name) : 'quarantine.zip' };
+  },
   purgeQuarantined: (id: string) => request<{ ok: true }>(`/api/quarantine/${id}`, { method: 'DELETE', ...jsonBody({ confirm: true }) }),
   folderWatch: () => request<{ enabled: boolean; blocked: 'bytes' | 'docs' | null; waiting: number; failing: number }>('/api/folder-watch'),
   googleStatus: () => request<{ configured: boolean }>('/api/oauth/google/status'),
@@ -818,8 +830,8 @@ export const api = {
   tagNode: (id: string, name: string) => request<{ tagId: string }>(`/api/nodes/${id}/tags`, { method: 'POST', ...jsonBody({ name }) }),
   addEdge: (src: string, dst: string, kind: string) => request<{ id: string }>('/api/edges', { method: 'POST', ...jsonBody({ src, dst, kind }) }),
   /** A quick note; `attachments` are files uploaded beforehand that hang on it (`attachment_of`). */
-  note: (text: string, attachments: string[] = []) =>
-    request<{ nodeId: string; duplicate: boolean }>('/api/inbox/note', { method: 'POST', ...jsonBody({ text, ...(attachments.length ? { attachments } : {}) }) }),
+  note: (text: string, attachments: string[] = [], doc?: unknown) =>
+    request<{ nodeId: string; duplicate: boolean }>('/api/inbox/note', { method: 'POST', ...jsonBody({ text, ...(attachments.length ? { attachments } : {}), ...(doc ? { doc } : {}) }) }),
   search: (q: string, type?: string, domain?: string) =>
     request<{ hits: SearchHit[]; signals: string[]; tookMs: number; timings: Record<string, number> }>(
       `/api/search?q=${encodeURIComponent(q)}${type ? `&type=${type}` : ''}${dq(domain) ? `&${dq(domain)}` : ''}`,

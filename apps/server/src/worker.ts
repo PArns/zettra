@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Actor, AppContext } from './context.js';
 import { sql } from 'kysely';
 import { withTenant, asSystem } from './db/db.js';
-import { quotaError } from './services/quota.js';
+import { quotaError, roomFor } from './services/quota.js';
 import { backfillCases } from './services/cases.js';
 import { runPipeline } from './pipeline/pipeline.js';
 import { PIPELINE_QUEUE, type PipelineJob } from './queue.js';
@@ -82,6 +82,13 @@ export function nextRetry(prev: WatchEntry | undefined, state: WatchState, now: 
   return { entry: { state, attempts, nextAt: now + Math.min(capMs, baseMs * 2 ** (attempts - 1)) }, log: prev?.state !== state };
 }
 
+type Room = { bytes: number | null; docs: number | null };
+/** More room than before (a delete/purge, a raised or removed limit); null = unlimited. */
+export function roomGrew(before: Room, now: Room): boolean {
+  const more = (b: number | null, n: number | null) => (n === null ? b !== null : b !== null && n > b);
+  return more(before.bytes, now.bytes) || more(before.docs, now.docs);
+}
+
 /** The folder inbox's warning as the Verbindungen page shows it (like a connector's quota block). */
 export interface FolderWatchStatus {
   blocked: 'bytes' | 'docs' | null;
@@ -136,7 +143,7 @@ async function processedDir(dir: string): Promise<string> {
   return at;
 }
 
-export function startFolderWatcher(ctx: AppContext, actor: Actor, dir: string, intervalMs = 5000): () => void {
+export function startFolderWatcher(ctx: AppContext, actor: Actor, dir: string, intervalMs = 5000, backoffMs = intervalMs): () => void {
   let running = false;
   const pending = new Map<string, WatchEntry>();
   let published = '';
@@ -150,11 +157,22 @@ export function startFolderWatcher(ctx: AppContext, actor: Actor, dir: string, i
       .where('id', '=', actor.tenantId)
       .execute();
   };
+  // Room when a file last hit the quota: once it grows, waiting files are tried right away instead
+  // of after their back-off (up to 15 min). One small query per tick, only while files wait.
+  let room: Room | undefined;
+  const checkRoom = async () => {
+    const waiting = [...pending.values()].filter((e) => e.state !== 'error');
+    if (!waiting.length) return void (room = undefined);
+    const now = await roomFor(ctx, actor);
+    if (room && roomGrew(room, now)) for (const e of waiting) e.nextAt = 0;
+    room = now;
+  };
   const tick = async () => {
     if (running) return;
     running = true;
     try {
       await mkdir(dir, { recursive: true });
+      await checkRoom();
       const names = await readdir(dir);
       for (const name of pending.keys()) if (!names.includes(name)) pending.delete(name); // removed by hand
       for (const name of names) {
@@ -174,8 +192,9 @@ export function startFolderWatcher(ctx: AppContext, actor: Actor, dir: string, i
           console.log(`[watcher] ingested ${name}`);
         } catch (err) {
           const q = quotaError(err);
-          const { entry, log } = nextRetry(pending.get(name), q ? (q.limit === 'bytes' ? 'quota_bytes' : 'quota_docs') : 'error', Date.now(), intervalMs);
+          const { entry, log } = nextRetry(pending.get(name), q ? (q.limit === 'bytes' ? 'quota_bytes' : 'quota_docs') : 'error', Date.now(), backoffMs);
           pending.set(name, entry);
+          if (q) room = await roomFor(ctx, actor);
           if (log) console.warn(`[watcher] ${name} waits (${entry.state}${q ? '' : `: ${(err as Error).message}`}); retrying with back-off`);
         }
       }

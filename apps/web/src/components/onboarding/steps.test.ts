@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STEPS, move, reopenMode, resumeIndex, shouldOpen } from './steps';
+import { STEPS, move, reopenMode, resumeIndex, shouldOpen, takeSetupResume } from './steps';
 
 describe('setup assistant steps', () => {
   it('resumes at the saved step, or at the start for unknown or missing steps', () => {
@@ -28,5 +28,22 @@ describe('setup assistant steps', () => {
     expect(reopenMode({ onboardingStep: 'hello' })).toBe('again');
     expect(reopenMode({ onboardingStep: null })).toBe('again');
     expect(reopenMode(null)).toBe('again');
+  });
+});
+
+describe('setup assistant after the Google redirect', () => {
+  const store = (v: string | null) => {
+    const m = new Map(v ? [['zettra:setup-resume', v]] : []);
+    return { getItem: (k: string) => m.get(k) ?? null, removeItem: (k: string) => void m.delete(k), m };
+  };
+  it('reopens at the connect step once, only when coming back from Google', () => {
+    const s = store('connect');
+    expect(takeSetupResume('?tab=x', s)).toBeNull();
+    expect(s.m.size).toBe(1);
+    expect(takeSetupResume('?google=connected', s)).toBe(STEPS.indexOf('connect'));
+    expect(takeSetupResume('?google=connected', s)).toBeNull();
+    expect(takeSetupResume('?google=error&message=x', store('connect'))).toBe(STEPS.indexOf('connect'));
+    expect(takeSetupResume('?google=connected', store(null))).toBeNull();
+    expect(takeSetupResume('?google=connected', undefined)).toBeNull();
   });
 });
