@@ -480,10 +480,11 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
         // Created straight into a board column.
         status: z.enum(['backlog', 'todo', 'doing']).optional(),
         rank: rank.optional(),
+        domain: z.string().max(60).optional(),
       }),
       await c.req.json(),
     );
-    const id = await createTask(ctx, actor, { title: input.title, due: input.due, forNode: input.forNode, origin: 'user', status: input.status, rank: input.rank });
+    const id = await createTask(ctx, actor, { title: input.title, due: input.due, forNode: input.forNode, origin: 'user', status: input.status, rank: input.rank, domainId: await domainOf(input.domain) });
     if (!id) throw new HttpError(404, 'node not found');
     return c.json({ id }, 201);
   });
@@ -520,7 +521,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       ...(patch.title !== undefined ? { title: patch.title } : {}),
       ...(patch.due !== undefined ? { due: patch.due } : {}),
     };
-    if (!(await updateTask(ctx, actor, id, clean))) throw new HttpError(404, 'task not found');
+    if ((await updateTask(ctx, actor, id, clean)) !== true) throw new HttpError(404, 'task not found');
     return c.json({ ok: true });
   });
   app.get('/api/ledger', async (c) => c.json(await ledger(ctx, actor, await domainOf(c.req.query('domain')))));

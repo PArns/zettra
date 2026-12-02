@@ -125,7 +125,7 @@ export async function updateTask(
   id: string,
   input: { done?: boolean; dismissed?: boolean; snoozeDays?: number; title?: string; due?: string | null; status?: BoardStatus; rank?: string },
   opts: { agent?: boolean } = {},
-): Promise<boolean> {
+): Promise<boolean | 'placed_by_user'> {
   return withTenant(ctx.db, actor, async (tx) => {
     const t = await tx.selectFrom('node').select(['props', 'title', 'source', 'source_ref', 'owner_id']).where('id', '=', id).where('type', '=', 'task').executeTakeFirst();
     if (!t) return false;
@@ -138,9 +138,13 @@ export async function updateTask(
     if (input.status === 'done') {
       if (!props.done) patch.done = true;
     } else if (input.status) {
-      if (!(await placeOnBoard(tx, actor, id, input.status as OpenStatus, input.rank, opts.agent ? 'agent' : 'user'))) return false;
+      const placed = await placeOnBoard(tx, actor, id, input.status as OpenStatus, input.rank, opts.agent ? 'agent' : 'user');
+      if (placed !== 'ok') return placed === 'refused' ? 'placed_by_user' : false;
       if (props.done) patch.done = false;
     }
+    // Only a place on the board changed: the task itself (and its updated_at) stays as it was.
+    const touchesNode = patch.done !== undefined || patch.dismissed || patch.snoozeDays || patch.title !== undefined || patch.due !== undefined;
+    if (!touchesNode) return true;
     if (patch.done !== undefined) {
       props.done = patch.done;
       props.doneAt = patch.done ? new Date().toISOString() : null;
@@ -205,6 +209,8 @@ export async function createTask(
     title: string; due?: string | undefined; forNode?: string | undefined; kind?: string | undefined; origin: 'user' | 'agent'; agent?: string | undefined;
     /** Created straight into a board column (at `rank`). */
     status?: OpenStatus | undefined; rank?: string | undefined;
+    /** The domain the person is looking at (a domain node id). */
+    domainId?: string | undefined;
   },
 ): Promise<string | undefined> {
   return withTenant(ctx.db, actor, async (tx) => {
@@ -245,6 +251,13 @@ export async function createTask(
         .execute();
     }
     if (input.status) await placeOnBoard(tx, actor, id, input.status, input.rank, input.origin);
+    // Made while the board shows one domain: it belongs there (else it would vanish from the view).
+    if (input.domainId && (await tx.selectFrom('node').select('id').where('id', '=', input.domainId).where('type', '=', 'domain').executeTakeFirst())) {
+      await tx
+        .insertInto('edge')
+        .values({ id: newId(), tenant_id: actor.tenantId, src: id, dst: input.domainId, kind: 'in_domain', origin: input.origin, confidence: 1, review: input.origin === 'user' ? 'confirmed' : 'unreviewed', evidence: json([{ reason: 'Im Bereich angelegt' }]), extraction_id: null })
+        .execute();
+    }
     return id;
   });
 }

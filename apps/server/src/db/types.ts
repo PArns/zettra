@@ -85,7 +85,7 @@ export interface TaskBoardTable {
   tenant_id: string;
   status: 'backlog' | 'todo' | 'doing';
   rank: string;
-  origin: Generated<'user' | 'agent'>;
+  origin: Generated<'user' | 'agent' | 'system'>;
   updated_at: DefaultTimestamp;
 }
 

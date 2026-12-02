@@ -79,7 +79,7 @@ describe('task board', () => {
     expect(await updateTask(ctx, actor, id, { status: 'doing' }, { agent: true })).toBe(true);
     // The person moves it: from now on the agent cannot change its column.
     await updateTask(ctx, actor, id, { status: 'todo' });
-    expect(await updateTask(ctx, actor, id, { status: 'backlog' }, { agent: true })).toBe(false);
+    expect(await updateTask(ctx, actor, id, { status: 'backlog' }, { agent: true })).toBe('placed_by_user');
     expect((await card(id))?.status).toBe('todo');
     // Agents never move the person's own tasks.
     const own = (await createTask(ctx, actor, { title: 'Mine', origin: 'user' }))!;
@@ -108,7 +108,31 @@ describe('task board', () => {
     expect(left).toContain(task!.id);
     const after = await card(task!.id);
     expect(after?.status).toBe('doing');
-    expect(after?.machine).toBe('zia');
+    // Placed by the person: theirs now, no "unreviewed machine" badge.
+    expect(after?.machine).toBeNull();
+  });
+
+  it('reorders without touching the task, and renumbers a column whose keys grew long', async () => {
+    const ids: string[] = [];
+    for (const [title, rank] of [['R1', 'a'], ['R2', 'b'], ['R3', 'c']] as const) ids.push((await createTask(ctx, actor, { title, origin: 'user', status: 'backlog', rank }))!);
+    const stamp = async (id: string) => (await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select('updated_at').where('id', '=', id).executeTakeFirstOrThrow())).updated_at.getTime();
+    const before = await stamp(ids[2]!);
+    // R3 lands between R1 and R2 with a key that grew long: the column is renumbered, order kept.
+    expect(await updateTask(ctx, actor, ids[2]!, { status: 'backlog', rank: `a${'z'.repeat(69)}` })).toBe(true);
+    const col = (await board()).filter((c) => c.status === 'backlog');
+    expect(col.filter((c) => ids.includes(c.id)).map((c) => c.title)).toEqual(['R1', 'R3', 'R2']);
+    expect(Math.max(...col.map((c) => c.rank.length))).toBeLessThan(10);
+    expect(await stamp(ids[2]!)).toBe(before);
+  });
+
+  it('puts a card made in a domain view into that domain and counts the tasks outside it', async () => {
+    const domain = await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select('id').where('type', '=', 'domain').executeTakeFirst());
+    expect(domain).toBeDefined();
+    const id = (await createTask(ctx, actor, { title: 'In domain', origin: 'user', status: 'todo', domainId: domain!.id }))!;
+    const view = await boardTasks(ctx, actor, { doneDays: 14, domainId: domain!.id });
+    expect(view.cards.some((c) => c.id === id)).toBe(true);
+    expect(view.outsideDomain).toBeGreaterThan(0);
+    expect(view.truncated).toEqual({ backlog: 0, todo: 0, doing: 0, done: 0 });
   });
 
   it('isolates tenants and personal tasks', async () => {

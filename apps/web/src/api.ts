@@ -641,7 +641,14 @@ export interface BoardCard {
   assignee: { id: string | null; title: string } | null;
   case: { id: string; title: string | null } | null;
   machine: 'zia' | 'agent' | null;
-  mine: boolean;
+}
+export interface Board {
+  cards: BoardCard[];
+  hiddenDone: number;
+  /** Cards per column beyond what the board loads. */
+  truncated: Record<BoardStatus, number>;
+  /** Open tasks outside the selected domain. */
+  outsideDomain: number;
 }
 
 export type CaseStatus = 'open' | 'waiting' | 'closed';
@@ -754,10 +761,10 @@ export const api = {
     request<AskResult>('/api/ask', { method: 'POST', ...jsonBody({ question, ...(domain && domain !== 'all' ? { domain } : {}) }) }),
   updateTask: (id: string, patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number; due?: string | null; status?: BoardStatus; rank?: string }) =>
     request<{ ok: true }>(`/api/tasks/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
-  createTask: (input: { title: string; due?: string; forNode?: string; status?: Exclude<BoardStatus, 'done'>; rank?: string }) =>
+  createTask: (input: { title: string; due?: string; forNode?: string; status?: Exclude<BoardStatus, 'done'>; rank?: string; domain?: string }) =>
     request<{ id: string }>('/api/tasks', { method: 'POST', ...jsonBody(input) }),
   board: (allDone: boolean, domain?: string) =>
-    request<{ cards: BoardCard[]; hiddenDone: number }>(`/api/board?${allDone ? 'done=all&' : ''}${dq(domain)}`),
+    request<Board>(`/api/board?${allDone ? 'done=all&' : ''}${dq(domain)}`),
   notes: (domain?: string) => request<RecentItem[]>(`/api/notes${domain && domain !== 'all' ? `?domain=${encodeURIComponent(domain)}` : ''}`),
   recent: (domain?: string) => request<RecentItem[]>(`/api/recent${domain && domain !== 'all' ? `?domain=${encodeURIComponent(domain)}` : ''}`),
   setNodeState: (id: string, patch: { seen?: boolean; done?: boolean; pinned?: boolean }) => request<{ ok: true }>(`/api/nodes/${id}/state`, { method: 'PUT', ...jsonBody(patch) }),

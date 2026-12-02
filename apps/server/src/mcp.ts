@@ -541,7 +541,9 @@ function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): Mcp
     async ({ id, done, status, dismissed, snoozeDays, title }) => {
       const patch = { ...(done !== undefined ? { done } : {}), ...(status ? { status } : {}), ...(dismissed ? { dismissed } : {}), ...(snoozeDays ? { snoozeDays } : {}), ...(title ? { title } : {}) };
       if (!Object.keys(patch).length) return { ...text('nothing to change'), isError: true };
-      return (await updateTask(ctx, actor, id, patch, { agent: true })) ? text('ok') : { ...text('task not found or not created by an agent'), isError: true };
+      const r = await updateTask(ctx, actor, id, patch, { agent: true });
+      if (r === 'placed_by_user') return { ...text('not changed: the user placed this task on their board; an agent never overrides that'), isError: true };
+      return r ? text('ok') : { ...text('task not found or not created by an agent'), isError: true };
     },
   );
 

@@ -2980,7 +2980,14 @@ textarea.title-input { min-height: max(36px, 1.15em); }
    (.drop-over, blue like every drop target) and shows a thin line where the card will land; the
    line has no height, so nothing below it jumps. Phones scroll the columns sideways with snap. */
 .page.kb-page { max-width: 1440px; }
-.kb-mine { --kc: var(--blue); }
+.kb-unassigned { --kc: var(--blue); }
+.kb-filters { display: contents; }
+.kb-filter-btn { display: none; }
+.kb-filter-btn.on { color: var(--blue-ink); }
+.kb-note { margin: -6px 0 14px; font-size: 13px; color: var(--ink-3); }
+.kb-trunc { padding: 2px 8px; font-size: 12.5px; color: var(--ink-3); }
+.kb-skeleton { height: 64px; border-radius: var(--r-lg); }
+.kb-draft { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
 .kb-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 18px; }
 .kb-search { flex: 1 1 220px; max-width: 340px; }
 .kb-toolbar select.field { max-width: 220px; }
@@ -2993,6 +3000,8 @@ textarea.title-input { min-height: max(36px, 1.15em); }
 .kb-col-head i { width: 9px; height: 9px; border-radius: 50%; background: var(--kc); box-shadow: 0 0 6px var(--kc); }
 .kb-col-head b { font-weight: 650; opacity: 0.55; font-variant-numeric: tabular-nums; }
 .kb-list { display: flex; flex-direction: column; gap: 8px; min-height: 44px; }
+/* A column that scrolls (phones) must not squeeze its list. */
+.kb-col > * { flex-shrink: 0; }
 .kb-slot { position: relative; }
 .kb-card {
   display: flex; flex-direction: column; gap: 8px; padding: 10px 6px 10px 12px; border-radius: var(--r-lg); cursor: grab;
@@ -3024,14 +3033,25 @@ a.kb-title:hover { color: var(--blue-ink); }
 .kb-new { width: 100%; }
 .kb-more { padding: 0 8px; font-size: 13px; color: var(--ink-3); }
 .kb-board.dragging .kb-col { outline: 1.5px dashed var(--blue-line); outline-offset: 2px; }
+/* Erledigt lights up green, like the done zone on the start page. */
+.kb-col.s-done.drop-over { background-color: color-mix(in oklab, var(--green) 16%, transparent) !important; outline-color: var(--green) !important; box-shadow: 0 0 0 6px color-mix(in oklab, var(--green) 18%, transparent); }
+.kb-card { cursor: pointer; }
+.kb-card[draggable='true'] { cursor: grab; }
+@media (pointer: coarse) { .kb-card-head .icon-btn { width: 44px; height: 44px; min-width: 44px; margin: -7px -4px -7px 0; opacity: 1; } }
 @media (max-width: 860px) {
   .kb-board {
     grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: min(84vw, 340px);
     overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
     margin: 0 -16px; padding: 2px 16px 12px; scroll-padding: 0 16px;
   }
-  .kb-col { scroll-snap-align: start; }
-  .kb-search { max-width: none; }
+  /* Each column scrolls on its own under a sticky header; the page header stays short. */
+  .kb-col { scroll-snap-align: start; max-height: calc(100dvh - 210px - env(safe-area-inset-top)); overflow-y: auto; overscroll-behavior-y: contain; padding-top: 0; }
+  .kb-col-head { position: sticky; top: 0; z-index: 2; margin: 0 -10px; padding: 12px 16px 8px; background: var(--panel-solid); border-radius: var(--r-xl) var(--r-xl) 0 0; }
+  .kb-page .page-lead, .kb-page .kicker { display: none; }
+  .kb-search { flex: 1 1 0; max-width: none; }
+  .kb-filter-btn { display: inline-flex; }
+  .kb-filters { display: none; flex-wrap: wrap; gap: 8px; width: 100%; }
+  .kb-filters.open { display: flex; }
   .kb-toolbar select.field { flex: 1 1 140px; max-width: none; }
 }
 

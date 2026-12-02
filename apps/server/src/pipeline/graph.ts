@@ -233,7 +233,7 @@ async function applyTasks(
     .selectFrom('node')
     .select(['id', 'source_ref', 'props'])
     // A task the person placed on the board is theirs now (invariant 5).
-    .select((eb) => eb.exists(eb.selectFrom('task_board').select('task_board.node_id').whereRef('task_board.node_id', '=', 'node.id')).as('on_board'))
+    .select((eb) => eb.exists(eb.selectFrom('task_board').select('task_board.node_id').whereRef('task_board.node_id', '=', 'node.id').where('task_board.origin', '=', 'user')).as('on_board'))
     .where('type', '=', 'task')
     .where('source', '=', 'action')
     .where('source_ref', 'like', `${nodeId}:%`)

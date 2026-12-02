@@ -75,10 +75,15 @@ function AppUpdates() {
   return null;
 }
 
-// Every finished mutation refreshes what is on screen, so no view ever needs a reload.
+// Every finished mutation refreshes what is on screen, so no view ever needs a reload. The board
+// refreshes itself once its own burst of moves is over (a refetch mid-burst snaps cards back).
 const queryClient: QueryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 2000, retry: 1, refetchOnWindowFocus: true } },
-  mutationCache: new MutationCache({ onSettled: () => void queryClient.invalidateQueries({ type: 'active' }) }),
+  mutationCache: new MutationCache({
+    onSettled: (_d, _e, _v, _c, m) => {
+      if (m.options.mutationKey?.[0] !== 'board') void queryClient.invalidateQueries({ type: 'active' });
+    },
+  }),
 });
 
 createRoot(document.getElementById('root')!).render(

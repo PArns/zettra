@@ -424,7 +424,8 @@ function menuItems(el: HTMLElement | null): HTMLElement[] {
 }
 
 /** Rarely used actions behind a "…" button, so the visible row keeps only what matters. */
-export function MoreMenu({ items }: { items: Array<{ icon: LucideIcon; label: string; onSelect: () => void; danger?: boolean }> }) {
+/** `tabIndex` -1 keeps the trigger out of the tab order where its row has its own key to open it. */
+export function MoreMenu({ items, tabIndex }: { items: Array<{ icon: LucideIcon; label: string; onSelect: () => void; danger?: boolean }>; tabIndex?: number }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -440,6 +441,7 @@ export function MoreMenu({ items }: { items: Array<{ icon: LucideIcon; label: st
         title={t('common.moreActions')}
         aria-haspopup="menu"
         aria-expanded={open}
+        tabIndex={tabIndex}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => {
           // ↓ opens the menu as well (focus lands on its first item).
