@@ -270,7 +270,13 @@ latest; a password change or reset ends every session and personal MCP token of 
 **Personal accounts:** a mailbox or calendar that is not shared is private to the person who
 connected it — its mails, events, attachments and the tasks found in them are visible to no one
 else, owners included (row-level security). People and organisations found in them stay visible
-to everyone; the link to the private item does not.
+to everyone; the link to the private item does not. What the owner writes about a private item
+is private too: a note or meeting notes on their private event or mail, its recording, a to-do
+that @mentions it. A shared note may mention or embed a private item — others see "🔒" in place of
+its title (also in search, Ask and cards), and their edits keep the owner's label. A case is
+private when all its members are one person's private items; a shared case with a private member
+takes its title, dates and counts from its shared members only. A tag the model coins for a
+private item stays private until a shared item (or a second person) has it too.
 
 With an NVIDIA GPU, add the local model services (LLM + embeddings via Ollama, PaddleOCR-VL via
 vLLM, Whisper via speaches):

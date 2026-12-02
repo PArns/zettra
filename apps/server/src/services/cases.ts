@@ -214,6 +214,9 @@ export async function leaveCases(tx: Tx, actor: Actor, nodeId: string): Promise<
 
 /** Recomputes a case's cached facts (dates, member count) and its machine title. */
 export async function refreshCase(tx: Tx, caseId: string): Promise<void> {
+  // Personal when all members are one person's personal items, else shared (decided over all
+  // members, also those this transaction cannot see).
+  await sql`select zettra_case_visibility(${caseId}::uuid)`.execute(tx);
   const c = await tx.selectFrom('node').select(['props', 'visibility']).where('id', '=', caseId).executeTakeFirst();
   if (!c) return;
   const props = (c.props ?? {}) as CaseProps;

@@ -3,7 +3,8 @@ import { createApi } from '../src/api/app.js';
 import { createAccount } from '../src/connectors/accounts.js';
 import { upsertEvents } from '../src/connectors/calendar.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { withTenant, asSystem } from '../src/db/db.js';
+import { newId, withTenant, asSystem } from '../src/db/db.js';
+import { refreshCase } from '../src/services/cases.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { ask } from '../src/services/ask.js';
 import { sessionUser } from '../src/services/auth.js';
@@ -156,6 +157,87 @@ describe('M2: personal accounts are private on every read path', () => {
     expect(seen).toContain(SECRET);
     expect((await call('GET', `/api/nodes/${mailId}`, undefined, K)).status).toBe(200);
     expect((await call('GET', `/api/nodes/${mailId}/file`, undefined, K)).status).toBe(200);
+  });
+
+  it('gap 1: what the owner writes on their personal event is personal (note, meeting notes, to-dos)', async () => {
+    const ev = (await withTenant(ctx.db, asSystem(kim.tenantId), (tx) => tx.selectFrom('node').select('id').where('type', '=', 'event').where('title', 'like', `%${SECRET}%`).executeTakeFirstOrThrow())).id;
+    const note = JSON.parse((await call('POST', `/api/events/${ev}/note`, { text: 'Fragen an die Ärztin' }, K)).text) as { nodeId: string };
+    const meeting = JSON.parse((await call('POST', '/api/meetings', { title: 'Besprechung', eventId: ev }, K)).text) as { noteId: string };
+    for (const id of [note.nodeId, meeting.noteId]) {
+      expect((await call('GET', `/api/nodes/${id}`, undefined, K)).status).toBe(200);
+      expect((await call('GET', `/api/nodes/${id}`, undefined, L)).status).toBe(404);
+      expect((await call('GET', `/api/nodes/${id}`, undefined, O)).status).toBe(404);
+    }
+    // Someone else cannot attach anything to it: the event does not exist for them.
+    expect((await call('POST', `/api/events/${ev}/note`, { text: 'x' }, L)).status).toBe(404);
+    expect((await call('POST', '/api/meetings', { title: 'x', eventId: ev }, L)).status).toBe(404);
+  });
+
+  it('gap 1: a shared note that mentions or embeds a personal mail never shows its title to others', async () => {
+    const label = `${SECRET}: Rechnung Dr. Heimlich`;
+    const doc = {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'Siehe ' }, { type: 'mention', attrs: { id: mailId, label } }, { type: 'text', text: ' für die Familie' }] },
+        { type: 'embed', attrs: { id: mailId, label } },
+        { type: 'taskList', content: [{ type: 'taskItem', attrs: { checked: false }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Bezahlen: ' }, { type: 'mention', attrs: { id: mailId, label } }] }] }] },
+        { type: 'taskList', content: [{ type: 'taskItem', attrs: { checked: false }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Müll rausbringen' }] }] }] },
+      ],
+    };
+    const noteId = (JSON.parse((await call('POST', '/api/notes', { title: 'Familienplan', doc }, K)).text) as { nodeId: string }).nodeId;
+    await runPipeline(ctx, kim.tenantId, noteId);
+    // The note itself is shared (the writer chose a shared note) …
+    const forLee = await call('GET', `/api/nodes/${noteId}/page`, undefined, L);
+    expect(forLee.status).toBe(200);
+    expect(forLee.text).not.toContain(SECRET);
+    expect(forLee.text).toContain('🔒');
+    expect((await call('GET', `/api/nodes/${noteId}/card`, undefined, L)).text).not.toContain(SECRET);
+    { const t = (await call("GET", `/api/nodes/${noteId}`, undefined, L)).text; expect(t.slice(Math.max(0, t.indexOf(SECRET) - 300), t.indexOf(SECRET) + 50)).not.toContain(SECRET); }
+    expect((await call('GET', `/api/search?q=${SECRET}`, undefined, L)).text).not.toContain(noteId);
+    expect((await call('GET', '/api/search?q=Familie', undefined, L)).text).not.toContain(SECRET);
+    // … the to-do about the personal mail is Kim's; the other to-do is everyone's.
+    const tasksLee = (await call('GET', '/api/tasks', undefined, L)).text;
+    expect(tasksLee).toContain('Müll rausbringen');
+    expect(tasksLee).not.toContain('Bezahlen');
+    expect((await call('GET', '/api/tasks', undefined, K)).text).toContain('Bezahlen');
+    // Kim still sees her labels; Lee saving the page does not erase them.
+    expect((await call('GET', `/api/nodes/${noteId}/page`, undefined, K)).text).toContain(SECRET);
+    const leeDoc = JSON.parse(forLee.text) as { doc: unknown; version: number };
+    expect((await call('PUT', `/api/nodes/${noteId}/page`, { doc: leeDoc.doc, baseVersion: leeDoc.version }, L)).status).toBe(200);
+    expect((await call('GET', `/api/nodes/${noteId}/page`, undefined, K)).text).toContain(SECRET);
+    expect((await call('GET', `/api/nodes/${noteId}/page`, undefined, L)).text).not.toContain(SECRET);
+  });
+
+  it('gap 2: a shared case with a personal member is described by its shared members only', async () => {
+    const doc = (await ingest(ctx, owner, { bytes: new TextEncoder().encode('Gemeinsamer Brief der Praxis'), filename: 'brief.txt', source: 'upload' })).nodeId;
+    const caseId = await withTenant(ctx.db, asSystem(kim.tenantId), async (tx) => {
+      const id = newId();
+      await tx.insertInto('node').values({ id, tenant_id: kim.tenantId, space_id: kim.spaceId, owner_id: null, type: 'case', title: `${SECRET} Vorgang`, source: 'case', status: 'ready', props: JSON.stringify({ auto: true, titleSource: 'machine' }) }).execute();
+      for (const m of [doc, mailId]) await tx.insertInto('edge').values({ id: newId(), tenant_id: kim.tenantId, src: m, dst: id, kind: 'in_case', origin: 'heuristic', confidence: 0.8, review: 'unreviewed', evidence: '[]' }).execute();
+      await refreshCase(tx, id);
+      return id;
+    });
+    const forLee = await call('GET', `/api/cases/${caseId}`, undefined, L);
+    expect(forLee.status).toBe(200);
+    expect(forLee.text).not.toContain(SECRET);
+    expect((await call('GET', '/api/cases', undefined, L)).text).not.toContain(SECRET);
+    const kimView = await call('GET', `/api/cases/${caseId}`, undefined, K);
+    expect(kimView.text).toContain(mailId); // the owner sees the full case
+    // Without its shared member the case is Kim's alone.
+    await withTenant(ctx.db, asSystem(kim.tenantId), async (tx) => {
+      await tx.deleteFrom('edge').where('src', '=', doc).where('dst', '=', caseId).execute();
+      await refreshCase(tx, caseId);
+    });
+    expect((await call('GET', `/api/cases/${caseId}`, undefined, L)).status).toBe(404);
+    expect((await call('GET', `/api/cases/${caseId}`, undefined, K)).status).toBe(200);
+  });
+
+  it('gap 2: a tag the model coins for a personal mail is personal until a shared item has it too', async () => {
+    const { tagNode } = await import('../src/pipeline/apply.js');
+    const tag = await withTenant(ctx.db, asSystem(kim.tenantId), (tx) => tagNode(tx, kim, `${SECRET.toLowerCase()}-diagnose`, kim.userId));
+    expect((await call('GET', `/api/nodes/${tag}`, undefined, L)).status).toBe(404);
+    await withTenant(ctx.db, asSystem(kim.tenantId), (tx) => tagNode(tx, owner, `${SECRET.toLowerCase()}-diagnose`, null));
+    expect((await call('GET', `/api/nodes/${tag}`, undefined, L)).status).toBe(200);
   });
 
   it('sharing the account shares its history; only an owner of the tenant takes a shared account over', async () => {

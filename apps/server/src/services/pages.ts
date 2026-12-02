@@ -1,4 +1,4 @@
-import { findDuePhrase, localDay, pageMentions, pageText, pageTodos, parseDuePhrase, setPageTodo, type PageDoc } from '@zettra/core';
+import { findDuePhrase, localDay, pageMentions, pageText, pageTodos, parseDuePhrase, setPageTodo, type PageDoc, type PageNode } from '@zettra/core';
 import { timezoneOf } from '../pipeline/meeting-actions.js';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
@@ -35,7 +35,46 @@ export interface SaveInput {
 }
 
 async function liveNode(tx: Tx, id: string) {
-  return tx.selectFrom('node').select(['id', 'type', 'occurred_at', 'created_at']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
+  return tx.selectFrom('node').select(['id', 'type', 'occurred_at', 'created_at', 'visibility']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
+}
+
+/** What a mention or embed of a node one may not see shows instead of that node's title. */
+export const HIDDEN_LABEL = '🔒';
+
+/**
+ * Mentions and embeds keep the target's title as their label. A page shows (and indexes) that
+ * label only to people who may see the target: `viewer` hides targets this transaction cannot
+ * see (RLS); `shared` (indexing a shared page) also hides every personal target, since everyone
+ * who can read the page will see the text. The ids stay, so the owner's view is unchanged.
+ */
+export async function redactRefs(tx: Tx, doc: PageDoc, mode: 'viewer' | 'shared'): Promise<PageDoc> {
+  const ids = pageMentions(doc).filter((id) => UUID.test(id));
+  if (!ids.length) return doc;
+  const rows = await tx.selectFrom('node').select(['id', 'visibility']).where('id', 'in', ids).execute();
+  const ok = new Set(rows.filter((r) => mode === 'viewer' || r.visibility === 'shared').map((r) => r.id));
+  if (ids.every((id) => ok.has(id))) return doc;
+  const walk = (n: PageNode): PageNode => {
+    const id = n.attrs?.id;
+    const hide = (n.type === 'mention' || n.type === 'embed') && typeof id === 'string' && !ok.has(id);
+    return { ...n, ...(hide ? { attrs: { ...n.attrs, label: HIDDEN_LABEL, title: undefined } } : {}), ...(n.content ? { content: n.content.map(walk) } : {}) };
+  };
+  return walk(doc) as PageDoc;
+}
+
+/** Labels a viewer saw hidden come back from the stored page, so a save by them does not erase them. */
+function keepHiddenLabels(doc: PageDoc, stored: PageDoc | null): PageDoc {
+  if (!stored) return doc;
+  const labels = new Map<string, unknown>();
+  const collect = (n: PageNode) => {
+    if ((n.type === 'mention' || n.type === 'embed') && typeof n.attrs?.id === 'string' && n.attrs.label !== HIDDEN_LABEL) labels.set(n.attrs.id, n.attrs.label);
+    n.content?.forEach(collect);
+  };
+  collect(stored);
+  const walk = (n: PageNode): PageNode => {
+    const restore = (n.type === 'mention' || n.type === 'embed') && n.attrs?.label === HIDDEN_LABEL && labels.has(String(n.attrs?.id));
+    return { ...n, ...(restore ? { attrs: { ...n.attrs, label: labels.get(String(n.attrs!.id)) } } : {}), ...(n.content ? { content: n.content.map(walk) } : {}) };
+  };
+  return walk(doc) as PageDoc;
 }
 
 async function stateInTx(tx: Tx, nodeId: string): Promise<PageState> {
@@ -65,7 +104,8 @@ async function stateInTx(tx: Tx, nodeId: string): Promise<PageState> {
 export async function getPage(ctx: AppContext, actor: Actor, nodeId: string): Promise<PageState | undefined> {
   const r = await withTenant(ctx.db, actor, async (tx) => {
     if (!(await liveNode(tx, nodeId))) return undefined;
-    const state = await stateInTx(tx, nodeId);
+    const raw = await stateInTx(tx, nodeId);
+    const state = raw.doc ? { ...raw, doc: await redactRefs(tx, raw.doc, 'viewer') } : raw;
     const blob = state.version === 0 && !state.seed
       ? await tx.selectFrom('node').select(['blob_sha256', 'mime']).where('id', '=', nodeId).where('type', '=', 'note').executeTakeFirst()
       : undefined;
@@ -94,8 +134,9 @@ async function savePageInTx(ctx: AppContext, tx: Tx, actor: Actor, nodeId: strin
   // Serialise saves of one page; the unique (node_id, version) is the final guard.
   await sql`select pg_advisory_xact_lock(hashtext(${nodeId}::text))`.execute(tx);
   const current = await stateInTx(tx, nodeId);
-  if (current.version !== input.baseVersion) return { status: 'conflict', current };
+  if (current.version !== input.baseVersion) return { status: 'conflict', current: current.doc ? { ...current, doc: await redactRefs(tx, current.doc, 'viewer') } : current };
   const version = input.baseVersion + 1;
+  input = { ...input, doc: keepHiddenLabels(input.doc, current.doc) };
   await tx
     .insertInto('page_version')
     .values({
@@ -112,7 +153,7 @@ async function savePageInTx(ctx: AppContext, tx: Tx, actor: Actor, nodeId: strin
     })
     .execute();
   await syncMentions(tx, actor, nodeId, pageMentions(input.doc));
-  if (node.type === 'note') await syncNoteTodos(tx, actor, nodeId, input.doc, node.occurred_at ?? node.created_at);
+  if (node.type === 'note') await syncNoteTodos(tx, actor, nodeId, input.doc, node.occurred_at ?? node.created_at, node.visibility === 'personal');
   await tx.updateTable('node').set({ updated_at: new Date() }).where('id', '=', nodeId).execute();
   await ctx.queue.enqueuePageIndex(tx, { tenantId: actor.tenantId, nodeId });
   return { status: 'saved', version };
@@ -145,6 +186,8 @@ export interface NoteTodo {
   chipDue?: string | undefined;
   /** The assignee is a person node the user `@`-mentioned (not a name the machine resolved). */
   assigneePicked?: boolean | undefined;
+  /** Mentions one of the writer's personal items: the task is personal too. */
+  personal?: boolean | undefined;
 }
 
 /**
@@ -157,10 +200,15 @@ export interface NoteTodo {
  * The due date is the item's date chip (picked by the user), else a due phrase in its text
  * ("bis Freitag") when the to-do is first written, counted from the note's date in the person's zone.
  */
-async function syncNoteTodos(tx: Tx, actor: Actor, nodeId: string, doc: PageDoc, noteDate: Date): Promise<void> {
+async function syncNoteTodos(tx: Tx, actor: Actor, nodeId: string, doc: PageDoc, noteDate: Date, notePersonal: boolean): Promise<void> {
   const ref = localDay(noteDate, await timezoneOf(tx, actor));
   const todos = pageTodos(doc);
   const mentioned = [...new Set(todos.flatMap((x) => x.mentions))].filter((id) => UUID.test(id));
+  // A to-do about one's own personal item (its title is in the to-do's text) is personal, also in
+  // a shared note; a to-do about someone else's (invisible here) is theirs and left alone.
+  const seen = mentioned.length ? await tx.selectFrom('node').select(['id', 'visibility']).where('id', 'in', mentioned).execute() : [];
+  const personalRefs = new Set(notePersonal ? [] : seen.filter((r) => r.visibility === 'personal').map((r) => r.id));
+  const visible = new Set(seen.map((r) => r.id));
   const people = new Map(
     mentioned.length
       ? (await tx.selectFrom('node').select(['id', 'title']).where('id', 'in', mentioned).where('type', '=', 'person').where('deleted_at', 'is', null).execute()).map((p) => [p.id, p.title])
@@ -170,13 +218,14 @@ async function syncNoteTodos(tx: Tx, actor: Actor, nodeId: string, doc: PageDoc,
     tx,
     actor,
     nodeId,
-    todos.map(({ mentions, due: chip, ...x }) => {
+    todos.filter((x) => x.mentions.every((id) => !UUID.test(id) || visible.has(id))).map(({ mentions, due: chip, ...x }) => {
       const phrase = chip ? undefined : findDuePhrase(x.text);
       const assigneeId = mentions.find((id) => people.has(id));
       return {
         ...x,
         due: chip ?? (phrase ? parseDuePhrase(phrase, ref) : undefined),
         ...(chip ? { chipDue: chip } : {}),
+        ...(mentions.some((id) => personalRefs.has(id)) ? { personal: true } : {}),
         ...(assigneeId ? { assigneeId, assigneeName: people.get(assigneeId) ?? undefined, assigneePicked: true } : {}),
       };
     }),
@@ -214,13 +263,14 @@ export async function syncTodos(tx: Tx, actor: Actor, nodeId: string, all: NoteT
       continue;
     }
     const id = newId();
-    await tx
+    const created = await tx
       .insertInto('node')
       .values({
         id,
         tenant_id: actor.tenantId,
         space_id: actor.spaceId,
         owner_id: actor.userId || null,
+        ...(todo.personal && actor.userId ? { visibility: 'personal' as const } : {}),
         type: 'task',
         title: todo.text.slice(0, 300),
         occurred_at: todo.due ? new Date(`${todo.due}T00:00:00Z`) : null,
@@ -241,7 +291,12 @@ export async function syncTodos(tx: Tx, actor: Actor, nodeId: string, all: NoteT
           ...extraProps,
         }),
       })
-      .execute();
+      // A task of this to-do that this person cannot see (someone's personal one) already exists.
+      .onConflict((oc) => oc.columns(['tenant_id', 'source', 'source_ref']).where('source_ref', 'is not', null).doNothing())
+      .returning('id')
+      .executeTakeFirst()
+      .then((r) => r?.id);
+    if (!created) continue;
     await tx
       .insertInto('edge')
       .values({ id: newId(), tenant_id: actor.tenantId, src: id, dst: nodeId, kind: 'due_for', origin: 'user', confidence: 1, review: 'confirmed', evidence: json([{ source: 'page', reason: 'To-do in der Notiz' }]), extraction_id: null })
@@ -319,9 +374,10 @@ export async function listPageVersions(ctx: AppContext, actor: Actor, nodeId: st
 }
 
 export async function getPageVersion(ctx: AppContext, actor: Actor, nodeId: string, version: number) {
-  return withTenant(ctx.db, actor, (tx) =>
-    tx.selectFrom('page_version').select(['version', 'doc', 'origin', 'author_id', 'created_at']).where('node_id', '=', nodeId).where('version', '=', version).executeTakeFirst(),
-  );
+  return withTenant(ctx.db, actor, async (tx) => {
+    const row = await tx.selectFrom('page_version').select(['version', 'doc', 'origin', 'author_id', 'created_at']).where('node_id', '=', nodeId).where('version', '=', version).executeTakeFirst();
+    return row ? { ...row, doc: await redactRefs(tx, row.doc as PageDoc, 'viewer') } : undefined;
+  });
 }
 
 /** Restoring never rewrites history: the old content becomes a new version. */
@@ -360,7 +416,10 @@ export async function createNote(ctx: AppContext, actor: Actor, input: { title?:
 /** Plain text of the current page, for the pipeline (chunks, full text, embeddings). */
 export async function currentPageText(tx: Tx, nodeId: string): Promise<{ version: number; text: string } | undefined> {
   const row = await tx.selectFrom('page_version').select(['version', 'doc']).where('node_id', '=', nodeId).orderBy('version', 'desc').limit(1).executeTakeFirst();
-  return row ? { version: row.version, text: pageText(row.doc as PageDoc) } : undefined;
+  if (!row) return undefined;
+  // Indexed text (chunks, search snippets, Ask) of a shared page never carries personal titles.
+  const node = await tx.selectFrom('node').select('visibility').where('id', '=', nodeId).executeTakeFirst();
+  return { version: row.version, text: pageText(node?.visibility === 'personal' ? (row.doc as PageDoc) : await redactRefs(tx, row.doc as PageDoc, 'shared')) };
 }
 
 export interface RecentItem {

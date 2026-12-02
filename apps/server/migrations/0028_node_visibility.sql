@@ -68,31 +68,47 @@ end $$;
 create trigger node_from_account before insert or update of props on node
   for each row execute function zettra_node_from_account();
 
--- A node made from a personal one in the same transaction (an attachment, an invitation's event,
--- a task from a mail) is personal too; so is a case that a personal item starts. Older nodes
--- merely linked (e.g. the same file uploaded before) keep their visibility.
+-- A node made from or for a personal one in the same transaction is personal too:
+--  * machine-made children (an attachment, an invitation's event, a task found in a mail), and
+--  * what the item's owner writes about it — a note or meeting notes on their personal event or
+--    mail (notes_of), its recording (transcript_of), a to-do in such a note (due_for).
+-- Someone else cannot link to a personal node at all (it is invisible to them), and older nodes
+-- merely linked later (e.g. the same file uploaded before) keep their visibility.
 create or replace function zettra_edge_visibility() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare d record;
 begin
-  if new.kind in ('attachment_of', 'derived_from', 'due_for') then
+  if new.kind in ('attachment_of', 'derived_from', 'due_for', 'notes_of', 'transcript_of') then
     select visibility, owner_id into d from node where id = new.dst;
     if d.visibility = 'personal' then
       update node set visibility = 'personal', owner_id = d.owner_id
-       where id = new.src and visibility = 'shared' and zettra_derived_source(source)
-         and xmin = pg_current_xact_id()::xid;
-    end if;
-  elsif new.kind = 'in_case' then
-    select visibility, owner_id into d from node where id = new.src;
-    if d.visibility = 'personal' then
-      update node set visibility = 'personal', owner_id = d.owner_id
-       where id = new.dst and type = 'case' and visibility = 'shared' and xmin = pg_current_xact_id()::xid;
+       where id = new.src and visibility = 'shared' and xmin = pg_current_xact_id()::xid
+         and (zettra_derived_source(source) or owner_id = d.owner_id);
     end if;
   end if;
   return null;
 end $$;
 create trigger edge_visibility after insert on edge
   for each row execute function zettra_edge_visibility();
+
+-- A case is personal when every member is a personal item of one person; otherwise it is shared
+-- (and described by its shared members only, see services/cases.ts refreshCase). Computed over
+-- all members whoever triggers it, so a member someone cannot see still counts.
+create or replace function zettra_case_visibility(c uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare m record; vis text;
+begin
+  select count(*) as n, bool_and(n.visibility = 'personal') as all_personal, count(distinct n.owner_id) as owners, min(n.owner_id::text)::uuid as owner
+    into m
+    from edge e join node n on n.id = e.src and n.deleted_at is null
+   where e.dst = c and e.kind = 'in_case' and e.review <> 'rejected'
+     and e.tenant_id = coalesce(zettra_tenant(), e.tenant_id);
+  vis := case when m.n > 0 and m.all_personal and m.owners = 1 then 'personal' else 'shared' end;
+  update node set visibility = vis, owner_id = case when vis = 'personal' then m.owner else owner_id end
+   where id = c and type = 'case' and tenant_id = coalesce(zettra_tenant(), tenant_id) and visibility is distinct from vis;
+  return vis;
+end $$;
+grant execute on function zettra_case_visibility(uuid) to zettra_app;
 
 -- Re-applies an account's privacy to everything it synced (and what was made from that): on a
 -- switch between personal and shared, and for the backfill below.
@@ -111,16 +127,12 @@ begin
   update node n set visibility = case when own is null then 'shared' else 'personal' end,
                     owner_id = coalesce(own, n.owner_id)
     from d where n.id = d.id;
+  -- Cases follow their members (rare: only on a switch).
+  perform zettra_case_visibility(c.id) from node c where c.tenant_id = ten and c.type = 'case' and c.deleted_at is null;
 end $$;
 grant execute on function zettra_apply_account_visibility(uuid) to zettra_app;
 
 -- Backfill: everything already synced from personal accounts.
 select zettra_apply_account_visibility(id) from account where owner_id is not null;
 -- Cases whose members are all personal items of one person are that person's.
-update node c set visibility = 'personal', owner_id = m.owner_id
-  from (select e.dst as case_id, min(n.owner_id::text)::uuid as owner_id
-          from edge e join node n on n.id = e.src
-         where e.kind = 'in_case' and e.review <> 'rejected'
-         group by e.dst
-        having bool_and(n.visibility = 'personal') and count(distinct n.owner_id) = 1) m
- where c.id = m.case_id and c.type = 'case' and c.visibility = 'shared';
+select zettra_case_visibility(id) from node where type = 'case';

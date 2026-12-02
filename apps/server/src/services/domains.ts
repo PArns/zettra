@@ -102,7 +102,7 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
   const votes: DomainVote[] = [];
 
   // 1) Neighbourhood: documents connected through the same entity (org, person, tag …) or directly.
-  const neighbor = await sql<{ entity_id: string; entity_title: string | null; entity_type: string; domain_id: string; direct: boolean; confirmed: number; unreviewed: number; decided: Date[] | null }>`
+  const neighbor = await sql<{ entity_id: string; entity_title: string | null; entity_type: string; entity_personal: string | null; domain_id: string; direct: boolean; confirmed: number; unreviewed: number; decided: Date[] | null }>`
     with ent as (
       select case when e.src = ${nodeId} then e.dst else e.src end as id, e.kind
       from edge e
@@ -120,7 +120,8 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
       where en.type <> 'topic' or ent.kind = 'tagged_with'
     ),
     docs as (select * from direct union all select * from via)
-    select d.entity_id, x.title as entity_title, x.type as entity_type, de.dst as domain_id, bool_or(d.direct) as direct,
+    select d.entity_id, x.title as entity_title, x.type as entity_type,
+           case when x.visibility = 'personal' then x.owner_id::text end as entity_personal, de.dst as domain_id, bool_or(d.direct) as direct,
            count(*) filter (where de.review in ('confirmed','corrected') or de.origin = 'user')::int as confirmed,
            count(*) filter (where de.review = 'unreviewed' and de.origin <> 'user')::int as unreviewed,
            array_agg(de.updated_at) filter (where de.review in ('confirmed','corrected') or de.origin = 'user') as decided
@@ -128,7 +129,11 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
     join node x on x.id = d.entity_id
     join edge de on de.src = d.doc_id and de.kind = 'in_domain' and de.review <> 'rejected'
     where d.doc_id <> ${nodeId}
-    group by d.entity_id, x.title, x.type, de.dst`.execute(tx);
+    group by d.entity_id, x.title, x.type, x.visibility, x.owner_id, de.dst`.execute(tx);
+  // A reason names a personal item only on that person's own personal node (reasons are shown).
+  const me = await tx.selectFrom('node').select(['visibility', 'owner_id']).where('id', '=', nodeId).executeTakeFirst();
+  const titleOf = (r: { entity_title: string | null; entity_personal: string | null }) =>
+    r.entity_personal && !(me?.visibility === 'personal' && me.owner_id === r.entity_personal) ? '🔒' : r.entity_title;
   const self = await selfPersonIds(tx);
   const byEntity = new Map<string, typeof neighbor.rows>();
   for (const r of neighbor.rows) byEntity.set(r.entity_id, [...(byEntity.get(r.entity_id) ?? []), r]);
@@ -145,8 +150,8 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
       weight,
       source: 'neighbor',
       reason: r.direct
-        ? `Verknüpft mit „${r.entity_title ?? 'Dokument'}“ (${domain.title})`
-        : `${n} ${n === 1 ? 'Eintrag' : 'Einträge'} zu „${r.entity_title ?? r.entity_type}“ ${n === 1 ? 'ist' : 'sind'} ${domain.title}`,
+        ? `Verknüpft mit „${titleOf(r) ?? 'Dokument'}“ (${domain.title})`
+        : `${n} ${n === 1 ? 'Eintrag' : 'Einträge'} zu „${titleOf(r) ?? r.entity_type}“ ${n === 1 ? 'ist' : 'sind'} ${domain.title}`,
     });
   }
 

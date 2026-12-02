@@ -1,5 +1,6 @@
 import { sql } from 'kysely';
 import { pageText, type PageDoc } from '@zettra/core';
+import { redactRefs } from './pages.js';
 import type { Tx } from '../db/db.js';
 
 /** Compact facts for rich result cards (search, ⌘K, lists): one query for a page of ids. */
@@ -101,7 +102,7 @@ export async function nodeCard(tx: Tx, id: string): Promise<NodeCard | undefined
   if (!n) return undefined;
   const page = await tx.selectFrom('page_version').select('doc').where('node_id', '=', id).orderBy('version', 'desc').limit(1).executeTakeFirst();
   const text = page
-    ? pageText(page.doc as PageDoc)
+    ? pageText(await redactRefs(tx, page.doc as PageDoc, 'viewer'))
     : (
         await sql<{ text: string | null }>`
           select (select string_agg(p->>'text', E'\n\n') from jsonb_array_elements(e.output->'pages') p) as text
