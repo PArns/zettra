@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { parseIcs, type CalendarEvent } from '@zettra/core';
 import { sql } from 'kysely';
 import { createDAVClient } from 'tsdav';
+import { safeFetch } from '../security/net-guard.js';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant } from '../db/db.js';
 import { caldavConfig, icsConfig, saveSyncState, type AccountRow } from './accounts.js';
@@ -151,7 +152,7 @@ export async function upsertEvents(
 
 async function fetchIcs(url: string): Promise<string> {
   const target = url.replace(/^webcal:/i, 'https:');
-  const res = await fetch(target, { headers: { accept: 'text/calendar, */*' }, signal: AbortSignal.timeout(60_000), redirect: 'follow' });
+  const res = await safeFetch(target, { headers: { accept: 'text/calendar, */*' }, signal: AbortSignal.timeout(60_000) });
   if (!res.ok) throw new Error(`calendar feed HTTP ${res.status}`);
   const text = await res.text();
   if (!/BEGIN:VCALENDAR/i.test(text)) throw new Error('response is not an iCalendar feed');
@@ -174,6 +175,7 @@ export async function syncCalendar(ctx: AppContext, actor: Actor, account: Accou
       credentials: { username: cfg.user, password: ctx.secrets.decrypt(account.secret_ref) },
       authMethod: 'Basic',
       defaultAccountType: 'caldav',
+      fetch: safeFetch,
     });
     for (const calendar of await client.fetchCalendars()) {
       const objects = await client.fetchCalendarObjects({

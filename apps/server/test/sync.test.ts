@@ -102,6 +102,9 @@ beforeAll(async () => {
   imap = hoodiecrow({ plugins: ['UIDPLUS', 'ESEARCH'] });
   await new Promise<void>((r) => imap.listen(0, r));
   imapPort = imap.address().port;
+  // The test servers run on localhost (a LAN install's opt-in) on a random port.
+  process.env.ALLOW_PRIVATE_CONNECTOR_HOSTS = 'true';
+  process.env.IMAP_EXTRA_PORTS = String(imapPort);
   http = createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/calendar' });
     res.end(icsBody);

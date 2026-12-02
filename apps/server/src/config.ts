@@ -69,6 +69,13 @@ const schema = z.object({
 
   /** 32-byte key (hex/base64) for connector secrets; generated into DATA_DIR/secret.key if unset. */
   ZETTRA_SECRET_KEY: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
+  /**
+   * Connectors may reach private/LAN hosts (read from the environment by security/net-guard.ts,
+   * listed here for documentation). Off by default: a user-supplied URL must not reach internals.
+   */
+  ALLOW_PRIVATE_CONNECTOR_HOSTS: z.string().optional(),
+  /** IMAP ports allowed besides 143 and 993 (comma-separated; read by security/net-guard.ts). */
+  IMAP_EXTRA_PORTS: z.string().optional(),
   /** Minutes between automatic mail/calendar syncs (0 = manual only). */
   SYNC_INTERVAL_MIN: z.coerce.number().min(0).default(10),
 

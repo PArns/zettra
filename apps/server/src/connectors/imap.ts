@@ -4,6 +4,7 @@ import { withTenant } from '../db/db.js';
 import { ingest } from '../services/ingest.js';
 import { quotaError } from '../services/quota.js';
 import { imapConfig, saveSyncState, type AccountRow } from './accounts.js';
+import { imapTarget } from '../security/net-guard.js';
 
 interface FolderCursor {
   uidValidity: string;
@@ -28,8 +29,7 @@ export async function syncImap(ctx: AppContext, actor: Actor, account: AccountRo
   const cfg = imapConfig.parse(account.config);
   if (!account.secret_ref) throw new Error('no password stored for this account');
   const client = new ImapFlow({
-    host: cfg.host,
-    port: cfg.port,
+    ...(await imapTarget(cfg.host, cfg.port)),
     secure: cfg.secure,
     auth: { user: cfg.user, pass: ctx.secrets.decrypt(account.secret_ref) },
     logger: false,

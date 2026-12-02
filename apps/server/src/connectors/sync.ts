@@ -10,6 +10,7 @@ import { caldavConfig, icsConfig, imapConfig, loadAccount, saveSyncState } from 
 import { syncCalendar, syncWindow } from './calendar.js';
 import { syncImap } from './imap.js';
 import { syncGoogle } from './google.js';
+import { imapTarget, publicConnectorError, safeFetch } from '../security/net-guard.js';
 
 export const SYNC_QUEUE = 'sync';
 
@@ -77,8 +78,7 @@ export async function testConnection(input: { kind: string; config: unknown; pas
     if (input.kind === 'imap') {
       const cfg = imapConfig.parse(input.config);
       const client = new ImapFlow({
-        host: cfg.host,
-        port: cfg.port,
+        ...(await imapTarget(cfg.host, cfg.port)),
         secure: cfg.secure,
         auth: { user: cfg.user, pass: input.password ?? '' },
         logger: false,
@@ -97,7 +97,7 @@ export async function testConnection(input: { kind: string; config: unknown; pas
     }
     if (input.kind === 'ics') {
       const cfg = icsConfig.parse(input.config);
-      const res = await fetch(cfg.url.replace(/^webcal:/i, 'https:'), { signal: AbortSignal.timeout(30_000) });
+      const res = await safeFetch(cfg.url.replace(/^webcal:/i, 'https:'), { signal: AbortSignal.timeout(30_000) });
       if (!res.ok) return { ok: false, message: `HTTP ${res.status}` };
       const events = parseIcs(await res.text(), syncWindow());
       return { ok: true, message: `Kalender gelesen – ${events.length} Termine im Zeitfenster`, events: events.length };
@@ -109,12 +109,14 @@ export async function testConnection(input: { kind: string; config: unknown; pas
         credentials: { username: cfg.user, password: input.password ?? '' },
         authMethod: 'Basic',
         defaultAccountType: 'caldav',
+        fetch: safeFetch,
       });
       const calendars = (await client.fetchCalendars()).map((c) => String(c.displayName ?? c.url));
       return { ok: true, message: `Verbunden – ${calendars.length} Kalender`, calendars };
     }
     return { ok: false, message: `unbekannter Kontotyp ${input.kind}` };
   } catch (err) {
-    return { ok: false, message: (err as Error).message.slice(0, 300) };
+    // Generic messages only: the test must not tell open ports from closed ones.
+    return { ok: false, message: publicConnectorError(err) };
   }
 }
