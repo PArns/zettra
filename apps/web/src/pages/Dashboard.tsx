@@ -32,6 +32,7 @@ import { MailsCard } from '../dash/mails';
 import { BUCKET_LABEL, RescheduleButton } from '../dash/reschedule';
 import { LageChips } from '../dash/today';
 import { dueKind, urgency } from '../lib/due';
+import { useRefTitle } from '../lib/refs';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, type AskResult, type Attention, type Dashboard as DashboardData, type TaskItem } from '../api';
 import { useDomain } from '../components/domain';
@@ -317,6 +318,11 @@ function AskBox() {
   );
 }
 
+/** A cited source under its current title (renamed after the answer → the chip follows). */
+function LiveTitle({ id, fallback }: { id: string; fallback: string }) {
+  return <>{useRefTitle(id) ?? fallback}</>;
+}
+
 /** Renders "[2]" markers as links to the cited document passage. */
 function AnswerCard({ r, onClose }: { r: AskResult; onClose: () => void }) {
   const t = useT();
@@ -384,7 +390,7 @@ function AnswerCard({ r, onClose }: { r: AskResult; onClose: () => void }) {
         <div className="answer-sources">
           {r.citations.map((c) => (
             <Link key={c.n} to={linkFor(c.n)!} className="source-chip">
-              <span className="cite">{c.n}</span> {c.title}
+              <span className="cite">{c.n}</span> <LiveTitle id={c.nodeId} fallback={c.title} />
             </Link>
           ))}
         </div>

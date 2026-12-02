@@ -39,6 +39,7 @@ import { DocumentViewer } from '../components/viewer/DocumentViewer';
 import { FromNoteBanner, NoteAttachments } from '../components/NoteFiles';
 import { iconFor, MoreMenu, NodeIcon, PageSkeleton, StatusPill, TitleField, Track, useToast } from '../components/ui';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
+import { invalidateNode } from '../lib/refs';
 import { CaseDialog } from '../dash/actions';
 import { currentLocale, useT } from '../i18n';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, originLabel, reasonLabel, relativeTime, typeLabel } from '../lib/format';
@@ -181,7 +182,7 @@ function TitleEditor({ id, title, placeholder }: { id: string; title: string; pl
   useEffect(() => setValue(title), [title]);
   const save = useMutation({
     mutationFn: () => api.updateNode(id, { title: value }),
-    onSuccess: () => qc.invalidateQueries(),
+    onSuccess: () => invalidateNode(qc, id),
   });
   return (
     <TitleField

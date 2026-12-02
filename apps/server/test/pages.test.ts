@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { PageDoc } from '@zettra/core';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { HIDDEN_LABEL, keepStoredLabels, relabelRefs } from '../src/services/pages.js';
 import { createApi } from '../src/api/app.js';
 import { createTenant } from '../src/bootstrap.js';
 import type { Actor, AppContext } from '../src/context.js';
@@ -274,5 +276,58 @@ describe('pages (§16j)', () => {
     // Mentioning another tenant's node creates no edge.
     const mine = await newNote('Meins', doc(para({ id: nodeId, label: 'Geheim' })));
     expect(await mentionEdges(mine)).toEqual([]);
+  });
+
+  it('a renamed node shows its new title in every mention and embed; the stored page is not rewritten', async () => {
+    const a = await newNote('Herr Altmann');
+    const todo = { type: 'taskList', content: [{ type: 'taskItem', attrs: { checked: false }, content: [para('Rückruf ', { id: a, label: 'Herr Altmann' })] }] };
+    const id = await newNote('Telefonnotiz', doc(para('Anruf von ', { id: a, label: 'Herr Altmann' }), { type: 'embed', attrs: { id: a, label: 'Herr Altmann' } }, todo));
+    const taskIds = async () => (await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('id').where('source', '=', 'note').where('source_ref', 'like', `${id}:%`).where('deleted_at', 'is', null).execute())).map((r) => r.id);
+    const before = await taskIds();
+    const labels = (d: unknown) => JSON.stringify(d).match(/"label":"[^"]*"/g);
+
+    const enqueued = vi.spyOn(ctx.queue, 'enqueuePageIndex');
+    expect(await updateNode(ctx, actor, a, { title: 'Frau Neumann' })).toBe(true);
+    // The page that mentions it re-indexes (system scope: any owner's page), the renamed note itself does not.
+    expect(enqueued.mock.calls.map(([, j]) => j.nodeId)).toEqual([id]);
+    enqueued.mockRestore();
+
+    const served = (await (await req(`/api/nodes/${id}/page`)).json()) as { version: number; doc: unknown };
+    expect(labels(served.doc)).toEqual(['"label":"Frau Neumann"', '"label":"Frau Neumann"', '"label":"Frau Neumann"']);
+    const stored = async () => (await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('page_version').select('doc').where('node_id', '=', id).orderBy('version', 'desc').limit(1).executeTakeFirstOrThrow())).doc;
+    expect(labels(await stored())).toEqual(['"label":"Herr Altmann"', '"label":"Herr Altmann"', '"label":"Herr Altmann"']);
+
+    // Saving what was served keeps the stored labels: the to-do (its task key) is untouched.
+    expect((await put(id, served.doc, served.version)).status).toBe(200);
+    expect(labels(await stored())).toEqual(['"label":"Herr Altmann"', '"label":"Herr Altmann"', '"label":"Herr Altmann"']);
+    expect(await taskIds()).toEqual(before);
+
+    // The index follows the live title (same idempotent pipeline run the queue would make).
+    await runPipeline(ctx, actor.tenantId, id);
+    expect((await search(ctx, actor, { q: 'Neumann Anruf' })).hits.map((h) => h.node.id)).toContain(id);
+
+    // The batched live-title lookup; a deleted target falls back to the stored label.
+    expect(await (await req(`/api/nodes/refs?ids=${a},00000000-0000-7000-8000-000000000009`)).json()).toEqual([{ id: a, type: 'note', title: 'Frau Neumann' }]);
+    expect((await req('/api/nodes/refs?ids=nope')).status).toBe(400);
+    await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.updateTable('node').set({ deleted_at: new Date() }).where('id', '=', a).execute());
+    expect(labels(((await (await req(`/api/nodes/${id}/page`)).json()) as { doc: unknown }).doc)).toEqual(['"label":"Herr Altmann"', '"label":"Herr Altmann"', '"label":"Herr Altmann"']);
+    expect(await (await req(`/api/nodes/refs?ids=${a}`)).json()).toEqual([]);
+  });
+});
+
+describe('relabelRefs', () => {
+  const ref = (type: string, id: string, label: string) => ({ type, attrs: { id, label } });
+  const A = '11111111-1111-4111-8111-111111111111';
+  const B = '22222222-2222-4222-8222-222222222222';
+  it('visible refs show the live title, unknown titles keep the stored label, invisible ones the lock', () => {
+    const d = { type: 'doc', content: [{ type: 'paragraph', content: [ref('mention', A, 'alt'), ref('mention', B, 'geheim')] }, ref('embed', A, 'alt'), ref('embed', 'x', 'kaputt')] } as PageDoc;
+    const out = relabelRefs(d, new Map([[A, 'neu']]), new Set([A]));
+    expect(JSON.stringify(out).match(/"label":"[^"]*"/g)).toEqual(['"label":"neu"', `"label":"${HIDDEN_LABEL}"`, '"label":"neu"', `"label":"${HIDDEN_LABEL}"`]);
+    expect(relabelRefs(d, new Map(), new Set([A, B, 'x']))).toEqual(d);
+  });
+  it('a save restores the stored label of refs the page already had; new refs keep theirs', () => {
+    const stored = { type: 'doc', content: [ref('mention', A, 'alt')] } as PageDoc;
+    const incoming = { type: 'doc', content: [ref('mention', A, 'neu'), ref('mention', B, 'B jetzt'), ref('embed', A, HIDDEN_LABEL)] } as PageDoc;
+    expect(keepStoredLabels(incoming, stored)).toEqual({ type: 'doc', content: [ref('mention', A, 'alt'), ref('mention', B, 'B jetzt'), ref('embed', A, 'alt')] });
   });
 });

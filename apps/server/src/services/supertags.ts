@@ -20,6 +20,7 @@ import {
 import { sql, type RawBuilder } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
+import { reindexMentioners } from './pages.js';
 
 /**
  * Supertags (design doc §16i). A definition is `node(type='supertag')`; applying it is a
@@ -198,6 +199,11 @@ export async function createSupertag(ctx: AppContext, actor: Actor, input: Defin
 }
 
 export async function updateSupertag(ctx: AppContext, actor: Actor, id: string, patch: DefinitionPatch) {
+  await updateSupertagInTx(ctx, actor, id, patch);
+  if (patch.name !== undefined) await reindexMentioners(ctx, actor.tenantId, id);
+}
+
+function updateSupertagInTx(ctx: AppContext, actor: Actor, id: string, patch: DefinitionPatch) {
   return withTenant(ctx.db, actor, async (tx) => {
     const defs = await loadDefs(tx, actor);
     const d = defs.find((x) => x.id === id);

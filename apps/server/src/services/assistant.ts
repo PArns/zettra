@@ -9,7 +9,7 @@ import { inDomainSql } from './domains.js';
 import { upcomingEvents } from '../connectors/calendar.js';
 import { importantMails } from './dashboard.js';
 import { checkMeetingTodo } from './meetings.js';
-import { checkPageTodo } from './pages.js';
+import { checkPageTodo, reindexMentioners } from './pages.js';
 import { placeOnBoard, type BoardStatus, type OpenStatus } from './board.js';
 
 /**
@@ -126,6 +126,12 @@ export async function updateTask(
   input: { done?: boolean; dismissed?: boolean; snoozeDays?: number; title?: string; due?: string | null; status?: BoardStatus; rank?: string },
   opts: { agent?: boolean } = {},
 ): Promise<boolean | 'placed_by_user'> {
+  const r = await updateTaskInTx(ctx, actor, id, input, opts);
+  if (r === true && input.title !== undefined) await reindexMentioners(ctx, actor.tenantId, id);
+  return r;
+}
+
+function updateTaskInTx(ctx: AppContext, actor: Actor, id: string, input: Parameters<typeof updateTask>[3], opts: { agent?: boolean }): Promise<boolean | 'placed_by_user'> {
   return withTenant(ctx.db, actor, async (tx) => {
     const t = await tx.selectFrom('node').select(['props', 'title', 'source', 'source_ref', 'owner_id']).where('id', '=', id).where('type', '=', 'task').executeTakeFirst();
     if (!t) return false;

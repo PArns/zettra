@@ -5,6 +5,7 @@ import type { Locale } from '@zettra/core';
 import { tenantActor } from '../bootstrap.js';
 import { inDomainSql } from './domains.js';
 import { taskTitle } from './assistant.js';
+import { reindexMentioners } from './pages.js';
 
 /**
  * Cases ("Vorgänge", design doc §5.7 / §18 #8) assemble themselves from strong links between
@@ -421,6 +422,12 @@ export async function getCase(ctx: AppContext, actor: Actor, id: string, locale:
 
 /** User edits: title and status become the user's (never overwritten by the machine). */
 export async function updateCase(ctx: AppContext, actor: Actor, id: string, patch: { title?: string | null; status?: CaseStatus | null }): Promise<boolean> {
+  const ok = await updateCaseInTx(ctx, actor, id, patch);
+  if (ok && patch.title !== undefined) await reindexMentioners(ctx, actor.tenantId, id);
+  return ok;
+}
+
+function updateCaseInTx(ctx: AppContext, actor: Actor, id: string, patch: { title?: string | null; status?: CaseStatus | null }): Promise<boolean> {
   return withTenant(ctx.db, actor, async (tx) => {
     const c = await tx.selectFrom('node').select('props').where('id', '=', id).where('type', '=', 'case').where('deleted_at', 'is', null).executeTakeFirst();
     if (!c) return false;

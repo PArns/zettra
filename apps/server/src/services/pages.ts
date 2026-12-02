@@ -2,7 +2,7 @@ import { findDuePhrase, localDay, pageMentions, pageText, pageTodos, parseDuePhr
 import { timezoneOf } from '../pipeline/meeting-actions.js';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
-import { json, newId, withTenant, type Tx } from '../db/db.js';
+import { asSystem, json, newId, withTenant, type Tx } from '../db/db.js';
 
 /** Largest page document accepted (serialised JSON). */
 export const MAX_PAGE_BYTES = 2_000_000;
@@ -42,27 +42,61 @@ async function liveNode(tx: Tx, id: string) {
 export const HIDDEN_LABEL = '🔒';
 
 /**
- * Mentions and embeds keep the target's title as their label. A page shows (and indexes) that
- * label only to people who may see the target: `viewer` hides targets this transaction cannot
- * see (RLS); `shared` (indexing a shared page) also hides every personal target, since everyone
- * who can read the page will see the text. The ids stay, so the owner's view is unchanged.
+ * Mentions and embeds store the target's id and the title it had when linked; a page shows (and
+ * indexes) the target's *current* title, so a rename reaches every link. Only people who may see
+ * the target get it: `viewer` hides targets this transaction cannot see (RLS); `shared` (indexing
+ * a shared page) also hides every personal target, since everyone who can read the page will see
+ * the text. The stored doc is never rewritten; a deleted or untitled target keeps its stored label.
  */
 export async function redactRefs(tx: Tx, doc: PageDoc, mode: 'viewer' | 'shared'): Promise<PageDoc> {
-  const ids = pageMentions(doc).filter((id) => UUID.test(id));
+  const ids = [...new Set(pageMentions(doc).filter((id) => UUID.test(id)))];
   if (!ids.length) return doc;
-  const rows = await tx.selectFrom('node').select(['id', 'visibility']).where('id', 'in', ids).execute();
-  const ok = new Set(rows.filter((r) => mode === 'viewer' || r.visibility === 'shared').map((r) => r.id));
-  if (ids.every((id) => ok.has(id))) return doc;
+  const rows = await tx.selectFrom('node').select(['id', 'visibility', 'title', 'deleted_at']).where('id', 'in', ids).execute();
+  const ok = rows.filter((r) => mode === 'viewer' || r.visibility === 'shared');
+  return relabelRefs(doc, new Map(ok.flatMap((r) => (!r.deleted_at && r.title ? [[r.id, r.title] as const] : []))), new Set(ok.map((r) => r.id)));
+}
+
+/** The pure part of `redactRefs`: visible refs show their live title (if known), others the lock. */
+export function relabelRefs(doc: PageDoc, live: Map<string, string>, visible: Set<string>): PageDoc {
   const walk = (n: PageNode): PageNode => {
     const id = n.attrs?.id;
-    const hide = (n.type === 'mention' || n.type === 'embed') && typeof id === 'string' && !ok.has(id);
-    return { ...n, ...(hide ? { attrs: { ...n.attrs, label: HIDDEN_LABEL, title: undefined } } : {}), ...(n.content ? { content: n.content.map(walk) } : {}) };
+    const ref = (n.type === 'mention' || n.type === 'embed') && typeof id === 'string';
+    const label = !ref ? undefined : !visible.has(id) ? HIDDEN_LABEL : live.get(id);
+    return {
+      ...n,
+      ...(label !== undefined ? { attrs: { ...n.attrs, label, ...(label === HIDDEN_LABEL ? { title: undefined } : {}) } } : {}),
+      ...(n.content ? { content: n.content.map(walk) } : {}),
+    };
   };
   return walk(doc) as PageDoc;
 }
 
-/** Labels a viewer saw hidden come back from the stored page, so a save by them does not erase them. */
-function keepHiddenLabels(doc: PageDoc, stored: PageDoc | null): PageDoc {
+/**
+ * A node's title changed: the pages that mention or embed it re-index with the new title — the
+ * usual debounced pipeline run, keyed by the page text's hash (invariant 7), so only steps whose
+ * input changed redo anything. The pages themselves are not rewritten. Runs as the system: another
+ * person's page that mentions a shared node is outside the renamer's RLS view.
+ */
+export async function reindexMentioners(ctx: AppContext, tenantId: string, nodeId: string): Promise<void> {
+  await withTenant(ctx.db, asSystem(tenantId), async (tx) => {
+    const pages = await tx
+      .selectFrom('edge')
+      .select('src')
+      .where('dst', '=', nodeId)
+      .where('kind', '=', 'mentions')
+      .where(sql<boolean>`evidence @> ${json([{ source: 'page' }])}::jsonb`)
+      .execute();
+    for (const { src } of pages) await ctx.queue.enqueuePageIndex(tx, { tenantId, nodeId: src });
+  });
+}
+
+/**
+ * A page is served with live (or hidden) labels; a save puts back the label the stored page had
+ * for each ref it already held. So a viewer's save never erases labels they saw hidden, a rename
+ * never rewrites the user's document, and a to-do's text (its task's key) stays the same.
+ * New refs keep the label they arrive with (the title when linked: the fallback once it is gone).
+ */
+export function keepStoredLabels(doc: PageDoc, stored: PageDoc | null): PageDoc {
   if (!stored) return doc;
   const labels = new Map<string, unknown>();
   const collect = (n: PageNode) => {
@@ -71,7 +105,7 @@ function keepHiddenLabels(doc: PageDoc, stored: PageDoc | null): PageDoc {
   };
   collect(stored);
   const walk = (n: PageNode): PageNode => {
-    const restore = (n.type === 'mention' || n.type === 'embed') && n.attrs?.label === HIDDEN_LABEL && labels.has(String(n.attrs?.id));
+    const restore = (n.type === 'mention' || n.type === 'embed') && labels.has(String(n.attrs?.id));
     return { ...n, ...(restore ? { attrs: { ...n.attrs, label: labels.get(String(n.attrs!.id)) } } : {}), ...(n.content ? { content: n.content.map(walk) } : {}) };
   };
   return walk(doc) as PageDoc;
@@ -136,7 +170,7 @@ async function savePageInTx(ctx: AppContext, tx: Tx, actor: Actor, nodeId: strin
   const current = await stateInTx(tx, nodeId);
   if (current.version !== input.baseVersion) return { status: 'conflict', current: current.doc ? { ...current, doc: await redactRefs(tx, current.doc, 'viewer') } : current };
   const version = input.baseVersion + 1;
-  input = { ...input, doc: keepHiddenLabels(input.doc, current.doc) };
+  input = { ...input, doc: keepStoredLabels(input.doc, current.doc) };
   await tx
     .insertInto('page_version')
     .values({
@@ -417,9 +451,9 @@ export async function createNote(ctx: AppContext, actor: Actor, input: { title?:
 export async function currentPageText(tx: Tx, nodeId: string): Promise<{ version: number; text: string } | undefined> {
   const row = await tx.selectFrom('page_version').select(['version', 'doc']).where('node_id', '=', nodeId).orderBy('version', 'desc').limit(1).executeTakeFirst();
   if (!row) return undefined;
-  // Indexed text (chunks, search snippets, Ask) of a shared page never carries personal titles.
+  // Indexed text (chunks, search snippets, Ask) carries live titles — a shared page's never personal ones.
   const node = await tx.selectFrom('node').select('visibility').where('id', '=', nodeId).executeTakeFirst();
-  return { version: row.version, text: pageText(node?.visibility === 'personal' ? (row.doc as PageDoc) : await redactRefs(tx, row.doc as PageDoc, 'shared')) };
+  return { version: row.version, text: pageText(await redactRefs(tx, row.doc as PageDoc, node?.visibility === 'personal' ? 'viewer' : 'shared')) };
 }
 
 export interface RecentItem {

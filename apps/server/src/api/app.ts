@@ -912,6 +912,20 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json(row);
   });
 
+  /**
+   * Live titles of the nodes a page mentions (`?ids=a,b`), batched by the editor. RLS decides: a
+   * node the viewer cannot see (or a deleted one) is simply missing, so its new title never leaks.
+   */
+  app.get('/api/nodes/refs', async (c) => {
+    const ids = parse(z.array(uuid).max(200), (c.req.query('ids') ?? '').split(',').filter(Boolean));
+    if (!ids.length) return c.json([]);
+    return c.json(
+      await withTenant(ctx.db, actor, (tx) =>
+        tx.selectFrom('node').select(['id', 'type', 'title']).where('id', 'in', ids).where('deleted_at', 'is', null).execute(),
+      ),
+    );
+  });
+
   /** The live card of a node embedded in a note: title, type, typed facts, thumbnail flag, excerpt. */
   app.get('/api/nodes/:id/card', async (c) => {
     const card = await withTenant(ctx.db, actor, (tx) => nodeCard(tx, parse(uuid, c.req.param('id'))));
