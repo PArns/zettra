@@ -26,6 +26,11 @@ const schema = z.object({
     .string()
     .optional()
     .transform((v) => v === 'true' || v === '1'),
+  /**
+   * Number of reverse proxies in front of Zettra that append to X-Forwarded-For (the right-most
+   * entries). Default: 1 with TRUST_PROXY=true, else 0 (the header is ignored).
+   */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).optional(),
   /** Optional fixed first-run setup code; otherwise a random one is printed to the log at startup. */
   ZETTRA_SETUP_CODE: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
 

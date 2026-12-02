@@ -46,6 +46,7 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { registerPageRoutes } from './pages.js';
+import { forwardedClient, limitBodies, securityHeaders } from './http-guards.js';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
@@ -190,12 +191,10 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   const secureCookie = (c: { req: { url: string; header: (n: string) => string | undefined } }) =>
     c.req.url.startsWith('https:') || c.req.header('x-forwarded-proto') === 'https' || (ctx.config.PUBLIC_URL ?? '').startsWith('https:');
   const clientIp = (c: Parameters<typeof getConnInfo>[0]) => {
-    // Behind a reverse proxy every request comes from the proxy; with TRUST_PROXY its
-    // X-Forwarded-For names the real client (the proxy must set it, not pass it through).
-    if (ctx.config.TRUST_PROXY) {
-      const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
-      if (forwarded) return forwarded;
-    }
+    // Behind reverse proxies every request comes from the proxy; the entry our own proxy
+    // appended to X-Forwarded-For names the client (left-most entries are client-chosen).
+    const forwarded = forwardedClient(c.req.header('x-forwarded-for'), ctx.config.TRUST_PROXY_HOPS ?? (ctx.config.TRUST_PROXY ? 1 : 0));
+    if (forwarded) return forwarded;
     try {
       return getConnInfo(c).remote.address ?? 'unknown';
     } catch {
@@ -203,8 +202,13 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     }
   };
 
+  app.use('*', securityHeaders(secureCookie));
+  app.use('*', limitBodies(ctx.config));
+
   app.onError((err, c) => {
     if (err instanceof HttpError || err instanceof SupertagError) return c.json({ error: err.message }, err.status);
+    // A body that is not JSON (or not a form) is the client's mistake: 400, nothing logged.
+    if (err instanceof SyntaxError) return c.json({ error: 'invalid request body' }, 400);
     const breach = quotaError(err);
     if (breach) return c.json({ error: 'quota_exceeded', code: 'quota_exceeded', ...breach }, breach.limit === 'bytes' ? 413 : 409);
     if (err instanceof FeatureDisabled) return c.json({ error: 'feature_disabled', code: 'feature_disabled', feature: err.feature }, 403);

@@ -111,21 +111,33 @@ async function revokeAccess(ctx: AppContext, userId: string): Promise<void> {
 }
 
 // ---- login throttling (per process; enough for a self-hosted single instance) -----------------
-const attempts = new Map<string, { n: number; first: number }>();
 const WINDOW_MS = 15 * 60_000;
 /** Per account: 10 wrong passwords per 15 min; per IP (NAT, many users): 50. */
 const MAX_ATTEMPTS = { email: 10, ip: 50 } as const;
+/**
+ * Two counters: per IP (capped, oldest entries evicted first) and per existing account. The
+ * account map only holds e-mails that have a credential, so it is bounded by the number of
+ * accounts and flooding with made-up addresses or IPs can never evict (reset) an account lockout.
+ */
+const ipAttempts = new Map<string, { n: number; first: number }>();
+const accountAttempts = new Map<string, { n: number; first: number }>();
+const MAX_IP_KEYS = 10_000;
+
+const mapOf = (key: string) => (key.startsWith('ip:') ? ipAttempts : accountAttempts);
 
 export function throttled(key: string, now = Date.now()): boolean {
-  const a = attempts.get(key);
+  const a = mapOf(key).get(key);
   if (!a || now - a.first > WINDOW_MS) return false;
   return a.n >= (key.startsWith('ip:') ? MAX_ATTEMPTS.ip : MAX_ATTEMPTS.email);
 }
-function recordFailure(key: string, now = Date.now()) {
-  const a = attempts.get(key);
-  if (!a || now - a.first > WINDOW_MS) attempts.set(key, { n: 1, first: now });
-  else a.n++;
-  if (attempts.size > 10_000) attempts.clear();
+export function recordFailure(key: string, now = Date.now()) {
+  const map = mapOf(key);
+  const a = map.get(key);
+  if (!a || now - a.first > WINDOW_MS) {
+    map.delete(key); // re-insert: Map order = age, the first key is the oldest
+    map.set(key, { n: 1, first: now });
+  } else a.n++;
+  while (ipAttempts.size > MAX_IP_KEYS) ipAttempts.delete(ipAttempts.keys().next().value!);
 }
 
 /** Verifies e-mail + password and opens a session; returns the cookie token. */
@@ -140,10 +152,12 @@ export async function login(
   // Hash even for unknown e-mails, so timing does not reveal which accounts exist.
   const ok = cred ? await verifyPassword(input.password, cred.password_hash) : (await hashPassword(input.password), false);
   if (!cred || !ok) {
-    keys.forEach((k) => recordFailure(k));
+    recordFailure(keys[0]!);
+    if (cred) recordFailure(keys[1]!);
     return { error: 'invalid' };
   }
-  keys.forEach((k) => attempts.delete(k));
+  // Only the account counter resets: a valid login of one's own must not clear an IP's failures.
+  accountAttempts.delete(keys[1]!);
   const token = randomBytes(32).toString('base64url');
   await ctx.db
     .insertInto('session')
