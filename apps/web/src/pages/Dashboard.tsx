@@ -362,7 +362,13 @@ function FeedCard({ a }: { a: Attention }) {
                     <Icon size={16} />
                   </div>
                   <div className="t">
-                    {task.title}
+                    {task.docId ? (
+                      <Link to={`/n/${task.docId}`} className="task-title" draggable={false}>
+                        {task.title}
+                      </Link>
+                    ) : (
+                      task.title
+                    )}
                     {task.docId && (
                       <Link to={`/n/${task.docId}`} className="m task-doc">
                         {task.docTitle ?? t('common.document')} →

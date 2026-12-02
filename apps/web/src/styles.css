@@ -1043,6 +1043,8 @@ input[type='radio'], input[type='range'] { accent-color: var(--blue); }
 .task-row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 560; }
 .task-row .task-doc { display: block; font-size: 12px; font-weight: 400; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .task-row .task-doc:hover { color: var(--blue-ink); }
+.task-row .task-title { display: block; overflow: hidden; text-overflow: ellipsis; }
+.task-row .task-title:hover { color: var(--blue-ink); }
 /* Row actions: real buttons, not specks. */
 .task-row .task-actions { display: flex; gap: 4px; opacity: 0.6; transition: opacity 0.15s; }
 .task-row .task-actions .icon-btn { min-width: 36px; height: 36px; background: var(--fill); color: var(--ink-2); }
