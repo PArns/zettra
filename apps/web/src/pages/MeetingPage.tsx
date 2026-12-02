@@ -3,6 +3,7 @@ import { CalendarDays, Circle, Mic, NotebookPen, Square } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { InkCanvas, type InkStroke } from '../components/InkCanvas';
+import { MeetingActions } from '../components/MeetingActions';
 import { SpeakerQuestion } from '../components/SpeakerQuestion';
 import { PageHeader, PageSkeleton, useToast } from '../components/ui';
 import { useT } from '../i18n';
@@ -64,6 +65,7 @@ function MeetingView({ m }: { m: MeetingView }) {
   const t = useT();
   const toast = useToast();
   const qc = useQueryClient();
+  const [params] = useSearchParams();
   const noteId = m.note.id;
   const refresh = useCallback(() => void qc.invalidateQueries({ queryKey: ['meeting', noteId] }), [qc, noteId]);
   const fail = useCallback((e: unknown) => toast(t('common.error', { message: (e as Error).message })), [toast, t]);
@@ -159,8 +161,15 @@ function MeetingView({ m }: { m: MeetingView }) {
 
   // ---- playback, highlighting ---------------------------------------------------------------
   const audio = useRef<HTMLAudioElement>(null);
-  const [active, setActive] = useState<string | null>(null);
+  // A link to a moment (?t=seconds&u=utterance, e.g. from a task) starts the player there.
+  const [startAt] = useState(() => Number(params.get('t')) || 0);
+  const [active, setActive] = useState<string | null>(() => params.get('u'));
   const utteranceRefs = useRef(new Map<string, HTMLElement>());
+  useEffect(() => {
+    if (active) utteranceRefs.current.get(active)?.scrollIntoView({ block: 'center' });
+    // Only once, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const seek = (seconds: number, utteranceId: string | null) => {
     if (audio.current) {
       audio.current.currentTime = seconds;
@@ -213,10 +222,10 @@ function MeetingView({ m }: { m: MeetingView }) {
               className="meeting-audio"
               controls
               preload="metadata"
-              src={`/api/nodes/${m.recording.id}/file`}
+              src={`/api/nodes/${m.recording.id}/file${startAt ? `#t=${startAt}` : ''}`}
               onTimeUpdate={(e) => {
                 const at = e.currentTarget.currentTime;
-                const u = m.utterances.find((x) => at >= x.start && at <= x.end);
+                const u = m.utterances.find((x) => at >= x.start && at < x.end);
                 if (u && u.id !== active) setActive(u.id);
               }}
             />
@@ -236,6 +245,8 @@ function MeetingView({ m }: { m: MeetingView }) {
       {m.questions.map((q) => (
         <SpeakerQuestion key={q.id} q={q} onDone={refresh} />
       ))}
+
+      {m.actions && <MeetingActions tasks={m.actions.tasks} suggestions={m.actions.suggestions} onSeek={seek} onChanged={refresh} />}
 
       <div className="meeting-grid">
         <section>

@@ -1,9 +1,11 @@
-import { alignMarks, matchVoice, updateVoiceprint } from '@zettra/core';
+import { alignMarks, matchVoice, noteActionItems, parseDuePhrase, updateVoiceprint } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
+import { meetingDay, peopleFor, resolveIn } from '../pipeline/meeting-actions.js';
 import { attributeLabel, loadVoiceprints } from '../pipeline/speakers.js';
 import { ingest } from './ingest.js';
+import { syncTodos, type NoteTodo } from './pages.js';
 
 /**
  * Meetings (design doc §16h): a meeting note is a `note` node without a file; its recording is an
@@ -88,7 +90,10 @@ export async function addMarks(ctx: AppContext, actor: Actor, noteId: string, ma
       .values(marks.map((m) => ({ id: m.id ?? newId(), tenant_id: actor.tenantId, note_id: noteId, kind: m.kind, t: m.t, page: m.page ?? 1, payload: json(m.payload) })))
       .onConflict((oc) => oc.column('id').doNothing())
       .execute();
-    if (marks.some((m) => m.kind === 'text')) await ctx.queue.enqueuePipeline(tx, { tenantId: actor.tenantId, nodeId: noteId });
+    if (marks.some((m) => m.kind === 'text')) {
+      await syncMeetingTodos(tx, actor, noteId);
+      await ctx.queue.enqueuePipeline(tx, { tenantId: actor.tenantId, nodeId: noteId });
+    }
     return { stored: r.reduce((s, x) => s + Number(x.numInsertedOrUpdatedRows ?? 0), 0) };
   });
 }
@@ -97,7 +102,10 @@ export async function addMarks(ctx: AppContext, actor: Actor, noteId: string, ma
 export async function deleteMarks(ctx: AppContext, actor: Actor, noteId: string, ids: string[]): Promise<number> {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const r = await tx.deleteFrom('note_mark').where('note_id', '=', noteId).where('id', 'in', ids).returning('kind').execute();
-    if (r.some((m) => m.kind === 'text')) await ctx.queue.enqueuePipeline(tx, { tenantId: actor.tenantId, nodeId: noteId });
+    if (r.some((m) => m.kind === 'text')) {
+      await syncMeetingTodos(tx, actor, noteId);
+      await ctx.queue.enqueuePipeline(tx, { tenantId: actor.tenantId, nodeId: noteId });
+    }
     return r.length;
   });
 }
@@ -106,6 +114,38 @@ export async function deleteMarks(ctx: AppContext, actor: Actor, noteId: string,
 export async function meetingNoteText(tx: Tx, noteId: string): Promise<string> {
   const rows = await tx.selectFrom('note_mark').select('payload').where('note_id', '=', noteId).where('kind', '=', 'text').orderBy('t').orderBy('created_at').execute();
   return rows.map((r) => String((r.payload as { text?: string }).text ?? '')).filter(Boolean).join('\n\n');
+}
+
+/**
+ * The meeting's typed to-dos ("[ ] …", "TODO: @Anna … bis Freitag") become tasks through the same
+ * mechanism as a note's checkboxes: user-written, confirmed, linked to the meeting. Due phrases
+ * are resolved against the meeting date; "@Anna" against the people Zettra knows.
+ */
+async function syncMeetingTodos(tx: Tx, actor: Actor, noteId: string): Promise<void> {
+  const note = await meetingNote(tx, noteId);
+  if (!note) return;
+  const marks = await tx.selectFrom('note_mark').select(['t', 'payload']).where('note_id', '=', noteId).where('kind', '=', 'text').orderBy('t').orderBy('created_at').execute();
+  const items = marks.flatMap((m) => noteActionItems(String((m.payload as { text?: string }).text ?? '')).map((i) => ({ ...i, at: m.t })));
+  const named = items.some((i) => i.assignee);
+  const people = named ? await peopleFor(tx, noteId) : [];
+  const participants = named ? new Set((await tx.selectFrom('edge').select('dst').where('src', '=', noteId).where('kind', '=', 'participant').where('review', '<>', 'rejected').execute()).map((e) => e.dst)) : new Set<string>();
+  // shortcut: the UTC day of the note; a meeting just after local midnight resolves one day early.
+  const ref = meetingDay(undefined, note.occurred_at ?? note.created_at);
+  const seen = new Set<string>();
+  const todos: NoteTodo[] = [];
+  for (const i of items) {
+    if (seen.has(i.text.toLowerCase())) continue;
+    seen.add(i.text.toLowerCase());
+    todos.push({
+      text: i.text,
+      checked: i.checked,
+      due: i.duePhrase ? parseDuePhrase(i.duePhrase, ref) : undefined,
+      assigneeName: i.assignee,
+      assigneeId: i.assignee ? resolveIn(i.assignee, people, participants) : undefined,
+      at: i.at,
+    });
+  }
+  await syncTodos(tx, actor, noteId, todos, { meetingId: noteId });
 }
 
 async function names(tx: Tx, ids: string[]): Promise<Map<string, string>> {
@@ -182,10 +222,10 @@ export async function getMeeting(ctx: AppContext, actor: Actor, noteId: string) 
           .execute()
       : [];
     const marks = await tx.selectFrom('note_mark').select(['id', 'kind', 't', 'page', 'payload']).where('note_id', '=', noteId).orderBy('t').orderBy('created_at').execute();
-    return { note, event, recording, utterances, marks };
+    return { note, event, recording, utterances, marks, actions: await meetingActions(tx, noteId) };
   });
   if (!data) return undefined;
-  const { note, event, recording, utterances, marks } = data;
+  const { note, event, recording, utterances, marks, actions } = data;
   const aligned = alignMarks(marks.map((m) => ({ id: m.id, t: m.t })), utterances.map((u) => ({ start: u.start_s, end: u.end_s })));
   return {
     note: { id: note.id, title: note.title, createdAt: note.created_at },
@@ -210,8 +250,132 @@ export async function getMeeting(ctx: AppContext, actor: Actor, noteId: string) 
       return { id: m.id, kind: m.kind, t: m.t, page: m.page, payload: m.payload, utteranceId: i === undefined ? null : utterances[i]!.id };
     }),
     questions: recording ? await listQuestions(ctx, actor, recording.id) : [],
+    actions,
   };
 }
+
+/**
+ * The meeting's action items: its tasks (typed to-dos and accepted suggestions, linked `due_for`)
+ * and the open suggestions from the recording. A self-commitment's assignee is whoever the speaker
+ * turned out to be, so it follows later speaker answers.
+ */
+async function meetingActions(tx: Tx, noteId: string) {
+  const tasks = await sql<{ id: string; title: string; due: string | null; props: Record<string, unknown>; source: string; assignee_id: string | null; assignee: string | null }>`
+    select t.id, t.title, to_char(t.occurred_at, 'YYYY-MM-DD') as due, t.props, t.source, a.dst as assignee_id, p.title as assignee
+    from edge e
+    join node t on t.id = e.src and t.type = 'task' and t.deleted_at is null
+    left join lateral (select x.dst from edge x where x.src = t.id and x.kind = 'assigned_to' and x.review <> 'rejected' order by x.review = 'confirmed' desc limit 1) a on true
+    left join node p on p.id = a.dst and p.deleted_at is null
+    where e.dst = ${noteId} and e.kind = 'due_for' and coalesce((t.props->>'dismissed')::boolean, false) = false
+    order by (t.props->>'at')::real nulls last, t.created_at`.execute(tx);
+  const suggestions = await sql<{
+    id: string; title: string; due: string | null; due_phrase: string | null; at: number; utterance_id: string | null; speaker: string | null; quote: string;
+    origin: string; confidence: number; assignee_id: string | null; assignee: string | null; assignee_name: string | null;
+  }>`
+    select a.id, a.title, a.due::text as due, a.due_phrase, a.at, a.utterance_id, coalesce(sp.title, a.speaker) as speaker, a.quote, a.origin, a.confidence,
+           p.id as assignee_id, p.title as assignee, a.assignee_name
+    from action_item a
+    left join utterance u on u.id = a.utterance_id
+    left join node sp on sp.id = u.person_id and sp.deleted_at is null
+    left join node p on p.id = coalesce(a.assignee_id, case when a.assignee_self then u.person_id end) and p.deleted_at is null
+    where a.meeting_id = ${noteId} and a.review = 'unreviewed'
+    order by a.at`.execute(tx);
+  return {
+    tasks: tasks.rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      due: r.due,
+      done: r.props.done === true,
+      assigneeId: r.assignee ? r.assignee_id : null,
+      assigneeName: r.assignee ?? (typeof r.props.assigneeName === 'string' ? r.props.assigneeName : null),
+      fromRecording: r.source === 'meeting',
+      utteranceId: typeof r.props.utteranceId === 'string' ? r.props.utteranceId : null,
+      at: typeof r.props.at === 'number' ? r.props.at : null,
+    })),
+    suggestions: suggestions.rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      due: r.due,
+      duePhrase: r.due_phrase,
+      at: r.at,
+      utteranceId: r.utterance_id,
+      speaker: r.speaker,
+      quote: r.quote,
+      origin: r.origin,
+      confidence: r.confidence,
+      assigneeId: r.assignee_id,
+      assigneeName: r.assignee ?? r.assignee_name,
+    })),
+  };
+}
+
+export type ActionReview = { accept: true; title?: string | undefined; due?: string | null | undefined; assigneeId?: string | null | undefined } | { accept: false };
+
+/**
+ * The user's verdict on a suggested action item. Accepting (optionally edited) creates the task:
+ * linked to the meeting and carrying the utterance it quotes, confirmed, and never touched by a
+ * pipeline run again. Rejecting keeps the row as `rejected`, so a re-run does not suggest it again.
+ */
+export async function reviewActionItem(ctx: AppContext, actor: Actor, id: string, input: ActionReview): Promise<{ taskId?: string } | 'not_found' | 'bad_person'> {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const a = await tx.selectFrom('action_item').selectAll().where('id', '=', id).where('review', '=', 'unreviewed').forUpdate().executeTakeFirst();
+    if (!a) return 'not_found';
+    const verdict = { id: newId(), tenant_id: actor.tenantId, user_id: actor.userId, target_type: 'action_item', target_id: id, previous: json({ title: a.title, due: a.due_phrase, assignee: a.assignee_name }), note: null };
+    if (!input.accept) {
+      await tx.updateTable('action_item').set({ review: 'rejected', updated_at: new Date() }).where('id', '=', id).execute();
+      await tx.insertInto('feedback').values({ ...verdict, verdict: 'wrong', correction: null }).execute();
+      return {};
+    }
+    if (input.assigneeId && !(await personExists(tx, input.assigneeId))) return 'bad_person';
+    const selfId = a.assignee_self && a.utterance_id ? (await tx.selectFrom('utterance').select('person_id').where('id', '=', a.utterance_id).executeTakeFirst())?.person_id : null;
+    const assigneeId = input.assigneeId !== undefined ? input.assigneeId : (a.assignee_id ?? selfId ?? null);
+    const title = input.title?.trim() || a.title;
+    const due = input.due !== undefined ? input.due : a.due ? sqlDate(a.due) : null;
+    const edited = title !== a.title || input.due !== undefined || input.assigneeId !== undefined;
+    const taskId = newId();
+    const evidence = json([{ utteranceId: a.utterance_id, at: a.at, speaker: a.speaker, quote: a.quote, actionItemId: a.id }]);
+    await tx
+      .insertInto('node')
+      .values({
+        id: taskId,
+        tenant_id: actor.tenantId,
+        space_id: actor.spaceId,
+        owner_id: actor.userId || null,
+        type: 'task',
+        title,
+        occurred_at: due ? new Date(`${due}T00:00:00Z`) : null,
+        source: 'meeting',
+        source_ref: `${a.meeting_id}:action:${a.id}`,
+        status: 'ready',
+        props: json({
+          kind: 'todo', done: false, confidence: a.confidence, origin: a.origin, review: 'confirmed', userEdited: true,
+          meetingId: a.meeting_id, actionItemId: a.id, utteranceId: a.utterance_id, at: a.at,
+          ...(a.assignee_name && !assigneeId ? { assigneeName: a.assignee_name } : {}),
+        }),
+      })
+      .execute();
+    await tx
+      .insertInto('edge')
+      .values({ id: newId(), tenant_id: actor.tenantId, src: taskId, dst: a.meeting_id, kind: 'due_for', origin: a.origin, confidence: a.confidence, review: 'confirmed', evidence, extraction_id: a.extraction_id })
+      .execute();
+    if (assigneeId) {
+      await tx
+        .insertInto('edge')
+        .values({ id: newId(), tenant_id: actor.tenantId, src: taskId, dst: assigneeId, kind: 'assigned_to', origin: 'user', confidence: 1, review: 'confirmed', evidence, extraction_id: a.extraction_id })
+        .execute();
+    }
+    await tx
+      .updateTable('action_item')
+      .set({ review: 'confirmed', task_id: taskId, title, due, assignee_id: assigneeId, updated_at: new Date() })
+      .where('id', '=', id)
+      .execute();
+    await tx.insertInto('feedback').values({ ...verdict, verdict: edited ? 'corrected' : 'correct', correction: edited ? json({ title, due, assigneeId }) : null }).execute();
+    return { taskId };
+  });
+}
+
+/** A pg `date` read through node-postgres (local midnight) → YYYY-MM-DD. */
+const sqlDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 async function noteOfRecording(tx: Tx, recordingId: string): Promise<string | undefined> {
   return (await tx.selectFrom('edge').select('dst').where('src', '=', recordingId).where('kind', '=', 'transcript_of').executeTakeFirst())?.dst;

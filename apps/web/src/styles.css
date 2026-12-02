@@ -1435,6 +1435,37 @@ body[data-drag='member'] .tl-item { opacity: 0.85; }
 .transcript-who { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .meeting-time { flex-shrink: 0; border: 0; background: var(--fill); color: var(--blue-ink); border-radius: var(--r-pill); padding: 1px 8px; font-size: 12px; cursor: pointer; }
 .meeting-time:hover { background: var(--blue-soft); }
+.meeting-actions { padding: 14px 18px 10px; margin-bottom: 18px; }
+.meeting-actions h2 { margin: 0 0 8px; }
+.meeting-actions h3 { margin: 14px 0 6px; }
+.action-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.action-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 44px; padding: 4px 8px; border-radius: var(--r-md); }
+.action-row:hover { background: var(--hover); }
+.action-row > input[type='checkbox'] { flex-shrink: 0; }
+.action-title { flex: 1 1 220px; min-width: 0; font-weight: 560; overflow-wrap: anywhere; }
+.action-row.done .action-title { color: var(--ink-3); text-decoration: line-through; }
+.action-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.action-who { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+a.action-who:hover { color: var(--blue-ink); }
+.action-row.suggestion { background: color-mix(in oklab, var(--aqua-soft) 55%, transparent); margin-bottom: 4px; }
+.action-row.suggestion:hover { background: var(--aqua-soft); }
+.action-spark { display: inline-flex; flex-shrink: 0; color: var(--aqua-ink); }
+.action-body { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.action-body .action-title { flex: none; }
+.action-quote { border: 0; background: none; padding: 0; text-align: left; font: inherit; font-size: 12.5px; color: var(--ink-3); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.action-quote b { font-weight: 600; color: var(--ink-2); }
+.action-quote:hover { color: var(--blue-ink); }
+.action-btns { display: inline-flex; gap: 4px; }
+.action-btns .icon-btn { min-width: 36px; height: 36px; background: var(--fill); color: var(--ink-2); }
+.action-edit { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.action-edit .field:first-child { flex: 1 1 220px; }
+.action-edit .field[type='date'] { width: 160px; }
+@media (max-width: 640px) {
+  .action-meta { margin-left: 30px; }
+  .action-row.suggestion .action-meta { margin-left: 23px; }
+  .action-btns { margin-left: auto; }
+  .action-quote { white-space: normal; }
+}
 .speaker-q { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; margin-bottom: 14px; }
 .speaker-q-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--ink); }
 .speaker-q-audio { width: 100%; max-width: 420px; height: 36px; }

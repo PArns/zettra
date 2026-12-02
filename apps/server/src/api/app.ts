@@ -15,6 +15,7 @@ import {
   listQuestions,
   meetingSettings,
   personStatements,
+  reviewActionItem,
   setSpeakerRecognition,
 } from '../services/meetings.js';
 import { setMailClass } from '../services/mail.js';
@@ -1160,6 +1161,21 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     if (r === 'not_found') throw new HttpError(404, 'utterance not found');
     if (r === 'bad_person') throw new HttpError(400, 'unknown person');
     return c.json({ ok: true });
+  });
+  /** Accept (optionally edited) or reject an action item the recording suggested. */
+  app.post('/api/action-items/:id/review', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const input = parse(
+      z.union([
+        z.object({ accept: z.literal(true), title: z.string().trim().min(1).max(300).optional(), due: z.iso.date().nullable().optional(), assigneeId: uuid.nullable().optional() }),
+        z.object({ accept: z.literal(false) }),
+      ]),
+      await c.req.json(),
+    );
+    const r = await reviewActionItem(ctx, actor, id, input);
+    if (r === 'not_found') throw new HttpError(404, 'no open action item');
+    if (r === 'bad_person') throw new HttpError(400, 'unknown person');
+    return c.json(r);
   });
   app.get('/api/people/:id/statements', async (c) => {
     const limit = parse(z.coerce.number().int().min(1).max(1000).default(200), c.req.query('limit'));

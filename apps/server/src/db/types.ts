@@ -321,6 +321,32 @@ export interface SpeakerQuestionTable {
   answered_at: Timestamp | null;
 }
 
+export interface ActionItemTable {
+  id: string;
+  tenant_id: string;
+  meeting_id: string;
+  recording_id: string;
+  utterance_id: string | null;
+  at: number;
+  speaker: string | null;
+  quote: string;
+  key: string;
+  title: string;
+  assignee_id: string | null;
+  assignee_name: string | null;
+  assignee_self: Generated<boolean>;
+  due: ColumnType<Date | null, string | null | undefined, string | null>;
+  due_phrase: string | null;
+  origin: string;
+  review: Generated<string>;
+  confidence: Generated<number>;
+  extraction_id: string | null;
+  model_run_id: string | null;
+  task_id: string | null;
+  created_at: DefaultTimestamp;
+  updated_at: DefaultTimestamp;
+}
+
 export interface DB {
   tenant: TenantTable;
   app_user: AppUserTable;
@@ -345,4 +371,5 @@ export interface DB {
   speaker_question: SpeakerQuestionTable;
   page_version: PageVersionTable;
   node_user_state: NodeUserStateTable;
+  action_item: ActionItemTable;
 }

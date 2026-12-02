@@ -102,15 +102,32 @@ async function savePageInTx(ctx: AppContext, tx: Tx, actor: Actor, nodeId: strin
   return { status: 'saved', version };
 }
 
+/** A to-do the user wrote, with what the note says about it (meeting notes: "@Anna … bis Freitag"). */
+export interface NoteTodo {
+  text: string;
+  checked: boolean;
+  due?: string | undefined;
+  assigneeId?: string | undefined;
+  assigneeName?: string | undefined;
+  /** Meeting notes: seconds into the recording when it was written. */
+  at?: number | undefined;
+}
+
 /**
  * A note's checkboxes are real tasks in "Zu erledigen": the user wrote them, so they are
  * `origin: user`, confirmed, and linked to the note (`due_for`). Ticking the box in the note marks
  * the task done (and back); finishing the task elsewhere is kept until the box itself changes.
- * A to-do removed from the note leaves the list.
- * SPEC-GAP: a date in the to-do text ("bis Freitag") does not become the task's due date yet.
+ * A to-do removed from the note leaves the list. A resolved `@name` is the machine's reading of
+ * the user's text, so its `assigned_to` edge is unreviewed.
+ * SPEC-GAP: in a page note a date in the to-do text ("bis Freitag") does not become the due date yet
+ * (meeting notes do it, against the meeting date).
  */
 async function syncNoteTodos(tx: Tx, actor: Actor, nodeId: string, doc: PageDoc): Promise<void> {
-  const todos = pageTodos(doc).slice(0, 200);
+  await syncTodos(tx, actor, nodeId, pageTodos(doc));
+}
+
+export async function syncTodos(tx: Tx, actor: Actor, nodeId: string, all: NoteTodo[], extraProps: Record<string, unknown> = {}): Promise<void> {
+  const todos = all.slice(0, 200);
   const refOf = (text: string) => `${nodeId}:${text.toLowerCase().slice(0, 300)}`;
   const existing = await tx
     .selectFrom('node')
@@ -141,16 +158,34 @@ async function syncNoteTodos(tx: Tx, actor: Actor, nodeId: string, doc: PageDoc)
         owner_id: actor.userId || null,
         type: 'task',
         title: todo.text.slice(0, 300),
+        occurred_at: todo.due ? new Date(`${todo.due}T00:00:00Z`) : null,
         source: 'note',
         source_ref: ref,
         status: 'ready',
-        props: json({ kind: 'todo', done: todo.checked, ...(todo.checked ? { doneAt: now.toISOString() } : {}), noteChecked: todo.checked, confidence: 1, origin: 'user', userEdited: true }),
+        props: json({
+          kind: 'todo',
+          done: todo.checked,
+          ...(todo.checked ? { doneAt: now.toISOString() } : {}),
+          noteChecked: todo.checked,
+          confidence: 1,
+          origin: 'user',
+          userEdited: true,
+          ...(todo.assigneeName ? { assigneeName: todo.assigneeName } : {}),
+          ...(todo.at !== undefined ? { at: todo.at } : {}),
+          ...extraProps,
+        }),
       })
       .execute();
     await tx
       .insertInto('edge')
       .values({ id: newId(), tenant_id: actor.tenantId, src: id, dst: nodeId, kind: 'due_for', origin: 'user', confidence: 1, review: 'confirmed', evidence: json([{ source: 'page', reason: 'To-do in der Notiz' }]), extraction_id: null })
       .execute();
+    if (todo.assigneeId) {
+      await tx
+        .insertInto('edge')
+        .values({ id: newId(), tenant_id: actor.tenantId, src: id, dst: todo.assigneeId, kind: 'assigned_to', origin: 'heuristic', confidence: 0.9, review: 'unreviewed', evidence: json([{ quote: todo.text, reason: `@${todo.assigneeName ?? ''}` }]), extraction_id: null })
+        .execute();
+    }
   }
   const keep = new Set(todos.map((x) => refOf(x.text)));
   const gone = existing.filter((e) => !e.deleted_at && !keep.has(e.source_ref!)).map((e) => e.id);

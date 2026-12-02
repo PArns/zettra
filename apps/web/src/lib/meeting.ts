@@ -33,6 +33,34 @@ export interface SpeakerQuestionView {
   seconds: number;
   candidates: Array<{ personId: string; name: string; score: number }>;
 }
+/** A task of the meeting: a typed to-do or an accepted suggestion from the recording. */
+export interface MeetingTask {
+  id: string;
+  title: string;
+  due: string | null;
+  done: boolean;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  fromRecording: boolean;
+  utteranceId: string | null;
+  /** Seconds into the recording (where it was said or written). */
+  at: number | null;
+}
+/** An action item the recording suggests; the user accepts, edits or rejects it. */
+export interface ActionSuggestion {
+  id: string;
+  title: string;
+  due: string | null;
+  duePhrase: string | null;
+  at: number;
+  utteranceId: string | null;
+  speaker: string | null;
+  quote: string;
+  origin: 'model' | 'heuristic' | string;
+  confidence: number;
+  assigneeId: string | null;
+  assigneeName: string | null;
+}
 export interface MeetingView {
   note: { id: string; title: string | null; createdAt: string };
   event: { id: string; title: string | null; occurredAt: string | null } | null;
@@ -40,6 +68,8 @@ export interface MeetingView {
   utterances: Utterance[];
   marks: Mark[];
   questions: SpeakerQuestionView[];
+  /** Older servers omit it. */
+  actions?: { tasks: MeetingTask[]; suggestions: ActionSuggestion[] };
 }
 
 export const meetingApi = {
@@ -53,6 +83,8 @@ export const meetingApi = {
   },
   addMarks: (noteId: string, marks: Array<Omit<Mark, 'utteranceId'>>) => request<{ stored: number }>(`/api/meetings/${noteId}/marks`, { method: 'POST', ...jsonBody({ marks }) }),
   deleteMarks: (noteId: string, ids: string[]) => request<{ deleted: number }>(`/api/meetings/${noteId}/marks`, { method: 'DELETE', ...jsonBody({ ids }) }),
+  reviewAction: (id: string, review: { accept: true; title?: string; due?: string | null } | { accept: false }) =>
+    request<{ taskId?: string }>(`/api/action-items/${id}/review`, { method: 'POST', ...jsonBody(review) }),
   questions: () => request<SpeakerQuestionView[]>('/api/speaker-questions'),
   answer: (id: string, answer: { personId: string } | { newPerson: { name: string } } | { skip: true }) =>
     request<{ ok: true; personId?: string; autoResolved: string[] }>(`/api/speaker-questions/${id}`, { method: 'POST', ...jsonBody(answer) }),
