@@ -272,6 +272,13 @@ export const en: Messages = {
     sorting: '{stored}{duplicates} – Zia is sorting …',
     failed: 'Upload failed: {message}',
   },
+  pwa: {
+    install: 'Install as app',
+    installHintSafari: 'In Safari: Share → “Add to Home Screen” (iPhone, iPad) or File → “Add to Dock” (Mac).',
+    updateReady: 'New version',
+    reload: 'Reload',
+    shareFailed: 'What you shared could not be taken over.',
+  },
   status: {
     ready: 'Done',
     ingesting: 'Processing',

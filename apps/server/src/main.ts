@@ -17,6 +17,18 @@ if (config.ROLE === 'api' || config.ROLE === 'all') {
   if (config.WEB_DIST_DIR) {
     // Production: serve the built web UI and fall back to index.html for client routes.
     const root = resolve(config.WEB_DIST_DIR);
+    // Installable app (PWA): the shell, worker, manifest and offline page are revalidated on every
+    // load, so a release is never stuck behind a stale copy; hashed assets never change.
+    app.use('/*', async (c, next) => {
+      await next();
+      const p = c.req.path;
+      if (p === '/sw.js') c.header('service-worker-allowed', '/');
+      if (['/', '/index.html', '/sw.js', '/manifest.webmanifest', '/offline.html'].includes(p)) c.header('cache-control', 'no-cache');
+      else if (p.startsWith('/assets/') && c.res.ok) c.header('cache-control', 'public, max-age=31536000, immutable');
+    });
+    // The share sheet posts here; the service worker normally takes it. Without one nothing is
+    // stored from this cross-site POST (CSRF-safe): back to the app, which says it did not work.
+    app.post('/share-target', (c) => c.redirect('/?action=share-failed', 303));
     app.use('/*', serveStatic({ root }));
     // Client-side routes get index.html (read per request, so a rebuilt UI needs no restart);
     // missing files and API paths get a real 404 instead of HTML.
