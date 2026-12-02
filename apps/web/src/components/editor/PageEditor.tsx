@@ -2,7 +2,7 @@ import { generateHTML, type Editor, type JSONContent } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bold, Code, FileText, Heading2, History, Italic, Link as LinkIcon, PenLine, Strikethrough, X } from 'lucide-react';
+import { Bold, Code, Ellipsis, FileText, Heading2, History, Italic, Link as LinkIcon, PenLine, Strikethrough, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useT } from '../../i18n';
@@ -63,6 +63,7 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
   const [conflict, setConflict] = useState<PageState | null>(null);
   const [history, setHistory] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [moreFormats, setMoreFormats] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const inflight = useRef(false);
   const again = useRef(false);
@@ -203,18 +204,27 @@ function LoadedEditor({ page, mode, seedCopy, autofocus }: { page: PageState; mo
         <FormatButton on={editor.isActive('italic')} label={t('editor.format.italic')} run={() => editor.chain().focus().toggleItalic().run()}>
           <Italic />
         </FormatButton>
-        <FormatButton on={editor.isActive('strike')} label={t('editor.format.strike')} run={() => editor.chain().focus().toggleStrike().run()}>
-          <Strikethrough />
-        </FormatButton>
-        <FormatButton on={editor.isActive('code')} label={t('editor.format.code')} run={() => editor.chain().focus().toggleCode().run()}>
-          <Code />
-        </FormatButton>
         <FormatButton on={editor.isActive('heading', { level: 2 })} label={t('editor.format.heading')} run={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>
           <Heading2 />
         </FormatButton>
         <FormatButton on={editor.isActive('link') || linking} label={t('editor.format.link')} run={() => setLinking(true)}>
           <LinkIcon />
         </FormatButton>
+        {/* The rarer marks wait behind "⋯", so the bubble stays four 36 px buttons wide. */}
+        {moreFormats ? (
+          <>
+            <FormatButton on={editor.isActive('strike')} label={t('editor.format.strike')} run={() => editor.chain().focus().toggleStrike().run()}>
+              <Strikethrough />
+            </FormatButton>
+            <FormatButton on={editor.isActive('code')} label={t('editor.format.code')} run={() => editor.chain().focus().toggleCode().run()}>
+              <Code />
+            </FormatButton>
+          </>
+        ) : (
+          <FormatButton on={false} label={t('editor.moreFormats')} run={() => setMoreFormats(true)}>
+            <Ellipsis />
+          </FormatButton>
+        )}
         {linking && (
           <LinkField
             initial={(editor.getAttributes('link').href as string | undefined) ?? ''}

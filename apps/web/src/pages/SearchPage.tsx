@@ -56,6 +56,7 @@ export function SearchPage() {
             meta={h.meta ?? null}
             facts={h.anchor?.page !== undefined ? <span>{t('search.page', { page: h.anchor.page })}</span> : null}
             onOpen={() => navigate(`/n/${h.node.id}`)}
+            tabbable
             aside={
               debug ? (
                 <span className="mono" title={t('search.rankTitle')}>

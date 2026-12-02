@@ -8,7 +8,7 @@ import { useT, type MessageKey } from '../i18n';
 /** The cards, grouped by the column they live in on wide screens. Order and visibility are the person's choice. */
 export const COLUMNS = {
   main: ['feed', 'contracts'],
-  side: ['mails', 'calendar', 'cases', 'ledger'],
+  side: ['mails', 'recent', 'calendar', 'cases', 'ledger'],
   full: ['links', 'system'],
 } as const;
 export type CardId = (typeof COLUMNS)[keyof typeof COLUMNS][number];
@@ -17,6 +17,7 @@ export type Column = keyof typeof COLUMNS;
 export const CARD_TITLE: Record<CardId, MessageKey> = {
   feed: 'zia.feed.title',
   mails: 'dash.mails.title',
+  recent: 'dash.recent.title',
   contracts: 'zia.contracts.title',
   calendar: 'dash.calendar.title',
   cases: 'cases.active',
@@ -29,7 +30,7 @@ export const CARD_TITLE: Record<CardId, MessageKey> = {
  * The default sequence. Below 1100 px the cards form one list in this (or the person's) order:
  * mail and appointments first, so they are not buried under a long reminder list.
  */
-const ALL: CardId[] = ['mails', 'calendar', 'feed', 'cases', 'contracts', 'ledger', 'links', 'system'];
+const ALL: CardId[] = ['mails', 'feed', 'recent', 'calendar', 'cases', 'contracts', 'ledger', 'links', 'system'];
 /** The system card lives in the head's "Zia arbeitet" chip; it can be brought back via Anpassen. */
 const DEFAULT: DashboardLayout = { order: ALL, hidden: ['system'], collapsed: [] };
 const CARD_MIME = 'application/x-zettra-card';

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import type { SearchMeta } from '../api';
 import { useT } from '../i18n';
 import { nodeDragProps } from '../lib/dnd';
@@ -27,6 +28,7 @@ export function ResultRow({
   draggable = true,
   aside,
   meta,
+  tabbable = false,
 }: {
   id: string;
   type: string;
@@ -41,15 +43,24 @@ export function ResultRow({
   draggable?: boolean;
   aside?: ReactNode;
   meta?: SearchMeta | null;
+  /** A tab stop of its own (search page); in pickers the list moves the selection instead. */
+  tabbable?: boolean;
 }) {
   const t = useT();
+  // A real link, so ⌘/Ctrl-click and middle-click open a new tab; a plain click keeps the caller's open.
   return (
-    <div
+    <Link
+      to={type === 'supertag' ? `/types/${id}` : `/n/${id}`}
       className={`result type-${type} ${selected ? 'selected' : ''}`}
       role="option"
       aria-selected={selected}
+      tabIndex={tabbable ? 0 : -1}
       onMouseEnter={onHover}
-      onClick={onOpen}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        onOpen();
+      }}
       {...(draggable ? nodeDragProps({ id, type, title }) : {})}
     >
       <Thumb id={id} type={type} kind={kind ?? meta?.contentKind} available={!!meta?.thumb} className="result-plate" />
@@ -81,6 +92,6 @@ export function ResultRow({
         )}
       </div>
       {aside && <div className="result-aside">{aside}</div>}
-    </div>
+    </Link>
   );
 }

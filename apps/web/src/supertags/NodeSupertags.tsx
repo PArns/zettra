@@ -132,7 +132,7 @@ export function NodeSupertags({ nodeId, nodeType }: { nodeId: string; nodeType: 
     <>
       <div className="prop">
         <div className="prop-key">
-          <span className="st-hash">#</span> {t('supertags.title')}
+          <span className="st-hash">#</span> {t('supertags.add')}
         </div>
         <div className="prop-value">
           {tags.map((s) => (
@@ -166,7 +166,7 @@ export function NodeSupertags({ nodeId, nodeType }: { nodeId: string; nodeType: 
                   {f.required && !f.value && <span className="st-required" title={t('supertags.required')}>*</span>}
                 </div>
                 <div className="prop-value">
-                  <FieldValueEdit nodeId={nodeId} field={f} value={f.value} showConfidence />
+                  <FieldValueEdit nodeId={nodeId} field={f} value={f.value} />
                 </div>
               </div>
             ))}

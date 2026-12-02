@@ -159,7 +159,8 @@ export function deriveTitle(filename: string | undefined, firstLine: string | un
   // Scanner names like "scan_0001" or "IMG_2034" carry no meaning.
   const meaningless = !fromFile || /^(scan|img|image|dsc|document|dokument|file|upload|note|notiz|untitled)[\s-]*\d*$/i.test(fromFile);
   if (!meaningless) return fromFile!.slice(0, 200);
-  return firstLine?.slice(0, 200) ?? fromFile ?? null;
+  // A sentence makes a title without its full stop ("Anruf mit Autohaus Meier."); an ellipsis stays.
+  return firstLine?.slice(0, 200).replace(/(?<!\.)\.$/, '') ?? fromFile ?? null;
 }
 
 export function guessLanguage(text: string): string | null {

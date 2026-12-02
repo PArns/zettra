@@ -65,12 +65,14 @@ export async function applyEnrichment(
         hints.fallbackTitle ??
         e.title ??
         node.title;
+  // A note's first sentence is its title, without the full stop.
+  const cleanTitle = node.type === 'note' && props.titleSource !== 'user' ? title?.replace(/(?<!\.)\.$/, '') ?? null : title;
   const summary = props.summarySource === 'user' ? node.summary : (e.summary ?? node.summary);
   const date = hints.occurredAt ?? (isIsoDate(e.documentDate ?? undefined) ? e.documentDate! : undefined);
   await tx
     .updateTable('node')
     .set({
-      title,
+      title: cleanTitle,
       summary,
       lang: e.language,
       ...(props.dateSource !== 'user' && date ? { occurred_at: date } : {}),

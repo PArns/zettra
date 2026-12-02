@@ -76,7 +76,15 @@ export function menuRender<I>(toItem: (i: I) => MenuItem, empty: () => string): 
     return {
       onStart: (p) => {
         renderer = new ReactRenderer(SuggestionList, { props: props(p), editor: p.editor });
-        unmount = p.mount(renderer.element as HTMLElement);
+        const el = renderer.element as HTMLElement;
+        Object.assign(el.style, { position: 'absolute', top: '0', left: '0', width: 'max-content', maxWidth: 'calc(100vw - 16px)', visibility: 'hidden', zIndex: '60' });
+        // Kept inside the viewport (8 px margin), so the menu never runs off a 390 px phone.
+        unmount = p.mount(el, {
+          onPosition: ({ x, y, strategy }) => {
+            const left = Math.max(8, Math.min(x, window.innerWidth - el.offsetWidth - 8));
+            Object.assign(el.style, { position: strategy, left: `${left}px`, top: `${y}px`, visibility: '' });
+          },
+        });
       },
       onUpdate: (p) => renderer?.updateProps(props(p)),
       onKeyDown: ({ event }: SuggestionKeyDownProps) => {
