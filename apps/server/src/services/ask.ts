@@ -77,6 +77,9 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
     }
     if (command.kind === 'forget') {
       const f = await forgetByText(ctx, actor, command.text);
+      if (f && 'ambiguous' in f) {
+        return { ...baseM, answer: `${m.forgetWhich()}\n${f.ambiguous.map((x) => `• ${x.text}`).join('\n')}`, memories: f.ambiguous.map((x) => ({ id: x.id, text: x.text, review: x.review })) };
+      }
       return { ...baseM, answer: f ? m.forgot(f.text) : m.nothingToForget(), memories: f ? [{ id: f.id, text: f.text, review: 'rejected' }] : [] };
     }
     const found = command.about ? await recall(ctx, actor, command.about, { limit: 10, budget: 3000 }) : (await listMemories(ctx, actor)).slice(0, 15);

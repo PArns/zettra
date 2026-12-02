@@ -169,7 +169,9 @@ export async function caseCandidates(ctx: AppContext, actor: Actor, limit = 8): 
       for (const r of runs) {
         const ids = [...new Set(r.map((x) => x.id))].filter((id) => !used.has(id));
         if (ids.length < 3) continue;
-        const key = createHash('sha256').update(ids.sort().join(',')).digest('hex').slice(0, 16);
+        // Keyed by organisation, topic and the run's first entry: a dismissed group stays dismissed when
+        // later letters join it; a separate run (after a gap of > 120 days) is a new candidate.
+        const key = createHash('sha256').update(`${r[0]!.org_id}|${r[0]!.topic_id}|${r[0]!.id}`).digest('hex').slice(0, 16);
         if (dismissed.has(key)) continue;
         ids.forEach((id) => used.add(id));
         const dates = r.map((x) => x.at).filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime());

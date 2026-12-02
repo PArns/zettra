@@ -1,4 +1,4 @@
-import { memoryKey, questionTerms, reciprocalRankFusion, type MemoryKind } from '@zettra/core';
+import { MEMORY_LEARNING, memoryKey, questionTerms, reciprocalRankFusion, strengthenedConfidence, type MemoryKind } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, vectorLiteral, withTenant, type Tx } from '../db/db.js';
@@ -85,14 +85,19 @@ export async function remember(
   if (key.length < 3) return { status: 'suppressed' };
   const embedding = await embedOne(ctx, text);
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
-    const existing = await tx.selectFrom('zia_memory').select([...COLUMNS]).where('key', '=', key).executeTakeFirst();
+    // Only memories this actor may see count: another user's personal memory is neither matched,
+    // strengthened nor returned. A meaning forgotten in any visible scope is not re-learned by Zia/agents.
+    const scope = input.personal ? actor.userId || null : null;
+    const visible = await tx.selectFrom('zia_memory').select([...COLUMNS, 'user_id']).where('key', '=', key).where(visibleTo(actor)).execute();
+    if (input.origin !== 'user' && visible.some((m) => m.review === 'rejected')) return { status: 'suppressed' };
+    const existing = visible.find((m) => m.user_id === scope) ?? visible[0];
     if (existing) {
-      if (existing.review === 'rejected' && input.origin !== 'user') return { status: 'suppressed' };
       const confirm = input.origin === 'user';
       const r = await tx
         .updateTable('zia_memory')
         .set({
-          ...(confirm ? { review: 'confirmed', origin: 'user', confidence: 1, text } : { confidence: sql`least(1, confidence + 0.1)` }),
+          // Repetition by Zia or an agent raises confidence, but never to the user's certainty.
+          ...(confirm ? { review: 'confirmed', origin: 'user', confidence: 1, text } : { confidence: strengthenedConfidence(existing.confidence) }),
           updated_at: new Date(),
         })
         .where('id', '=', existing.id)
@@ -173,12 +178,28 @@ export async function recall(ctx: AppContext, actor: Actor, query: string, opts:
   });
 }
 
-/** "Vergiss …": the best-matching memory becomes rejected (kept, so it is never re-learned). */
-export async function forgetByText(ctx: AppContext, actor: Actor, text: string): Promise<Memory | undefined> {
-  const [best] = await recall(ctx, actor, text, { limit: 1 });
+/**
+ * "Vergiss …": the one memory that matches every key term (or, for typos, is a close trigram
+ * match) becomes rejected (kept, so it is never re-learned). Nothing is forgotten on a vague
+ * request ("vergiss alles", no key terms) and pinned memories are not a fallback; when several
+ * memories match, they are returned as `ambiguous` so Zia can ask which one.
+ */
+export async function forgetByText(ctx: AppContext, actor: Actor, text: string): Promise<Memory | { ambiguous: Memory[] } | undefined> {
+  // "Vergiss alles" is not a search for the word "alles".
+  if (/^(?:alles|all|everything|alle)\b/i.test(text.trim())) return undefined;
+  const terms = questionTerms(text);
+  if (!terms.length) return undefined;
+  const q = terms.join(' ');
+  const matches = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const base = () => tx.selectFrom('zia_memory').select([...COLUMNS]).where('review', '<>', 'rejected').where(visibleTo(actor)).limit(5);
+    const all = await base().where(sql<boolean>`tsv @@ (websearch_to_tsquery('german', ${q}) || websearch_to_tsquery('simple', ${q}))`).execute();
+    return all.length ? all : base().where(sql<boolean>`word_similarity(${q}, text) >= ${MEMORY_LEARNING.FORGET_TRIGRAM_MIN}`).orderBy(sql`word_similarity(${q}, text)`, 'desc').execute();
+  });
+  if (matches.length > 1) return { ambiguous: matches.map(toMemory) };
+  const best = matches[0];
   if (!best) return undefined;
   await setReview(ctx, actor, best.id, 'rejected');
-  return { ...best, review: 'rejected' };
+  return { ...toMemory(best), review: 'rejected' };
 }
 
 export async function setReview(ctx: AppContext, actor: Actor, id: string, review: 'confirmed' | 'rejected'): Promise<boolean> {

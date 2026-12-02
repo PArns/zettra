@@ -74,9 +74,20 @@ export function matchVoice(embedding: number[], prints: Voiceprint[], t = VOICE_
   return { decision: 'ask', personId: best.personId, score: best.score, candidates };
 }
 
-/** Running mean of a voiceprint, re-normalised; `weight` = seconds of speech in the new sample. */
+/**
+ * Voiceprint learning constants (pinned by learning.test.ts): one new sample counts at most
+ * MAX_SHARE_OF_HISTORY of the seconds already in the print, but at least MIN_CAP_SECONDS — a single
+ * long wrong answer cannot hijack an established print, a young print still learns fast.
+ */
+export const VOICE_LEARNING = { MAX_SHARE_OF_HISTORY: 0.5, MIN_CAP_SECONDS: 30 } as const;
+
+/**
+ * Running mean of a voiceprint, re-normalised; `samples` = seconds already in the print, `weight` =
+ * seconds of speech in the new sample (capped, see VOICE_LEARNING).
+ */
 export function updateVoiceprint(current: number[] | null, samples: number, next: number[], weight = 1): number[] {
-  const out = current ? current.map((v, i) => (v * samples + (next[i] ?? 0) * weight) / (samples + weight)) : [...next];
+  const w = Math.min(weight, Math.max(samples * VOICE_LEARNING.MAX_SHARE_OF_HISTORY, VOICE_LEARNING.MIN_CAP_SECONDS));
+  const out = current ? current.map((v, i) => (v * samples + (next[i] ?? 0) * w) / (samples + w)) : [...next];
   const norm = Math.sqrt(out.reduce((s, v) => s + v * v, 0)) || 1;
   return out.map((v) => v / norm);
 }

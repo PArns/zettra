@@ -81,6 +81,24 @@ export function extractRememberTags(answer: string): { answer: string; memories:
 }
 
 /** Identity of a memory for deduplication: lower-case words, no punctuation, no filler. */
+/**
+ * Memory learning constants — the one place to tune them (pinned by learning.test.ts).
+ * - MACHINE_CONFIDENCE_CAP: repetition by Zia or an agent raises confidence by STRENGTHEN_STEP up
+ *   to this cap, never to the user's certainty (1.0); only the user confirms (invariant 13).
+ * - FORGET_TRIGRAM_MIN: "vergiss …" without a full-text match falls back to trigram similarity of
+ *   at least this (typos), never to the top recall hit.
+ */
+export const MEMORY_LEARNING = {
+  MACHINE_CONFIDENCE_CAP: 0.9,
+  STRENGTHEN_STEP: 0.1,
+  FORGET_TRIGRAM_MIN: 0.6,
+} as const;
+
+/** Confidence after Zia or an agent states an existing memory again. */
+export function strengthenedConfidence(current: number): number {
+  return Math.max(current, Math.min(MEMORY_LEARNING.MACHINE_CONFIDENCE_CAP, current + MEMORY_LEARNING.STRENGTHEN_STEP));
+}
+
 export function memoryKey(text: string): string {
   return text
     .toLowerCase()

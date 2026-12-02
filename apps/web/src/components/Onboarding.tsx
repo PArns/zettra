@@ -252,6 +252,7 @@ function LearnStep({ onBack, onNext }: { onBack: () => void; onNext: (reclassifi
                       {s.guess && !s.ruleFor && !choice[k] && (
                         <span className="ob-guess">{t('onboarding.learn.guess', { domain: list.find((d) => d.key === s.guess)?.title ?? s.guess })}</span>
                       )}
+                      {s.generic && <span className="ob-guess">{t('onboarding.learn.generic')}</span>}
                     </span>
                     <div className="seg">
                       {list.map((d) => (

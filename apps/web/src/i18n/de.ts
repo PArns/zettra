@@ -911,6 +911,7 @@ export const de = {
       },
       count: '{count}×',
       guess: 'Vermutung: {domain}',
+      generic: 'Kommt in mehreren Bereichen vor: eine Regel wäre zu grob',
       ownRules: 'Eigene Regeln (Absender-Domains oder Stichworte)',
       rulePlaceholders: {
         arbeit: '@firma.de, projekt',

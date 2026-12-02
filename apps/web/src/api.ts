@@ -324,6 +324,8 @@ export interface LearningSuggestion {
   count: number;
   guess: string | null;
   ruleFor: string | null;
+  /** Linked entries are spread over several domains: a rule would overfit. */
+  generic: boolean;
 }
 
 export interface QualityRow {

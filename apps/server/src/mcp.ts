@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import { EDGE_KINDS } from '@zettra/core';
+import { EDGE_KINDS, isSingleValuedSlot } from '@zettra/core';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import type { Actor, AppContext } from './context.js';
@@ -260,11 +260,16 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
   server.registerTool(
     'review_link',
     {
-      title: 'Confirm or reject a connection',
-      description: 'Only when the user explicitly asked you to decide. Rejected connections are never re-created.',
+      title: 'Give an opinion on a suggested connection',
+      description:
+        "Record your opinion (confirmed / rejected) on an open machine suggestion. It does not decide: the suggestion stays unreviewed and the user decides in the review queue. Connections the user made or already decided are refused.",
       inputSchema: { id: z.string().uuid(), verdict: z.enum(['confirmed', 'rejected']) },
     },
-    async ({ id, verdict }) => ((await reviewEdge(ctx, actor, id, verdict, 'via MCP')) ? text('ok') : { ...text('not found'), isError: true }),
+    async ({ id, verdict }) => {
+      const r = await reviewEdge(ctx, actor, id, verdict, 'via MCP', 'agent');
+      if (r === 'noted') return text('opinion noted — the user decides in the review queue');
+      return { ...text(r === 'decided' ? 'the user decided this connection — not changed' : 'not found'), isError: true };
+    },
   );
 
   server.registerTool(
@@ -277,12 +282,13 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     'set_domain',
     {
       title: 'Set the domain of a node',
-      description: 'Assign a node to a life domain; related unreviewed nodes are re-classified.',
+      description: "Propose a life domain for a node. Queued for the user's review (unreviewed); a domain the user set or rejected is not changed.",
       inputSchema: { id: z.string().uuid(), domain: z.string() },
     },
     async ({ id, domain }) => {
-      const r = await setDomain(ctx, actor, id, domain);
-      return r ? text(r) : { ...text('unknown domain'), isError: true };
+      const r = await setDomain(ctx, actor, id, domain, 'agent');
+      if (!r) return { ...text('unknown domain'), isError: true };
+      return 'refused' in r ? { ...text(r.refused), isError: true } : text('proposed');
     },
   );
 
@@ -529,7 +535,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
       const result = await withTenant(ctx.db, actor.tenantId, async (tx) => {
         const node = await tx.selectFrom('node').select('id').where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
         if (!node) return undefined;
-        const existing = await tx.selectFrom('node_field').select(['value_text', 'value_num', 'value_date', 'review']).where('node_id', '=', id).where('key', '=', key).execute();
+        const existing = await tx.selectFrom('node_field').select(['value_text', 'value_num', 'value_date', 'review', 'origin']).where('node_id', '=', id).where('key', '=', key).execute();
         const same = existing.find((f) =>
           valueText !== undefined
             ? f.value_text === valueText
@@ -539,6 +545,8 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
         );
         if (same?.review === 'rejected') return 'the user rejected this value before — not re-created';
         if (same) return 'value already present';
+        // A one-value field the user set or corrected is decided: no competing agent value beside it.
+        if (isSingleValuedSlot(key) && existing.some((f) => f.origin === 'user' || f.review === 'confirmed' || f.review === 'corrected')) return 'the user decided this field — not changed';
         await tx
           .insertInto('node_field')
           .values({
