@@ -399,6 +399,13 @@ a status (open / waiting / closed) and a timeline view.
   even in auto-mode.
 - **Todos** (`node(type='task')`) are extracted from meetings, mails and handwritten notes with
   assignee (person), due date and evidence; they link to their case.
+- **Board** (`/board`, migration 0031): every task is a Kanban card in Backlog · Zu erledigen · In
+  Arbeit · Erledigt. "Erledigt" is `props.done` (ticked off anywhere = in that column); the open
+  columns and the order live in `task_board (node_id, status, rank)` — a fractional key
+  (`@zettra/core/rank`), so a move is one row update. A task without a row is in "Zu erledigen",
+  ordered by due date; re-opening returns it to the column it left. A placement the person made
+  is a correction: an agent (`update_task` with `status`) never overrides it, and the pipeline
+  never deletes a machine task that has one.
 
 ---
 

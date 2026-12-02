@@ -18,6 +18,7 @@ import { DebugPage } from './pages/DebugPage';
 import { Inbox } from './pages/Inbox';
 import { Insights } from './pages/Insights';
 import { CalendarPage } from './pages/CalendarPage';
+import { BoardPage } from './pages/BoardPage';
 import { MapPage } from './pages/MapPage';
 import { CasesPage } from './pages/CasesPage';
 import { CasePage } from './pages/CasePage';
@@ -74,10 +75,15 @@ function AppUpdates() {
   return null;
 }
 
-// Every finished mutation refreshes what is on screen, so no view ever needs a reload.
+// Every finished mutation refreshes what is on screen, so no view ever needs a reload. The board
+// refreshes itself once its own burst of moves is over (a refetch mid-burst snaps cards back).
 const queryClient: QueryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 2000, retry: 1, refetchOnWindowFocus: true } },
-  mutationCache: new MutationCache({ onSettled: () => void queryClient.invalidateQueries({ type: 'active' }) }),
+  mutationCache: new MutationCache({
+    onSettled: (_d, _e, _v, _c, m) => {
+      if (m.options.mutationKey?.[0] !== 'board') void queryClient.invalidateQueries({ type: 'active' });
+    },
+  }),
 });
 
 createRoot(document.getElementById('root')!).render(
@@ -102,6 +108,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/debug" element={<DebugPage />} />
               <Route path="/insights" element={<Insights />} />
               <Route path="/calendar" element={<CalendarPage />} />
+              <Route path="/board" element={<BoardPage />} />
               <Route path="/map" element={<FeatureGate feature="map"><MapPage /></FeatureGate>} />
               <Route path="/cases" element={<FeatureGate feature="cases"><CasesPage /></FeatureGate>} />
               <Route path="/case/:id" element={<FeatureGate feature="cases"><CasePage /></FeatureGate>} />

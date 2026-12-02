@@ -10,6 +10,7 @@ import { upcomingEvents } from '../connectors/calendar.js';
 import { importantMails } from './dashboard.js';
 import { checkMeetingTodo } from './meetings.js';
 import { checkPageTodo } from './pages.js';
+import { placeOnBoard, type BoardStatus, type OpenStatus } from './board.js';
 
 /**
  * Zia: the proactive layer on top of the graph — what needs attention, what it costs, what
@@ -122,9 +123,9 @@ export async function updateTask(
   ctx: AppContext,
   actor: Actor,
   id: string,
-  patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number; title?: string; due?: string | null },
+  input: { done?: boolean; dismissed?: boolean; snoozeDays?: number; title?: string; due?: string | null; status?: BoardStatus; rank?: string },
   opts: { agent?: boolean } = {},
-): Promise<boolean> {
+): Promise<boolean | 'placed_by_user'> {
   return withTenant(ctx.db, actor, async (tx) => {
     const t = await tx.selectFrom('node').select(['props', 'title', 'source', 'source_ref', 'owner_id']).where('id', '=', id).where('type', '=', 'task').executeTakeFirst();
     if (!t) return false;
@@ -132,6 +133,18 @@ export async function updateTask(
     // Zia's tasks stay the person's decision (invariant 13: no shortcut past the review).
     if (opts.agent && (t.source !== 'agent' || t.owner_id !== (actor.userId || null))) return false;
     const props = { ...(t.props as Record<string, unknown>) };
+    // A board move: "Erledigt" is done; an open column re-opens a done task and places it.
+    const patch = { ...input };
+    if (input.status === 'done') {
+      if (!props.done) patch.done = true;
+    } else if (input.status) {
+      const placed = await placeOnBoard(tx, actor, id, input.status as OpenStatus, input.rank, opts.agent ? 'agent' : 'user');
+      if (placed !== 'ok') return placed === 'refused' ? 'placed_by_user' : false;
+      if (props.done) patch.done = false;
+    }
+    // Only a place on the board changed: the task itself (and its updated_at) stays as it was.
+    const touchesNode = patch.done !== undefined || patch.dismissed || patch.snoozeDays || patch.title !== undefined || patch.due !== undefined;
+    if (!touchesNode) return true;
     if (patch.done !== undefined) {
       props.done = patch.done;
       props.doneAt = patch.done ? new Date().toISOString() : null;
@@ -192,7 +205,13 @@ export async function updateTask(
 export async function createTask(
   ctx: AppContext,
   actor: Actor,
-  input: { title: string; due?: string | undefined; forNode?: string | undefined; kind?: string | undefined; origin: 'user' | 'agent'; agent?: string | undefined },
+  input: {
+    title: string; due?: string | undefined; forNode?: string | undefined; kind?: string | undefined; origin: 'user' | 'agent'; agent?: string | undefined;
+    /** Created straight into a board column (at `rank`). */
+    status?: OpenStatus | undefined; rank?: string | undefined;
+    /** The domain the person is looking at (a domain node id). */
+    domainId?: string | undefined;
+  },
 ): Promise<string | undefined> {
   return withTenant(ctx.db, actor, async (tx) => {
     if (input.forNode) {
@@ -229,6 +248,14 @@ export async function createTask(
             ? { id: newId(), tenant_id: actor.tenantId, src: id, dst: input.forNode, kind: 'due_for', origin: 'agent', confidence: 0.9, review: 'unreviewed', evidence: json([{ agent: input.agent ?? 'mcp-agent', reason: 'task created by agent' }]), extraction_id: null }
             : { id: newId(), tenant_id: actor.tenantId, src: id, dst: input.forNode, kind: 'due_for', origin: 'user', confidence: 1, review: 'confirmed', evidence: json([{ reason: 'Von dir verknüpft' }]), extraction_id: null },
         )
+        .execute();
+    }
+    if (input.status) await placeOnBoard(tx, actor, id, input.status, input.rank, input.origin);
+    // Made while the board shows one domain: it belongs there (else it would vanish from the view).
+    if (input.domainId && (await tx.selectFrom('node').select('id').where('id', '=', input.domainId).where('type', '=', 'domain').executeTakeFirst())) {
+      await tx
+        .insertInto('edge')
+        .values({ id: newId(), tenant_id: actor.tenantId, src: id, dst: input.domainId, kind: 'in_domain', origin: input.origin, confidence: 1, review: input.origin === 'user' ? 'confirmed' : 'unreviewed', evidence: json([{ reason: 'Im Bereich angelegt' }]), extraction_id: null })
         .execute();
     }
     return id;

@@ -232,6 +232,8 @@ async function applyTasks(
   const existing = await tx
     .selectFrom('node')
     .select(['id', 'source_ref', 'props'])
+    // A task the person placed on the board is theirs now (invariant 5).
+    .select((eb) => eb.exists(eb.selectFrom('task_board').select('task_board.node_id').whereRef('task_board.node_id', '=', 'node.id').where('task_board.origin', '=', 'user')).as('on_board'))
     .where('type', '=', 'task')
     .where('source', '=', 'action')
     .where('source_ref', 'like', `${nodeId}:%`)
@@ -277,7 +279,7 @@ async function applyTasks(
   // Actions that are no longer detected disappear — unless the user touched them.
   for (const t of existing) {
     const props = (t.props ?? {}) as Record<string, unknown>;
-    if (!wanted.has(t.source_ref ?? '') && !props.done && !props.dismissed && !props.userEdited) {
+    if (!wanted.has(t.source_ref ?? '') && !props.done && !props.dismissed && !props.userEdited && !t.on_board) {
       await tx.deleteFrom('node').where('id', '=', t.id).execute();
     }
   }

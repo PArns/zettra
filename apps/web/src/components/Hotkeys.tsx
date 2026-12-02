@@ -81,6 +81,7 @@ const SHEET: Array<{ group: 'global' | 'go' | 'lists' | 'triage' | 'editor'; row
       [['g', 'i'], 'goInbox'],
       [['g', 'n'], 'goNotes'],
       [['g', 'k'], 'goCalendar'],
+      [['g', 'b'], 'goBoard'],
       [['g', 'v'], 'goCases'],
       [['g', 'p'], 'goReview'],
       [['g', 'm'], 'goMemory'],
@@ -95,6 +96,7 @@ const SHEET: Array<{ group: 'global' | 'go' | 'lists' | 'triage' | 'editor'; row
       [['↵'], 'open'],
       [['←', '→'], 'track'],
       [['t'], 'today'],
+      [['⌥', '↑', '↓', '←', '→'], 'boardMove'],
     ],
   },
   {

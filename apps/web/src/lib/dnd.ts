@@ -69,7 +69,7 @@ export function draggedNode(): DragNode | null {
 }
 
 /** Touch screens keep native scrolling and long-press; dragging is offered on fine pointers. */
-function canDrag(): boolean {
+export function canDrag(): boolean {
   try {
     return typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches;
   } catch {

@@ -9,6 +9,7 @@ import {
   Briefcase,
   Hash,
   CalendarDays,
+  SquareKanban,
   Folder,
   Globe,
   Inbox,
@@ -89,6 +90,7 @@ export function Shell({ children }: { children: ReactNode }) {
       'g i': () => navigate('/inbox'),
       'g n': () => navigate('/notes'),
       'g k': () => navigate('/calendar'),
+      'g b': () => navigate('/board'),
       'g v': () => navigate('/cases'),
       'g p': () => navigate('/review'),
       'g m': () => navigate('/memory'),
@@ -239,6 +241,9 @@ export function Shell({ children }: { children: ReactNode }) {
             </NavLink>
             <NavLink to="/calendar" className={tabNavClass}>
               <CalendarDays /> <span className="label">{t('nav.calendar')}</span>
+            </NavLink>
+            <NavLink to="/board" className={navClass}>
+              <SquareKanban /> <span className="label">{t('nav.board')}</span>
             </NavLink>
             {/* Prüfen only appears when something waits (or while you are on it). */}
             {dash.isPending && reviewSlot ? (
