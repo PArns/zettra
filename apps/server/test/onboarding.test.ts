@@ -42,6 +42,17 @@ describe('setup assistant', () => {
     expect((await api().request('/api/account/profile', send('PATCH', { onboardingStep: 'DROP TABLE' }, owner))).status).toBe(400);
   });
 
+  it('the time zone follows the browser until the person fixes one (and back to automatic)', async () => {
+    type Tz = { timezone: string | null; timezoneAuto: boolean };
+    const tz = async () => ((await (await api().request('/api/auth/status', { headers: { cookie: owner } })).json()) as { user: Tz }).user;
+    expect(await tz()).toMatchObject({ timezoneAuto: true });
+    await api().request('/api/account/profile', send('PATCH', { timezone: 'Asia/Tokyo', timezoneAuto: false }, owner));
+    expect(await tz()).toMatchObject({ timezone: 'Asia/Tokyo', timezoneAuto: false });
+    expect((await api().request('/api/account/profile', send('PATCH', { timezone: 'Nowhere/Land' }, owner))).status).toBe(400);
+    await api().request('/api/account/profile', send('PATCH', { timezone: 'Europe/Berlin', timezoneAuto: true }, owner));
+    expect(await tz()).toMatchObject({ timezone: 'Europe/Berlin', timezoneAuto: true });
+  });
+
   it('everyone sees the AI status; only a super admin changes the policy or loads demo data', async () => {
     // The person who set up the instance operates it; take that away to see a plain owner.
     await setSuperadmin(ctx, 'ana@example.org', false);

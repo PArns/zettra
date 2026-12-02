@@ -205,7 +205,7 @@ export class Platform {
     await this.refresh();
   }
 
-  async updateTenant(tenantId: string, patch: { name?: string; policy?: PrivacyPolicy | null; budgetUsd?: number | null }) {
+  async updateTenant(tenantId: string, patch: { name?: string; policy?: PrivacyPolicy | null; budgetUsd?: number | null; timezone?: string }) {
     const t = await this.db.selectFrom('tenant').select(['settings']).where('id', '=', tenantId).executeTakeFirst();
     if (!t) return false;
     const settings = { ...(t.settings as Record<string, unknown>) };
@@ -215,7 +215,7 @@ export class Platform {
     settings.ai = ai;
     await this.db
       .updateTable('tenant')
-      .set({ settings: json(settings), ...(patch.name ? { name: patch.name } : {}) })
+      .set({ settings: json(settings), ...(patch.name ? { name: patch.name } : {}), ...(patch.timezone ? { timezone: patch.timezone } : {}) })
       .where('id', '=', tenantId)
       .execute();
     await this.refresh();

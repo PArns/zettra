@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { api, ApiError, type AdminGroup, type AdminGroups, type AdminOverview, type Feature } from '../api';
 import { formatBytes, gbOf, parseGb, usageShare } from '../lib/quota';
 import { PageHeader, PageSkeleton, useToast } from '../components/ui';
+import { TimeZoneField } from '../components/TimeZoneField';
 import { lookup, useT } from '../i18n';
 import { formatDate, formatMoney, formatNumber } from '../lib/format';
 import { intlLocale } from '../i18n';
@@ -265,6 +266,12 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
                     <option value="local_only">{t('admin.tenants.localOnly')}</option>
                     <option value="cloud_allowed">{t('admin.tenants.cloudAllowed')}</option>
                   </select>
+                  {tn.timezone && (
+                    <label className="admin-tz">
+                      <span className="faint">{t('admin.tenants.timezone')}</span>
+                      <TimeZoneField id={`tz-${tn.id}`} label={t('admin.tenants.timezone')} value={tn.timezone} onChange={(z) => tenant.mutate({ id: tn.id, patch: { timezone: z } })} />
+                    </label>
+                  )}
                 </td>
               </tr>
             );

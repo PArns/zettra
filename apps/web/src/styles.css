@@ -2130,6 +2130,10 @@ table.grid tbody tr.leaving td { animation: leave 0.22s ease-in forwards; }
 .acct-label { font-size: 13px; font-weight: 560; color: var(--ink-2); }
 .acct-control { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
 .acct-control .field { flex: 1; min-width: 0; }
+.acct-control.acct-stack { flex-direction: column; align-items: stretch; gap: 4px; }
+.acct-hint { font-size: 12px; }
+.admin-tz { display: flex; flex-direction: column; gap: 4px; margin-top: var(--s-2); font-size: 12px; }
+.admin-tz .field { min-width: 200px; }
 @media (max-width: 640px) { .acct-row { grid-template-columns: 1fr; gap: 6px; } }
 .account-dialog .auth-form .btn { justify-self: start; }
 .people-list .people-name > span:first-child { font-weight: 560; }

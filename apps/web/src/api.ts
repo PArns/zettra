@@ -407,6 +407,8 @@ export interface AdminOverview {
     budgetUsd: number | null;
     policy: 'local_only' | 'cloud_allowed' | null;
     effectivePolicy: 'local_only' | 'cloud_allowed';
+    /** The tenant's default IANA zone. */
+    timezone?: string;
   }>;
   totals: { tenants: number; costUsd: number; calls: number; storageBytes: number };
   ai: {
@@ -435,6 +437,8 @@ export interface AuthStatus {
     locale?: 'de' | 'en' | null;
     /** IANA zone due phrases are counted in; null until the browser reported it. */
     timezone?: string | null;
+    /** The zone follows the browser (default); false = fixed in the account dialog. */
+    timezoneAuto?: boolean;
     /** Set once the person finished or put aside the setup assistant. */
     onboardedAt?: string | null;
     /** The assistant step to resume at. */
@@ -716,7 +720,7 @@ export const api = {
   setup: (input: { code: string; email: string; password: string; displayName?: string }) => request<{ ok: true }>('/api/auth/setup', { method: 'POST', ...jsonBody(input) }),
   login: (email: string, password: string) => request<{ ok: true }>('/api/auth/login', { method: 'POST', ...jsonBody({ email, password }) }),
   logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST', ...jsonBody({}) }),
-  updateProfile: (patch: { displayName?: string; locale?: 'de' | 'en' | null; timezone?: string; onboardingStep?: string | null; onboarded?: boolean }) =>
+  updateProfile: (patch: { displayName?: string; locale?: 'de' | 'en' | null; timezone?: string; timezoneAuto?: boolean; onboardingStep?: string | null; onboarded?: boolean }) =>
     request<{ ok: true }>('/api/account/profile', { method: 'PATCH', ...jsonBody(patch) }),
   reminders: () => request<ReminderPrefs>('/api/account/reminders'),
   setReminders: (patch: Partial<ReminderPrefs>) => request<ReminderPrefs>('/api/account/reminders', { method: 'PUT', ...jsonBody(patch) }),

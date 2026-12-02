@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
 import { sql } from 'kysely';
+import { validTimeZone } from '@zettra/core';
 import { z } from 'zod';
 import { ClaudeClient } from '../ai/claude.js';
 import { createTenant, tenantActor } from '../bootstrap.js';
@@ -47,7 +48,7 @@ export function createAdminApi(ctx: AppContext): Hono<{ Variables: { user?: Sess
   });
 
   app.get('/overview', async (c) => {
-    const tenants = await ctx.db.selectFrom('tenant').select(['id', 'name', 'plan', 'created_at']).orderBy('created_at').execute();
+    const tenants = await ctx.db.selectFrom('tenant').select(['id', 'name', 'plan', 'created_at', 'timezone']).orderBy('created_at').execute();
     const rows = [];
     for (const t of tenants) {
       const stats = await withTenant(ctx.db, t.id, async (tx) => {
@@ -69,6 +70,7 @@ export function createAdminApi(ctx: AppContext): Hono<{ Variables: { user?: Sess
         id: t.id,
         name: t.name,
         plan: t.plan,
+        timezone: t.timezone,
         createdAt: t.created_at,
         users: stats.misc.users,
         accounts: stats.misc.accounts,
@@ -165,6 +167,8 @@ export function createAdminApi(ctx: AppContext): Hono<{ Variables: { user?: Sess
         name: z.string().min(1).max(120).optional(),
         policy: z.enum(['local_only', 'cloud_allowed']).nullable().optional(),
         budgetUsd: z.number().min(0).max(1_000_000).nullable().optional(),
+        /** The tenant's default zone (a person's own or their browser's wins). */
+        timezone: z.string().max(64).refine(validTimeZone, 'unknown time zone').optional(),
       })
       .safeParse(await c.req.json());
     if (!body.success) return c.json({ error: body.error.issues.map((i) => i.message).join('; ') }, 400);
@@ -172,6 +176,7 @@ export function createAdminApi(ctx: AppContext): Hono<{ Variables: { user?: Sess
       ...(body.data.name ? { name: body.data.name } : {}),
       ...(body.data.policy !== undefined ? { policy: body.data.policy } : {}),
       ...(body.data.budgetUsd !== undefined ? { budgetUsd: body.data.budgetUsd } : {}),
+      ...(body.data.timezone ? { timezone: body.data.timezone } : {}),
     });
     return ok ? c.json({ ok: true }) : c.json({ error: 'tenant not found' }, 404);
   });
