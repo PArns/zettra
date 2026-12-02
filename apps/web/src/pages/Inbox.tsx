@@ -15,28 +15,25 @@ import { formatDate, formatTime, relativeTime, sourceLabel, typeLabel } from '..
 import { NewNoteButton } from '../components/editor/NewNote';
 import { CaseChip } from '../components/cases';
 
-const FILTERS: Array<[string, MessageKey]> = [
-  ['document,note,email', 'inbox.filters.all'],
-  ['document', 'inbox.filters.documents'],
-  ['email', 'inbox.filters.emails'],
-  ['note', 'inbox.filters.notes'],
-];
-
 type ClassFilter = 'all' | MailClass | 'quarantined';
-const CLASS_FILTERS: Array<[ClassFilter, MessageKey]> = [
-  ['all', 'mail.filter.all'],
-  ['normal', 'mail.filter.normal'],
-  ['bulk', 'mail.filter.bulk'],
-  ['spam', 'mail.filter.spam'],
-  ['quarantined', 'mail.filter.quarantined'],
+const ALL_TYPES = 'document,note,email';
+/** One filter row: what kind of entry, and the mail classes that need a separate look. */
+const FILTERS: Array<{ key: string; type: string; cls: ClassFilter; label: MessageKey }> = [
+  { key: 'all', type: ALL_TYPES, cls: 'all', label: 'inbox.filters.all' },
+  { key: 'document', type: 'document', cls: 'all', label: 'inbox.filters.documents' },
+  { key: 'email', type: 'email', cls: 'all', label: 'inbox.filters.emails' },
+  { key: 'bulk', type: ALL_TYPES, cls: 'bulk', label: 'mail.filter.bulk' },
+  { key: 'spam', type: ALL_TYPES, cls: 'spam', label: 'mail.filter.spam' },
+  { key: 'quarantined', type: ALL_TYPES, cls: 'quarantined', label: 'mail.filter.quarantined' },
 ];
 
 export function Inbox() {
   const t = useT();
   const navigate = useNavigate();
-  const [filter, setFilter] = useState(FILTERS[0]![0]);
-  const counts = useQuery({ queryKey: ['node-counts', filter], queryFn: () => api.nodeCounts(filter) });
-  const [cls, setCls] = useState<ClassFilter>('all');
+  const [pick, setPick] = useState(FILTERS[0]!);
+  const filter = pick.type;
+  const cls = pick.cls;
+  const counts = useQuery({ queryKey: ['node-counts', ALL_TYPES], queryFn: () => api.nodeCounts(ALL_TYPES) });
   const [over, setOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const upload = useUpload();
@@ -60,7 +57,7 @@ export function Inbox() {
   const sameReceived = rows.length > 1 && new Set(rows.map((n) => relativeTime(n.created_at))).size === 1;
   return (
     <div className="page wide">
-      <PageHeader icon={InboxIcon} kicker={t('nav.workspace')} title={t('inbox.title')} lead={t('inbox.lead')} actions={<NewNoteButton />} />
+      <PageHeader icon={InboxIcon} title={t('inbox.title')} actions={<NewNoteButton />} />
 
       <div
         className={`dropzone ${over ? 'over' : ''}`}
@@ -92,16 +89,9 @@ export function Inbox() {
       </div>
 
       <div className="inbox-filters">
-        <Track className="tabs" role="tablist">
-          {FILTERS.map(([key, label]) => (
-            <button key={key} role="tab" aria-selected={filter === key} className={`tab ${filter === key ? 'active' : ''}`} onClick={() => setFilter(key)}>
-              {t(label)}
-            </button>
-          ))}
-        </Track>
         <Track className="segmented class-filter" role="group" aria-label={t('mail.filter.label')}>
-          {CLASS_FILTERS.map(([key, label]) => (
-            <ClassButton key={key} value={key} label={t(label)} count={counts.data?.[key]} on={cls === key} onPick={() => setCls(key)} />
+          {FILTERS.map((f) => (
+            <ClassButton key={f.key} value={f.cls} label={t(f.label)} count={f.cls === 'all' ? undefined : counts.data?.[f.cls]} on={pick.key === f.key} onPick={() => setPick(f)} />
           ))}
         </Track>
       </div>
@@ -112,10 +102,6 @@ export function Inbox() {
             <thead>
               <tr>
                 <th>{t('inbox.columns.title')}</th>
-                <th>{t('inbox.columns.type')}</th>
-                <th>{t('inbox.columns.date')}</th>
-                <th>{t('inbox.columns.source')}</th>
-                <th>{t('inbox.columns.status')}</th>
                 <th>{t('inbox.columns.received')}</th>
                 <th className="col-actions">
                   <span className="sr-only">{t('common.moreActions')}</span>
@@ -128,20 +114,19 @@ export function Inbox() {
                   <td>
                     <span className="cell-title">
                       <NodeIcon type={n.type} kind={n.content_kind ?? null} />
-                      <span>{n.title ?? n.original_name ?? t('common.untitled')}</span>
+                      <span title={`${typeLabel(n.type)}${n.source ? ` · ${sourceLabel(n.source)}` : ''}${n.occurred_at ? ` · ${formatDate(n.occurred_at)}` : ''}`}>{n.title ?? n.original_name ?? t('common.untitled')}</span>
+                      {/* "Fertig" and "in Arbeit" are normal: only an error needs your eye. */}
+                      {n.status === 'failed' && (
+                        <span title={n.error ?? undefined}>
+                          <StatusPill status={n.status} />
+                        </span>
+                      )}
                       <MailClassChip cls={n.mail_class} />
                       <SecurityChip security={n.security} />
                       {n.case && <CaseChip id={n.case.id} title={n.case.title} />}
                     </span>
                   </td>
-                  <td className="muted c-type">{typeLabel(n.type)}</td>
-                  <td className="muted c-date">{formatDate(n.occurred_at)}</td>
-                  <td className="muted c-source">{n.source ? sourceLabel(n.source) : '—'}</td>
-                  {/* "Fertig" is the normal case: only other states get a badge. */}
-                  <td className="c-status" title={n.error ?? undefined}>
-                    {n.status !== 'ready' && n.status !== 'quarantined' && <StatusPill status={n.status} />}
-                  </td>
-                  <td className="faint c-received" style={{ whiteSpace: 'nowrap' }} title={`${formatDate(n.created_at)} ${formatTime(new Date(n.created_at))}`}>
+                  <td className="faint c-when" style={{ whiteSpace: 'nowrap' }} title={`${formatDate(n.created_at)} ${formatTime(new Date(n.created_at))}`}>
                     {sameReceived ? `${formatDate(n.created_at)} ${formatTime(new Date(n.created_at))}` : relativeTime(n.created_at)}
                   </td>
                   <td className="col-actions">
@@ -199,9 +184,11 @@ function ClassButton({ value, label, count, on, onPick }: { value: ClassFilter; 
     <button type="button" className={`${on ? 'on' : ''} ${mailClass ? 'drop-target' : ''} ${drop.over ? 'drop-over' : ''}`} aria-pressed={on} onClick={onPick} {...drop.props}>
       {label}
       {/* The count's space is always reserved, so the filter never changes width. */}
-      <span className={`seg-count ${count ? '' : 'is-empty'}`} aria-hidden={!count}>
-        {count ?? 0}
-      </span>
+      {value !== 'all' && (
+        <span className={`seg-count ${count ? '' : 'is-empty'}`} aria-hidden={!count}>
+          {count ?? 0}
+        </span>
+      )}
     </button>
   );
 }

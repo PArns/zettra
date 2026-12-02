@@ -3,6 +3,7 @@ import type { Actor, AppContext } from '../context.js';
 import { compareImportantMails, mailImportance, relativeDeadline, type MailReason } from '@zettra/core';
 import { json, withTenant } from '../db/db.js';
 import { inDomainSql } from './domains.js';
+import { reviewCounts } from './nodes.js';
 
 /** Everything the Zia start page needs in one round trip. */
 export async function dashboard(ctx: AppContext, actor: Actor) {
@@ -14,9 +15,7 @@ export async function dashboard(ctx: AppContext, actor: Actor) {
     const status = await sql<{ status: string; count: number }>`
       select status, count(*)::int as count from node
       where deleted_at is null and type not in ('topic','tag','person') group by status`.execute(tx);
-    const review = await sql<{ count: number }>`
-      select ((select count(*) from edge where review = 'unreviewed' and origin in ('model','heuristic'))
-            + (select count(*) from node_field where review = 'unreviewed'))::int as count`.execute(tx);
+    const review = await reviewCounts(tx);
 
     const recent = await tx
       .selectFrom('node')
@@ -56,7 +55,7 @@ export async function dashboard(ctx: AppContext, actor: Actor) {
       userName: user?.display_name ?? '',
       counts: Object.fromEntries(counts.rows.map((r) => [r.type, r.count])),
       status: Object.fromEntries(status.rows.map((r) => [r.status, r.count])),
-      reviewPending: review.rows[0]?.count ?? 0,
+      reviewPending: review.edges + review.fields,
       recent,
       deadlines: deadlines.rows,
       topics: topics.rows,
@@ -202,7 +201,7 @@ export async function importantMails(ctx: AppContext, actor: Actor, domainId?: s
 }
 
 /** Marks a node seen / done for this user only (null-able toggles); false if the node is not visible. */
-export async function setNodeState(ctx: AppContext, actor: Actor, nodeId: string, patch: { seen?: boolean; done?: boolean }): Promise<boolean> {
+export async function setNodeState(ctx: AppContext, actor: Actor, nodeId: string, patch: { seen?: boolean; done?: boolean; pinned?: boolean }): Promise<boolean> {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const node = await tx.selectFrom('node').select('id').where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst();
     if (!node) return false;
@@ -210,13 +209,14 @@ export async function setNodeState(ctx: AppContext, actor: Actor, nodeId: string
     const set = {
       ...(patch.seen !== undefined ? { seen_at: patch.seen ? now : null } : {}),
       ...(patch.done !== undefined ? { done_at: patch.done ? now : null } : {}),
+      ...(patch.pinned !== undefined ? { pinned_at: patch.pinned ? now : null } : {}),
       // Done implies seen.
       ...(patch.done ? { seen_at: now } : {}),
       updated_at: now,
     };
     await tx
       .insertInto('node_user_state')
-      .values({ tenant_id: actor.tenantId, user_id: actor.userId, node_id: nodeId, seen_at: null, done_at: null, ...set })
+      .values({ tenant_id: actor.tenantId, user_id: actor.userId, node_id: nodeId, seen_at: null, done_at: null, pinned_at: null, ...set })
       .onConflict((oc) => oc.columns(['user_id', 'node_id']).doUpdateSet(set))
       .execute();
     return true;

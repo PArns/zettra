@@ -1,11 +1,12 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ArrowRight, Link2, Search } from 'lucide-react';
+import { ArrowRight, Link2, NotebookPen, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, type SearchMeta } from '../api';
 import { useT } from '../i18n';
 import { fieldLabel, fieldValue, formatDate, typeLabel } from '../lib/format';
 import { useDomain } from './domain';
+import { useNewNote } from './editor/NewNote';
 import { ResultRow } from './ResultRow';
 import { Portal, StatusPill } from './ui';
 import { Thumb } from './Thumb';
@@ -34,6 +35,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const previewRef = useRef<HTMLDivElement>(null);
   const dq = useDebounced(q.trim(), 140);
   const { domain } = useDomain();
+  const newNote = useNewNote();
 
   const suggest = useQuery({ queryKey: ['suggest', dq], queryFn: () => api.suggest(dq), enabled: dq.length > 0, placeholderData: keepPreviousData });
   const search = useQuery({ queryKey: ['search', dq, domain], queryFn: () => api.search(dq, undefined, domain), enabled: dq.length > 1, placeholderData: keepPreviousData });
@@ -93,6 +95,8 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const go = (item?: Item) => {
     if (item) navigate(item.type === 'supertag' ? `/types/${item.id}` : `/n/${item.id}`);
     else if (q.trim()) navigate(`/search?q=${encodeURIComponent(q.trim())}`);
+    // Empty query: the one action offered is a new note.
+    else newNote.create();
     onClose();
   };
 
@@ -155,7 +159,16 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
                   <div className="row-title">{t('palette.allResults', { q: q.trim() })}</div>
                 </div>
               )}
-              {!q.trim() && <div className="empty">{t('palette.empty')}</div>}
+              {!q.trim() && (
+                <>
+                  <div className="row all-results selected" onClick={() => go()}>
+                    <NotebookPen />
+                    <div className="row-title">{t('notes.new')}</div>
+                    <span className="kbd">↵</span>
+                  </div>
+                  <div className="empty">{t('palette.empty')}</div>
+                </>
+              )}
             </div>
             {focused && (
               <aside className="palette-preview" ref={previewRef} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && go(focused)} aria-label={t('palette.preview')}>

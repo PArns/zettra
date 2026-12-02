@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pageMentions, pageText, type PageDoc } from './page.js';
+import { pageMentions, pageText, pageTodos, type PageDoc } from './page.js';
 
 const doc: PageDoc = {
   type: 'doc',
@@ -20,5 +20,27 @@ describe('pages', () => {
   it('lists mentioned node ids once', () => {
     expect(pageMentions(doc)).toEqual(['a1', 'b2']);
     expect(pageMentions({ type: 'doc' })).toEqual([]);
+  });
+});
+
+describe('pageTodos', () => {
+  const item = (text: string, checked: boolean, nested?: unknown) => ({
+    type: 'taskItem',
+    attrs: { checked },
+    content: [{ type: 'paragraph', content: [{ type: 'text', text }] }, ...(nested ? [nested] : [])],
+  });
+  it('lists each to-do once with its checkbox; nested items are their own', () => {
+    const doc = {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'Kein To-do' }] },
+        { type: 'taskList', content: [item('Reifen bestellen', false, { type: 'taskList', content: [item('Termin machen', true)] }), item('Rückruf Werkstatt', true), item('reifen bestellen', true)] },
+      ],
+    };
+    expect(pageTodos(doc)).toEqual([
+      { text: 'Reifen bestellen', checked: false },
+      { text: 'Termin machen', checked: true },
+      { text: 'Rückruf Werkstatt', checked: true },
+    ]);
   });
 });

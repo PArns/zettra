@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Brain, Briefcase, Mic, Plus, StickyNote, Upload, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, Brain, Briefcase, Mic, NotebookPen, Plus, StickyNote, Upload, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { NewCaseDialog } from './cases';
+import { useNewNote } from './editor/NewNote';
+import { pageApi } from './editor/pageApi';
 import { StatusPill, useToast } from './ui';
 
 type Mode = 'closed' | 'menu' | 'note' | 'remember' | 'upload';
@@ -27,18 +29,20 @@ export function Fab() {
   const [newCase, setNewCase] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+  const newNote = useNewNote();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && mode !== 'closed') setMode('closed');
-      else if (e.key === 'n' && !e.metaKey && !e.ctrlKey && !e.altKey && mode === 'closed' && !busyElsewhere(e)) {
+      else if (e.key === 'n' && !e.metaKey && !e.ctrlKey && !e.altKey && mode === 'closed' && !busyElsewhere(e) && !newNote.busy) {
+        // "n" starts a real note in the editor.
         e.preventDefault();
-        setMode('note');
+        newNote.create();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mode]);
+  }, [mode, newNote]);
 
   useEffect(() => {
     if (mode === 'closed') return;
@@ -55,11 +59,22 @@ export function Fab() {
         <div className="fab-sheet" role="dialog" aria-label={t('fab.label')}>
           {mode === 'menu' && (
             <div className="fab-menu" role="menu">
-              <FabItem i={0} icon={StickyNote} label={t('fab.note')} desc={t('fab.noteDesc')} kbd="n" onClick={() => setMode('note')} />
-              <FabItem i={1} icon={Upload} label={t('fab.upload')} desc={t('fab.uploadDesc')} onClick={() => setMode('upload')} />
+              <FabItem
+                i={0}
+                icon={NotebookPen}
+                label={t('fab.newNote')}
+                desc={t('fab.newNoteDesc')}
+                kbd="n"
+                onClick={() => {
+                  setMode('closed');
+                  newNote.create();
+                }}
+              />
+              <FabItem i={1} icon={StickyNote} label={t('fab.note')} desc={t('fab.noteDesc')} onClick={() => setMode('note')} />
+              <FabItem i={2} icon={Upload} label={t('fab.upload')} desc={t('fab.uploadDesc')} onClick={() => setMode('upload')} />
               {/* The recording entry: a red dot and a live timer can go in `.fab-item-aside`. */}
               <FabItem
-                i={2}
+                i={3}
                 icon={Mic}
                 label={t('fab.meeting')}
                 desc={t('fab.meetingDesc')}
@@ -69,7 +84,7 @@ export function Fab() {
                 }}
               />
               <FabItem
-                i={3}
+                i={4}
                 icon={Briefcase}
                 label={t('fab.case')}
                 desc={t('fab.caseDesc')}
@@ -78,7 +93,7 @@ export function Fab() {
                   setNewCase(true);
                 }}
               />
-              <FabItem i={4} icon={Brain} label={t('fab.remember')} desc={t('fab.rememberDesc')} onClick={() => setMode('remember')} />
+              <FabItem i={5} icon={Brain} label={t('fab.remember')} desc={t('fab.rememberDesc')} onClick={() => setMode('remember')} />
             </div>
           )}
           {mode === 'note' && <QuickNote onBack={() => setMode('menu')} onDone={() => setMode('closed')} />}
@@ -137,9 +152,24 @@ function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void 
   const save = useMutation({
     mutationFn: () => api.note(text),
     onSuccess: (r) => {
-      toast(t('fab.noteSaved'), { label: t('fab.openItem'), run: () => navigate(`/n/${r.nodeId}`) });
+      // The same text again is not a second note: say so and offer the existing one.
+      toast(r.duplicate ? t('fab.noteDuplicate') : t('fab.noteSaved'), { label: t('fab.openItem'), run: () => navigate(`/n/${r.nodeId}`) });
       void qc.invalidateQueries();
       onDone();
+    },
+    onError: (e) => toast(t('common.error', { message: (e as Error).message })),
+  });
+  // What was typed so far moves into a real note, opened in the editor.
+  const toEditor = useMutation({
+    mutationFn: () =>
+      pageApi.createNote(undefined, {
+        type: 'doc',
+        content: text.split(/\n{2,}/).map((p) => ({ type: 'paragraph', content: p.trim() ? [{ type: 'text', text: p.trim() }] : [] })),
+      }),
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: ['notes'] });
+      onDone();
+      navigate(`/n/${r.nodeId}`);
     },
     onError: (e) => toast(t('common.error', { message: (e as Error).message })),
   });
@@ -169,7 +199,10 @@ function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void 
         }}
       />
       <div className="fab-foot">
-        <span className="faint">{t('fab.saveHint')}</span>
+        <span className="faint key-hint">{t('fab.saveHint')}</span>
+        <button type="button" className="btn ghost" disabled={toEditor.isPending} onClick={() => toEditor.mutate()}>
+          {t('fab.openEditor')}
+        </button>
         <button type="submit" className="btn primary" disabled={!text.trim() || save.isPending}>
           {t('fab.save')}
         </button>
@@ -220,7 +253,7 @@ function QuickRemember({ onBack, onDone }: { onBack: () => void; onDone: () => v
         }}
       />
       <div className="fab-foot">
-        <span className="faint">{t('fab.saveHint')}</span>
+        <span className="faint key-hint">{t('fab.saveHint')}</span>
         <button type="submit" className="btn primary" disabled={!text.trim() || save.isPending}>
           {t('fab.save')}
         </button>

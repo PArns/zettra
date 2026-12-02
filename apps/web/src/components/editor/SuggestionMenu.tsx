@@ -76,7 +76,16 @@ export function menuRender<I>(toItem: (i: I) => MenuItem, empty: () => string): 
     return {
       onStart: (p) => {
         renderer = new ReactRenderer(SuggestionList, { props: props(p), editor: p.editor });
-        unmount = p.mount(renderer.element as HTMLElement);
+        const el = renderer.element as HTMLElement;
+        // Fixed and kept inside the viewport (8 px margin): the menu can never widen a 390 px phone page.
+        Object.assign(el.style, { position: 'fixed', top: '0', left: '0', width: 'max-content', maxWidth: 'calc(100vw - 16px)', visibility: 'hidden', zIndex: '60' });
+        unmount = p.mount(el, {
+          onPosition: ({ x, y, strategy }) => {
+            const [vx, vy] = strategy === 'absolute' ? [x - window.scrollX, y - window.scrollY] : [x, y];
+            const left = Math.max(8, Math.min(vx, document.documentElement.clientWidth - el.offsetWidth - 8));
+            Object.assign(el.style, { left: `${left}px`, top: `${vy}px`, visibility: '' });
+          },
+        });
       },
       onUpdate: (p) => renderer?.updateProps(props(p)),
       onKeyDown: ({ event }: SuggestionKeyDownProps) => {

@@ -6,6 +6,9 @@ import { suggestSupertags } from '../services/supertags.js';
 
 type Origin = 'model' | 'heuristic';
 
+/** Letter-head facts that make no sense on a note the user wrote. */
+const NOT_FOR_NOTES = new Set(['issuer', 'sender', 'recipient']);
+
 interface FieldProposal {
   identity: string;
   slot: string;
@@ -62,12 +65,14 @@ export async function applyEnrichment(
         hints.fallbackTitle ??
         e.title ??
         node.title;
+  // A note's first sentence is its title, without the full stop.
+  const cleanTitle = node.type === 'note' && props.titleSource !== 'user' ? title?.replace(/(?<!\.)\.$/, '') ?? null : title;
   const summary = props.summarySource === 'user' ? node.summary : (e.summary ?? node.summary);
   const date = hints.occurredAt ?? (isIsoDate(e.documentDate ?? undefined) ? e.documentDate! : undefined);
   await tx
     .updateTable('node')
     .set({
-      title,
+      title: cleanTitle,
       summary,
       lang: e.language,
       ...(props.dateSource !== 'user' && date ? { occurred_at: date } : {}),
@@ -85,6 +90,8 @@ export async function applyEnrichment(
     proposals.push({ identity: fieldIdentity('document_date', { date: e.documentDate! }), slot: 'document_date', key: 'document_date', valueDate: e.documentDate!, confidence: 0.7 });
   }
   for (const f of e.fields) {
+    // The user wrote a note themselves: there is no issuer or sender to extract from it.
+    if (node.type === 'note' && NOT_FOR_NOTES.has(f.key)) continue;
     const hasText = f.valueText !== undefined && f.valueText !== '';
     const hasNum = f.valueNum !== undefined && Number.isFinite(f.valueNum);
     const hasDate = isIsoDate(f.valueDate);

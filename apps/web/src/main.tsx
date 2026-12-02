@@ -23,6 +23,7 @@ import { Connections } from './pages/Connections';
 import { AdminPage } from './pages/AdminPage';
 import { MemoryPage } from './pages/MemoryPage';
 import { NodePage } from './pages/NodePage';
+import { NotesPage } from './pages/NotesPage';
 import { MeetingPage, NewMeetingPage } from './pages/MeetingPage';
 import { Review } from './pages/Review';
 import { SearchPage } from './pages/SearchPage';
@@ -82,6 +83,7 @@ createRoot(document.getElementById('root')!).render(
             <Routes>
               <Route path="/" element={<Dashboard />} />
               <Route path="/inbox" element={<Inbox />} />
+              <Route path="/notes" element={<NotesPage />} />
               <Route path="/review" element={<Review />} />
               <Route path="/search" element={<SearchPage />} />
               <Route path="/n/:id" element={<NodePage />} />

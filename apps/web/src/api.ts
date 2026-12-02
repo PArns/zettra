@@ -242,6 +242,16 @@ export interface ImportantMail {
 }
 
 /** The person's card arrangement on the Zia page; null = the default. */
+/** A row of the notes page or "Zuletzt bearbeitet". */
+export interface RecentItem {
+  id: string;
+  type: string;
+  title: string | null;
+  excerpt: string | null;
+  editedAt: string;
+  pinned: boolean;
+}
+
 export interface DashboardLayout {
   order: string[];
   hidden: string[];
@@ -253,8 +263,10 @@ export interface AskResult {
   intent: string;
   answer: string;
   citations: Array<{ n: number; nodeId: string; title: string; chunkId?: string; quote?: string }>;
-  mode: 'facts' | 'llm' | 'extractive' | 'none';
+  mode: 'facts' | 'llm' | 'extractive' | 'none' | 'memory';
   model?: string;
+  /** Without a model: the best matches as cards (amounts and dates from typed fields). */
+  results?: Array<{ nodeId: string; type: string; title: string; date: string | null; amount: number | null; due: string | null }>;
   /** Memories the answer used, and new ones Zia noted (unconfirmed) while answering. */
   memories?: Array<Pick<Memory, 'id' | 'text' | 'kind'>>;
   noted?: Array<Pick<Memory, 'id' | 'text' | 'kind'>>;
@@ -590,7 +602,9 @@ export const api = {
   updateTask: (id: string, patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number; due?: string | null }) =>
     request<{ ok: true }>(`/api/tasks/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
   createTask: (input: { title: string; due?: string; forNode?: string }) => request<{ id: string }>('/api/tasks', { method: 'POST', ...jsonBody(input) }),
-  setNodeState: (id: string, patch: { seen?: boolean; done?: boolean }) => request<{ ok: true }>(`/api/nodes/${id}/state`, { method: 'PUT', ...jsonBody(patch) }),
+  notes: (domain?: string) => request<RecentItem[]>(`/api/notes${domain && domain !== 'all' ? `?domain=${encodeURIComponent(domain)}` : ''}`),
+  recent: (domain?: string) => request<RecentItem[]>(`/api/recent${domain && domain !== 'all' ? `?domain=${encodeURIComponent(domain)}` : ''}`),
+  setNodeState: (id: string, patch: { seen?: boolean; done?: boolean; pinned?: boolean }) => request<{ ok: true }>(`/api/nodes/${id}/state`, { method: 'PUT', ...jsonBody(patch) }),
   dashboardLayout: () => request<{ layout: DashboardLayout | null }>('/api/dashboard/layout'),
   saveDashboardLayout: (layout: DashboardLayout | null) => request<{ layout: DashboardLayout | null }>('/api/dashboard/layout', { method: 'PUT', ...jsonBody({ layout }) }),
   cancellation: (id: string) => request<{ letter: string }>(`/api/nodes/${id}/cancellation`),
