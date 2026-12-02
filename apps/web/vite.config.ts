@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
+import { themeMedia } from './src/lib/themeMedia';
 
 /**
  * Writes dist/sw.js from ./sw.js with this build's version and the shell's hashed assets (what
@@ -27,6 +28,8 @@ function serviceWorker(): Plugin {
 
 export default defineConfig({
   plugins: [react(), serviceWorker()],
+  // `@media (prefers-color-scheme)` blocks also answer to the theme switch (<html data-theme>).
+  css: { postcss: { plugins: [themeMedia()] } },
   build: {
     // lightningcss folds `backdrop-filter` + `-webkit-backdrop-filter` into the prefixed form only,
     // so Chrome got no blur; esbuild keeps both declarations. `pnpm run check:css` guards it.

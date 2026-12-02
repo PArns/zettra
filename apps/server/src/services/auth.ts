@@ -47,6 +47,8 @@ export interface SessionUser {
   timezone: string | null;
   /** The zone follows the browser (the app reports it); false = fixed by the person. */
   timezoneAuto: boolean;
+  /** The person's look (null = never chosen; the browser's choice stays). */
+  theme: 'dark' | 'light' | 'system' | null;
   /** When the person finished or put aside the setup assistant (null = show it). */
   onboardedAt: Date | null;
   /** The assistant step to resume at (null once finished). */
@@ -194,7 +196,7 @@ export async function sessionUser(ctx: AppContext, token: string | undefined): P
     return undefined;
   }
   const user = await withTenant(ctx.db, asSystem(s.tenant_id), async (tx) => {
-    const u = await tx.selectFrom('app_user').select(['id', 'email', 'display_name', 'role', 'locale', 'timezone', 'timezone_auto', 'onboarded_at', 'onboarding_step']).where('id', '=', s.user_id).executeTakeFirst();
+    const u = await tx.selectFrom('app_user').select(['id', 'email', 'display_name', 'role', 'locale', 'timezone', 'timezone_auto', 'theme', 'onboarded_at', 'onboarding_step']).where('id', '=', s.user_id).executeTakeFirst();
     const space = await tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirst();
     return u && space ? { u, spaceId: space.id } : undefined;
   });
@@ -216,6 +218,7 @@ export async function sessionUser(ctx: AppContext, token: string | undefined): P
     locale: user.u.locale === 'de' || user.u.locale === 'en' ? user.u.locale : null,
     timezone: user.u.timezone,
     timezoneAuto: user.u.timezone_auto,
+    theme: user.u.theme === 'dark' || user.u.theme === 'light' || user.u.theme === 'system' ? user.u.theme : null,
     onboardedAt: user.u.onboarded_at,
     onboardingStep: user.u.onboarding_step,
   };
@@ -377,7 +380,7 @@ export async function setSuperadmin(ctx: AppContext, email: string, on: boolean)
 export async function updateProfile(
   ctx: AppContext,
   actor: Actor,
-  patch: { displayName?: string; locale?: 'de' | 'en' | null; timezone?: string; timezoneAuto?: boolean; onboardingStep?: string | null; onboarded?: boolean },
+  patch: { displayName?: string; locale?: 'de' | 'en' | null; timezone?: string; timezoneAuto?: boolean; theme?: 'dark' | 'light' | 'system'; onboardingStep?: string | null; onboarded?: boolean },
 ): Promise<void> {
   await withTenant(ctx.db, actor, (tx) =>
     tx
@@ -387,6 +390,7 @@ export async function updateProfile(
         ...(patch.locale !== undefined ? { locale: patch.locale } : {}),
         ...(patch.timezone !== undefined ? { timezone: patch.timezone } : {}),
         ...(patch.timezoneAuto !== undefined ? { timezone_auto: patch.timezoneAuto } : {}),
+        ...(patch.theme !== undefined ? { theme: patch.theme } : {}),
         ...(patch.onboardingStep !== undefined ? { onboarding_step: patch.onboardingStep } : {}),
         ...(patch.onboarded !== undefined ? { onboarded_at: patch.onboarded ? new Date() : null } : {}),
       })

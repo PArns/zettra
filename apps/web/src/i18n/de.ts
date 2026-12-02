@@ -95,6 +95,10 @@ export const de = {
     ok: 'OK',
     error: 'Fehler: {message}',
     language: 'Sprache',
+    theme: 'Darstellung',
+    themeDark: 'Dunkel',
+    themeLight: 'Hell',
+    themeSystem: 'System',
     quote: '„{text}“',
   },
   brand: {
@@ -351,6 +355,9 @@ export const de = {
       shortcuts: 'Tastenkürzel',
       setup: 'Einrichtungsassistent',
       account: 'Konto & Profil',
+      themeDark: 'Darstellung: Dunkel',
+      themeLight: 'Darstellung: Hell',
+      themeSystem: 'Darstellung: wie das System',
     },
   },
   zia: {

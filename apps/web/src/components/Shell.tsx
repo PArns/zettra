@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   ShieldOff,
   Sparkles,
+  SunMoon,
   WandSparkles,
   TrendingUp,
   X,
@@ -40,7 +41,7 @@ import { useDropActions } from './drop';
 import { Fab } from './Fab';
 import { Onboarding } from './Onboarding';
 import { SetupAssistantHost, openSetupAssistant } from './onboarding/SetupAssistant';
-import { Ambient, Brand, LanguageSwitch, useDismiss, useLayer, useMenuKeys, useToast } from './ui';
+import { Ambient, Brand, LanguageSwitch, ThemeSwitch, useDismiss, useLayer, useMenuKeys, useToast } from './ui';
 import { ShortcutsHost, useHotkeyRoot, useHotkeys } from './Hotkeys';
 import { AccountRow } from './AuthGate';
 import { useUpload } from './useUpload';
@@ -354,13 +355,21 @@ export function Shell({ children }: { children: ReactNode }) {
         </nav>
 
         <AccountRow />
-        {/* Signed in, the language lives in the account dialog; without login it stays here. */}
+        {/* Signed in, language and theme live in the account dialog; without login they stay here. */}
         {!auth.data?.user && (
           <div className="sb-foot">
             <span className="sb-foot-label">
               <Globe /> {t('common.language')}
             </span>
             <LanguageSwitch />
+          </div>
+        )}
+        {!auth.data?.user && (
+          <div className="sb-foot">
+            <span className="sb-foot-label">
+              <SunMoon /> {t('common.theme')}
+            </span>
+            <ThemeSwitch />
           </div>
         )}
       </aside>

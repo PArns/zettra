@@ -68,6 +68,8 @@ export interface AppUserTable {
   timezone: string | null;
   /** Follow the browser's zone (migration 0025). */
   timezone_auto: Generated<boolean>;
+  /** dark | light | system; null = never chosen (migration 0030). */
+  theme: string | null;
   dashboard: JsonNullable;
   onboarded_at: Timestamp | null;
   onboarding_step: string | null;

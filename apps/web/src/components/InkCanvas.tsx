@@ -2,6 +2,7 @@ import { Eraser, MousePointer2, PenLine } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useT } from '../i18n';
 import { Track } from './ui';
+import { isDark, useTheme } from '../lib/theme';
 import { simplifyStroke, strokeHit, widthFor, type InkPoint, type StrokePayload } from '../lib/meeting';
 
 /** Page units: strokes are stored resolution-independent on a 1000 × 1400 sheet. */
@@ -17,7 +18,7 @@ export interface InkStroke {
 }
 
 /** The default (navy) ink turns light on a dark sheet, so it stays readable; stored colours stay as drawn. */
-const shown = (color: string) => (color === COLORS[0] && window.matchMedia?.('(prefers-color-scheme: dark)').matches ? '#e2e8f0' : color);
+const shown = (color: string) => (color === COLORS[0] && isDark() ? '#e2e8f0' : color);
 
 function drawStroke(g: CanvasRenderingContext2D, s: StrokePayload, scale: number, halo: boolean) {
   const pts = s.points;
@@ -77,6 +78,7 @@ export function InkCanvas({
   label?: string;
 }) {
   const t = useT();
+  const { dark } = useTheme(); // repaint the default ink when the theme flips
   const canvas = useRef<HTMLCanvasElement>(null);
   const [tool, setTool] = useState<Tool>('pen');
   const [color, setColor] = useState<string>(COLORS[0]);
@@ -105,7 +107,7 @@ export function InkCanvas({
     g.clearRect(0, 0, el.width, el.height);
     for (const s of strokes) if (!erased.current.has(s.id)) drawStroke(g, s.payload, scale, highlight.has(s.id));
     if (live.current) drawStroke(g, { points: live.current.points, color, width }, scale, false);
-  }, [strokes, highlight, size, color, width, sheetHeight]);
+  }, [strokes, highlight, size, color, width, sheetHeight, dark]);
   useEffect(redraw, [redraw]);
 
   const toPage = (e: React.PointerEvent | PointerEvent): [number, number] => {

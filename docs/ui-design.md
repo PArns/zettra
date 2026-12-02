@@ -12,6 +12,32 @@ blue light. It is meant to feel clean and cool:
 All tokens live in `apps/web/src/styles.css` as oklch values on `:root`, with dark values under
 `prefers-color-scheme: dark`.
 
+## Theme: dark by default
+
+**Dark is the default.** The person can switch it under "Darstellung: Dunkel · Hell · System".
+- **Where:** in the account dialog; without login, in the sidebar foot next to the language. The
+  command palette also has "Darstellung: Dunkel / Hell / wie das System" (dunkel, hell, design).
+- **What it sets:** `<html data-theme="dark|light|system">`.
+- **Saved:** per browser in `localStorage['zettra.theme']`, and per person
+  (`PATCH /api/account/profile {theme}`, `app_user.theme`, migration 0030). The browser's value
+  paints first; the account's value takes over once signed in.
+- **No flash:** `public/theme.js` is a small synchronous script in `<head>` (the CSP forbids inline
+  scripts). It sets `data-theme`, `color-scheme` and the `theme-color` metas before the CSS loads.
+  `index.html` ships `data-theme="dark"` as the fallback.
+- **CSS is written once:** write dark overrides as plain `@media (prefers-color-scheme: dark)`
+  blocks. The PostCSS plugin `src/lib/themeMedia.ts` (wired in `vite.config.ts`) turns each block
+  into:
+  - the same rules for `[data-theme="dark"]`, without the media condition;
+  - the original media block, limited to `[data-theme="system"]`.
+
+  The scope sits in `:where()`, so specificity and the cascade stay as written. Combined queries
+  (`(min-width: 701px) and (prefers-color-scheme: dark)`) keep their other conditions, and
+  `prefers-color-scheme: light` blocks map to `[data-theme="light"]`.
+- **JS:** never ask `matchMedia('(prefers-color-scheme: dark)')`. Use `isDark()` or `useTheme()`
+  from `src/lib/theme.ts`; they resolve "system" and re-render on a switch or an OS change.
+- **Not app-themed:** the offline page (`public/offline.html`) is always dark, because it has no
+  script to read the choice.
+
 ## Principles
 
 - **One focal point per page:**
@@ -293,8 +319,9 @@ The **link picker** ("Verknüpfen …", "Eintrag hinzufügen …") follows the q
 ## Account
 
 The account dialog has four sections:
-- **Profil:** name and language (Automatisch, Deutsch, English). The language is saved per user
-  (`PATCH /api/account/profile {locale}`) and applied on sign-in from `user.locale`.
+- **Profil:** name, language (Automatisch, Deutsch, English) and Darstellung (Dunkel, Hell,
+  System). Both are saved per user (`PATCH /api/account/profile {locale}` / `{theme}`) and applied
+  on sign-in from `user.locale` / `user.theme`.
 - **Erinnerungen:** reminder horizon and daily summary (see "Setup assistant").
 - **Sicherheit:** password.
 - **Personen:** owners only. "(du)" sits inline after your name. The invite form offers the
@@ -547,8 +574,8 @@ favicon in `index.html` is the same drawing). The wordmark is "Zettra" in Geist 
 
 ## Installed app (PWA)
 
-- `public/manifest.webmanifest`: standalone window, light theme colour (the `theme-color` metas in
-  `index.html` follow light/dark), icons from the logo (`scripts/make-icons.mjs`: any, maskable,
+- `public/manifest.webmanifest`: standalone window, dark theme and background colour (`#0b1424`;
+  `public/theme.js` sets the `theme-color` metas in `index.html` to the chosen theme), icons from the logo (`scripts/make-icons.mjs`: any, maskable,
   monochrome, Apple touch icon), screenshots for Chrome's install sheet, shortcuts (Neue Notiz →
   `/?action=new-note`, Suche, Briefkasten, Hochladen → `/?action=upload`).
 - Share sheet and "open with" files arrive in the quick note of the "+" (`/?action=share`; the
