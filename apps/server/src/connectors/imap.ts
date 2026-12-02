@@ -2,6 +2,7 @@ import { ImapFlow } from 'imapflow';
 import type { Actor, AppContext } from '../context.js';
 import { withTenant } from '../db/db.js';
 import { ingest } from '../services/ingest.js';
+import { quotaError } from '../services/quota.js';
 import { imapConfig, saveSyncState, type AccountRow } from './accounts.js';
 
 interface FolderCursor {
@@ -13,6 +14,8 @@ export interface ImapSyncResult {
   imported: number;
   skipped: number;
   folders: Record<string, { imported: number; lastUid: number }>;
+  /** Set when the owner's storage or document limit stopped the import (a warning, not an error). */
+  quotaBlocked?: 'bytes' | 'docs';
 }
 
 /**
@@ -41,6 +44,7 @@ export async function syncImap(ctx: AppContext, actor: Actor, account: AccountRo
   await client.connect();
   try {
     for (const folder of cfg.folders) {
+      if (result.quotaBlocked) break;
       const lock = await client.getMailboxLock(folder);
       try {
         const box = client.mailbox;
@@ -72,15 +76,23 @@ export async function syncImap(ctx: AppContext, actor: Actor, account: AccountRo
           if (known) {
             result.skipped++;
           } else {
-            await ingest(ctx, actor, {
-              bytes: new Uint8Array(msg.source),
-              filename: `${(msg.envelope?.subject ?? 'mail').slice(0, 80).replace(/[\\/:*?"<>|]/g, '_')}.eml`,
-              mime: 'message/rfc822',
-              source: `imap:${account.id}`,
-              ...(messageId ? { sourceRef: messageId } : {}),
-              type: 'email',
-              props: { accountId: account.id, folder },
-            });
+            try {
+              await ingest(ctx, actor, {
+                bytes: new Uint8Array(msg.source),
+                filename: `${(msg.envelope?.subject ?? 'mail').slice(0, 80).replace(/[\\/:*?"<>|]/g, '_')}.eml`,
+                mime: 'message/rfc822',
+                source: `imap:${account.id}`,
+                ...(messageId ? { sourceRef: messageId } : {}),
+                type: 'email',
+                props: { accountId: account.id, folder },
+              });
+            } catch (err) {
+              const q = quotaError(err);
+              if (!q) throw err;
+              // Limit reached: stop here without moving the cursor, so these mails come in once there is room.
+              result.quotaBlocked = q.limit;
+              break;
+            }
             result.imported++;
             imported++;
           }
@@ -95,7 +107,7 @@ export async function syncImap(ctx: AppContext, actor: Actor, account: AccountRo
     }
   } finally {
     await client.logout().catch(() => {});
-    await saveSyncState(ctx, actor, account.id, { ...cursor, folders, stats: { lastImported: result.imported, lastSkipped: result.skipped } }, null);
+    await saveSyncState(ctx, actor, account.id, { ...cursor, folders, stats: { lastImported: result.imported, lastSkipped: result.skipped, ...(result.quotaBlocked ? { quotaBlocked: result.quotaBlocked } : {}) } }, null);
   }
   return result;
 }

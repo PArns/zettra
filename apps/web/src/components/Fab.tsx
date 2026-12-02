@@ -11,6 +11,7 @@ import { CaptureList, useCaptureFiles } from './NoteFiles';
 import { useNewNote } from './editor/NewNote';
 import { pageApi } from './editor/pageApi';
 import { StatusPill, useToast } from './ui';
+import { useErrorToast, useFeature } from './useMe';
 
 type Mode = 'closed' | 'menu' | 'note' | 'remember' | 'upload';
 
@@ -33,6 +34,9 @@ export function Fab() {
   const ref = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const newNote = useNewNote();
+  const meetings = useFeature('meetings');
+  const cases = useFeature('cases');
+  const memory = useFeature('memory');
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -76,7 +80,7 @@ export function Fab() {
               <FabItem i={1} icon={StickyNote} label={t('fab.note')} desc={t('fab.noteDesc')} onClick={() => setMode('note')} />
               <FabItem i={2} icon={Upload} label={t('fab.upload')} desc={t('fab.uploadDesc')} onClick={() => setMode('upload')} />
               {/* The recording entry: a red dot and a live timer can go in `.fab-item-aside`. */}
-              <FabItem
+              {meetings && <FabItem
                 i={3}
                 icon={Mic}
                 label={t('fab.meeting')}
@@ -85,8 +89,8 @@ export function Fab() {
                   setMode('closed');
                   navigate('/meeting/new');
                 }}
-              />
-              <FabItem
+              />}
+              {cases && <FabItem
                 i={4}
                 icon={Briefcase}
                 label={t('fab.case')}
@@ -95,8 +99,8 @@ export function Fab() {
                   setMode('closed');
                   setNewCase(true);
                 }}
-              />
-              <FabItem i={5} icon={Brain} label={t('fab.remember')} desc={t('fab.rememberDesc')} onClick={() => setMode('remember')} />
+              />}
+              {memory && <FabItem i={5} icon={Brain} label={t('fab.remember')} desc={t('fab.rememberDesc')} onClick={() => setMode('remember')} />}
             </div>
           )}
           {mode === 'note' && <QuickNote onBack={() => setMode('menu')} onDone={() => setMode('closed')} />}
@@ -152,6 +156,7 @@ function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void 
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [text, setText] = useState('');
+  const fail = useErrorToast();
   const files = useCaptureFiles();
   const pickFile = useRef<HTMLInputElement>(null);
   const pickPhoto = useRef<HTMLInputElement>(null);
@@ -176,7 +181,7 @@ function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void 
       void qc.invalidateQueries();
       onDone();
     },
-    onError: (e) => toast(t('common.error', { message: (e as Error).message })),
+    onError: (e) => fail(e),
   });
   // What was typed so far (and the files) moves into a real note, opened in the editor.
   const toEditor = useMutation({
@@ -194,7 +199,7 @@ function QuickNote({ onBack, onDone }: { onBack: () => void; onDone: () => void 
       onDone();
       navigate(`/n/${r.nodeId}`);
     },
-    onError: (e) => toast(t('common.error', { message: (e as Error).message })),
+    onError: (e) => fail(e),
   });
   const busy = save.isPending || toEditor.isPending;
   const submit = () => state.canSave && !busy && save.mutate();
@@ -275,6 +280,7 @@ function QuickRemember({ onBack, onDone }: { onBack: () => void; onDone: () => v
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [text, setText] = useState('');
+  const fail = useErrorToast();
   const save = useMutation({
     mutationFn: () => api.remember(text.trim()),
     onSuccess: (r) => {
@@ -282,7 +288,7 @@ function QuickRemember({ onBack, onDone }: { onBack: () => void; onDone: () => v
       void qc.invalidateQueries({ queryKey: ['memory'] });
       onDone();
     },
-    onError: (e) => toast(t('common.error', { message: (e as Error).message })),
+    onError: (e) => fail(e),
   });
   const submit = () => text.trim() && !save.isPending && save.mutate();
   return (
@@ -346,10 +352,11 @@ export function UploadDrop({ inputRef: input }: { inputRef: RefObject<HTMLInputE
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [over, setOver] = useState(false);
+  const fail = useErrorToast();
   const upload = useMutation({
     mutationFn: (files: File[]) => api.upload(files),
     onSuccess: () => void qc.invalidateQueries(),
-    onError: (e) => toast(t('common.error', { message: (e as Error).message })),
+    onError: (e) => fail(e),
   });
   const results = upload.data?.results ?? [];
   // Live status of what was just uploaded, polled only while something is still being processed.

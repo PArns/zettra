@@ -2864,6 +2864,32 @@ textarea.title-input { min-height: max(36px, 1.15em); }
 @media (max-width: 480px) { .node-actions .btn { padding: 0 8px; } }
 .nav-skeleton { height: 36px; }
 
+/* ===================================================================== Limits (user groups) */
+.quota-meter { gap: var(--s-3); min-height: 36px; }
+.quota-bar { flex: 1; min-width: 80px; height: 8px; border-radius: var(--r-pill); background: var(--fill-2); overflow: hidden; display: block; }
+.quota-bar > span { display: block; height: 100%; width: 100%; transform-origin: left; border-radius: inherit; background: var(--blue); transition: transform 350ms ease-out; }
+.quota-bar.warn > span { background: var(--amber); }
+.quota-bar.full > span { background: var(--red); }
+.quota-text { font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+/* A fixed text track, so both bars in the account dialog have the same length. */
+.quota-meter .quota-text { flex: 0 0 13.5em; text-align: right; }
+.status.quota-warn { background: color-mix(in oklab, var(--amber) 22%, transparent); color: var(--amber-ink); }
+@media (prefers-reduced-motion: reduce) { .quota-bar > span { transition: none; } }
+.groups-tenant { max-width: 320px; margin-bottom: 12px; }
+.groups-table td { vertical-align: top; }
+.groups-table .field { min-width: 0; }
+.groups-table td:first-child .field { width: 160px; }
+.groups-docs { width: 110px; }
+.feature-toggles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0 12px; min-width: 300px; }
+.feature-toggles .toggle { min-height: 36px; display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.group-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 180px; }
+.move-members { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.usage-cell { white-space: nowrap; }
+.usage-cell .quota-bar { display: inline-block; width: 96px; vertical-align: middle; margin-right: 8px; }
+@media (max-width: 640px) {
+  .feature-toggles { min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .quota-meter .quota-text { flex: 0 0 auto; }
+}
 /* ===================================================================== Surface glow
    Boxes and dialogs are not plain: one soft radial light sits in a fixed corner of each surface,
    stacked over the fill under the grain. Pure background-image: no DOM, no layout, no animation;

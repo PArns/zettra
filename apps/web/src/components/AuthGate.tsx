@@ -1,10 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, KeyRound, LogOut, Sparkles, UserPlus, UserRound, X } from 'lucide-react';
+import { Bell, Bot, HardDrive, KeyRound, LogOut, Sparkles, UserPlus, UserRound, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, api, type AuthStatus, type ReminderPrefs } from '../api';
-import { formatDate } from '../lib/format';
-import { browserLocale, useI18n, useT } from '../i18n';
+import { formatDate, formatNumber } from '../lib/format';
+import { formatBytes, usageShare } from '../lib/quota';
+import type { QuotaLevel } from '../api';
+import { useMe } from './useMe';
+import { browserLocale, intlLocale, useI18n, useT } from '../i18n';
 import { openSetupAssistant } from './onboarding/SetupAssistant';
 import { reopenMode } from './onboarding/steps';
 import { ReminderFields } from './ReminderFields';
@@ -272,9 +275,11 @@ function People() {
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<'owner' | 'member'>('member');
+  const groups = useQuery({ queryKey: ['account-groups'], queryFn: api.groups });
+  const [group, setGroup] = useState('');
   const [link, setLink] = useState<{ email: string; link: string; expiresAt: string } | null>(null);
   const invite = useSubmit(async () => {
-    const r = await api.invite({ email, role, ...(name ? { displayName: name } : {}) });
+    const r = await api.invite({ email, role, ...(name ? { displayName: name } : {}), ...(group ? { groupId: group } : {}) });
     setLink({ email, ...r });
     setEmail('');
     setName('');
@@ -333,9 +338,108 @@ function People() {
             <option value="owner">{t('auth.roles.owner')}</option>
           </select>
         </label>
+        {(groups.data?.groups.length ?? 0) > 1 && (
+          <label>
+            {t('auth.group')}
+            <select className="field" value={group || groups.data?.defaultGroupId || ''} onChange={(e) => setGroup(e.target.value)}>
+              {groups.data!.groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {invite.error && <div className="auth-error" role="alert">{invite.error}</div>}
         <button className="btn" type="submit" disabled={invite.busy}>
           {t('auth.invite')}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+/** "3,2 GB von 5 GB" with a bar; the bar turns amber from 90 % and red at the limit. */
+function Meter({ label, text, share, level }: { label: string; text: string; share: number; level: QuotaLevel }) {
+  return (
+    <div className="acct-row">
+      <span className="acct-label">{label}</span>
+      <div className="acct-control quota-meter">
+        <span className={`quota-bar ${level}`} aria-hidden="true">
+          <span style={{ transform: `scaleX(${share})` }} />
+        </span>
+        <span className="quota-text tabular">{text}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Storage and documents used against the limits of the person's group. */
+function UsageSection() {
+  const t = useT();
+  const u = useMe().data?.usage;
+  const tag = intlLocale();
+  const bytes = u ? (u.maxBytes === null ? t('quota.unlimitedOf', { used: formatBytes(u.usedBytes, tag) }) : t('quota.of', { used: formatBytes(u.usedBytes, tag), max: formatBytes(u.maxBytes, tag) })) : '';
+  const docs = u ? (u.maxDocs === null ? t('quota.docsUnlimited', { used: formatNumber(u.usedDocs) }) : t('quota.docsOf', { used: formatNumber(u.usedDocs), max: formatNumber(u.maxDocs) })) : '';
+  return (
+    <section className="acct-section">
+      <h3 className="acct-head">
+        <HardDrive /> {t('quota.title')}
+      </h3>
+      <Meter label={t('quota.storage')} text={bytes} share={u ? usageShare(u.usedBytes, u.maxBytes) : 0} level={u?.levels.bytes ?? 'ok'} />
+      <Meter label={t('quota.documents')} text={docs} share={u ? usageShare(u.usedDocs, u.maxDocs) : 0} level={u?.levels.docs ?? 'ok'} />
+    </section>
+  );
+}
+
+/** Personal MCP tokens: an agent with one acts as you (your group, limits and personal memories). */
+function McpSection() {
+  const t = useT();
+  const me = useMe();
+  const tokens = useQuery({ queryKey: ['mcp-tokens'], queryFn: api.mcpTokens, enabled: !!me.data?.features.includes('mcp') });
+  const [fresh, setFresh] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  if (!me.data?.features.includes('mcp')) return null;
+  const create = async () => {
+    const r = await api.createMcpToken(name.trim());
+    setFresh(r.token);
+    setName('');
+    void tokens.refetch();
+  };
+  return (
+    <section className="acct-section">
+      <h3 className="acct-head">
+        <Bot /> {t('quota.mcp.title')}
+      </h3>
+      <ul className="people-list">
+        {tokens.data?.map((k) => (
+          <li key={k.id}>
+            <span className="people-name">
+              <span>{k.name || t('quota.mcp.unnamed')}</span>
+              <span className="faint">{k.lastUsedAt ? t('quota.mcp.lastUsed', { date: formatDate(k.lastUsedAt) }) : t('quota.mcp.neverUsed')}</span>
+            </span>
+            <button type="button" className="btn sm" onClick={() => void api.revokeMcpToken(k.id).then(() => tokens.refetch())}>
+              {t('quota.mcp.revoke')}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {fresh && (
+        <div className="faint">
+          {t('quota.mcp.copyOnce')}
+          <input className="field mono" readOnly value={fresh} onFocus={(e) => e.target.select()} style={{ width: '100%' }} aria-label={t('quota.mcp.title')} />
+        </div>
+      )}
+      <form
+        className="acct-control"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void create();
+        }}
+      >
+        <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('quota.mcp.namePlaceholder')} aria-label={t('quota.mcp.namePlaceholder')} maxLength={60} />
+        <button className="btn" type="submit">
+          {t('quota.mcp.create')}
         </button>
       </form>
     </section>
@@ -460,6 +564,8 @@ function AccountDialog({ user, onClose }: { user: NonNullable<AuthStatus['user']
           </section>
 
           <RemindersSection />
+          <UsageSection />
+          <McpSection />
 
           <section className="acct-section">
             <h3 className="acct-head">

@@ -51,6 +51,9 @@ import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
 import { sql } from 'kysely';
 import { newId, withTenant } from '../db/db.js';
+import { accountUsage, quotaError } from '../services/quota.js';
+import { FEATURES, FeatureDisabled, featuresOf, groupNames, requireFeature, type Feature } from '../services/groups.js';
+import { createMcpToken, listMcpTokens, revokeMcpToken } from '../services/mcp-tokens.js';
 import { dashboard, getLayout, importantMails, recentJobs, setLayout, setNodeState } from '../services/dashboard.js';
 import { ingest, reprocess } from '../services/ingest.js';
 import {
@@ -109,6 +112,20 @@ import {
 import { attention, brief, reminderPrefs, setReminderPrefs, cancellationDraft, contracts, createTask, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../services/assistant.js';
 
 const uuid = z.string().uuid();
+
+/** Routes behind a group feature (services/groups.ts); one table instead of a check per handler. */
+const FEATURE_GATES: Array<[RegExp, Feature]> = [
+  [/^\/api\/ask(\/|$)/, 'ask'],
+  [/^\/api\/(meetings|speaker-questions|utterances|settings\/meetings)(\/|$)/, 'meetings'],
+  [/^\/api\/people\/[^/]+\/(statements|voiceprint)$/, 'meetings'],
+  [/^\/api\/(accounts|oauth\/google)(\/|$)/, 'connectors'],
+  [/^\/api\/account\/mcp-tokens(\/|$)/, 'mcp'],
+  [/^\/api\/cases(\/|$)/, 'cases'],
+  [/^\/api\/memory(\/|$)/, 'memory'],
+  [/^\/api\/nodes\/[^/]+\/neighbors$/, 'map'],
+  [/^\/api\/demo$/, 'demo'],
+];
+export const featureFor = (path: string): Feature | undefined => FEATURE_GATES.find(([re]) => re.test(path))?.[1];
 
 /** The language for generated text: the app's explicit choice, else the browser's. */
 const loc = (c: { req: { header: (name: string) => string | undefined }; get?: (k: 'user') => SessionUser | undefined }): Locale =>
@@ -187,6 +204,9 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
 
   app.onError((err, c) => {
     if (err instanceof HttpError || err instanceof SupertagError) return c.json({ error: err.message }, err.status);
+    const breach = quotaError(err);
+    if (breach) return c.json({ error: 'quota_exceeded', code: 'quota_exceeded', ...breach }, breach.limit === 'bytes' ? 413 : 409);
+    if (err instanceof FeatureDisabled) return c.json({ error: 'feature_disabled', code: 'feature_disabled', feature: err.feature }, 403);
     if (err instanceof HTTPException) return err.getResponse();
     console.error('[api]', err);
     return c.json({ error: 'internal error' }, 500);
@@ -216,6 +236,18 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     if (PUBLIC.has(path)) return user ? current.run(user.actor, next) : next();
     if (!user) return c.json({ error: 'unauthorized' }, 401);
     return current.run(user.actor, next);
+  });
+  // Group features: a disabled one answers 403 feature_disabled (runs inside the actor's context).
+  app.use('/api/*', async (c, next) => {
+    const feature = featureFor(c.req.path);
+    if (feature) await requireFeature(ctx, actor, feature);
+    return next();
+  });
+
+  /** What the signed-in person may use and how much of their limits is used (UI gating, meter). */
+  app.get('/api/account/me', async (c) => {
+    const features = await featuresOf(ctx, actor);
+    return c.json({ features: FEATURES.filter((f) => features.has(f)), usage: await accountUsage(ctx, actor) });
   });
 
   app.get('/api/auth/status', async (c) => {
@@ -312,10 +344,22 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   };
 
   app.get('/api/account/people', async (c) => c.json(await listPeople(ctx, owner(c).actor)));
+  app.get('/api/account/groups', async (c) => c.json(await groupNames(ctx, owner(c).actor)));
+  // Personal MCP tokens (gated by the `mcp` feature above): an agent acts as exactly this person.
+  app.get('/api/account/mcp-tokens', async (c) => c.json(await listMcpTokens(ctx, actor)));
+  app.post('/api/account/mcp-tokens', async (c) => {
+    const input = parse(z.object({ name: z.string().max(60).default('') }), await c.req.json().catch(() => ({})));
+    return c.json(await createMcpToken(ctx, actor, input.name), 201);
+  });
+  app.delete('/api/account/mcp-tokens/:id', async (c) => {
+    if (!(await revokeMcpToken(ctx, actor, c.req.param('id')))) throw new HttpError(404, 'token not found');
+    return c.json({ ok: true });
+  });
   app.post('/api/account/invites', async (c) => {
     const user = owner(c);
-    const input = parse(z.object({ email: z.email().max(200), role: z.enum(['owner', 'member']).default('member'), displayName: z.string().max(80).optional() }), await c.req.json());
-    const r = await createInvite(ctx, user.actor, { email: input.email, role: input.role, ...(input.displayName ? { displayName: input.displayName } : {}) });
+    const input = parse(z.object({ email: z.email().max(200), role: z.enum(['owner', 'member']).default('member'), displayName: z.string().max(80).optional(), groupId: uuid.optional() }), await c.req.json());
+    if (input.groupId && !(await groupNames(ctx, user.actor)).groups.some((g) => g.id === input.groupId)) throw new HttpError(400, 'unknown group');
+    const r = await createInvite(ctx, user.actor, { email: input.email, role: input.role, ...(input.displayName ? { displayName: input.displayName } : {}), ...(input.groupId ? { groupId: input.groupId } : {}) });
     if (!r) throw new HttpError(400, 'e-mail is already in use');
     return c.json({ link: linkUrl(c, r.token), expiresAt: r.expiresAt }, 201);
   });
@@ -344,10 +388,11 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const user = c.get('user');
     if (!user || user.role !== 'owner') throw new HttpError(403, 'only owners can add users');
     const input = parse(
-      z.object({ email: z.email().max(200), password: z.string().min(MIN_PASSWORD).max(200), displayName: z.string().max(80).optional(), role: z.enum(['owner', 'member']).default('member') }),
+      z.object({ email: z.email().max(200), password: z.string().min(MIN_PASSWORD).max(200), displayName: z.string().max(80).optional(), role: z.enum(['owner', 'member']).default('member'), groupId: uuid.optional() }),
       await c.req.json(),
     );
-    const id = await addUser(ctx, user.actor, { email: input.email, password: input.password, role: input.role, ...(input.displayName ? { displayName: input.displayName } : {}) });
+    if (input.groupId && !(await groupNames(ctx, user.actor)).groups.some((g) => g.id === input.groupId)) throw new HttpError(400, 'unknown group');
+    const id = await addUser(ctx, user.actor, { email: input.email, password: input.password, role: input.role, ...(input.displayName ? { displayName: input.displayName } : {}), ...(input.groupId ? { groupId: input.groupId } : {}) });
     if (!id) throw new HttpError(400, 'e-mail is already in use');
     return c.json({ id }, 201);
   });

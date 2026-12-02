@@ -6,6 +6,8 @@ import { createApi } from '../src/api/app.js';
 import { listAccounts, loadAccount } from '../src/connectors/accounts.js';
 import { mapGoogleEvent } from '../src/connectors/google.js';
 import { syncAccount } from '../src/connectors/sync.js';
+import { FEATURES, saveGroup } from '../src/services/groups.js';
+import { accountUsage } from '../src/services/quota.js';
 import type { Actor, AppContext } from '../src/context.js';
 import { withTenant } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
@@ -180,6 +182,25 @@ describe('Google Mail + Calendar', () => {
     const acc = (await listAccounts(ctx, actor)).find((a) => a.kind === 'google')!;
     const r = (await syncAccount(ctx, actor, acc.id)) as { mail: { imported: number } };
     expect(r.mail.imported).toBe(1);
+  });
+
+  it('stops at the user limit with a visible warning instead of failing, and catches up later', async () => {
+    const box = boxes.anna!;
+    box.historyId = 130;
+    box.messages.push({ id: 'anna-m4', raw: raw('Ben <ben@acme.de>', 'Über dem Limit', 'anna-4@acme.de'), labels: ['INBOX'], history: 125 });
+    const groupId = (await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('app_user').select('group_id').where('id', '=', actor.userId).executeTakeFirstOrThrow())).group_id;
+    const used = (await accountUsage(ctx, actor)).usedDocs;
+    await saveGroup(ctx, actor.tenantId, { name: 'Standard', maxBytes: null, maxDocs: used, features: [...FEATURES] }, groupId);
+    const acc = (await listAccounts(ctx, actor)).find((a) => a.kind === 'google')!;
+    const r = (await syncAccount(ctx, actor, acc.id)) as { mail: { imported: number; quotaBlocked?: string } };
+    expect(r.mail).toMatchObject({ imported: 0, quotaBlocked: 'docs' });
+    const after = (await listAccounts(ctx, actor)).find((a) => a.id === acc.id)!;
+    expect(after.lastError).toBeNull();
+    expect(after.stats).toMatchObject({ quotaBlocked: 'docs' });
+    await saveGroup(ctx, actor.tenantId, { name: 'Standard', maxBytes: null, maxDocs: null, features: [...FEATURES] }, groupId);
+    const again = (await syncAccount(ctx, actor, acc.id)) as { mail: { imported: number } };
+    expect(again.mail.imported).toBe(1);
+    expect((await listAccounts(ctx, actor)).find((a) => a.id === acc.id)!.stats.quotaBlocked).toBeUndefined();
   });
 
   it('supports several Google accounts side by side', async () => {

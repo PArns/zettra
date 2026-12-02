@@ -141,6 +141,11 @@ function AccountCard({ a }: { a: Account }) {
         ) : (
           <span className="status ingesting">{t('connections.account.waiting')}</span>
         )}
+        {(a.stats.quotaBlocked === 'bytes' || a.stats.quotaBlocked === 'docs') && (
+          <span className="status block quota-warn" title={t('quota.syncBlockedTitle')}>
+            {t(a.stats.quotaBlocked === 'bytes' ? 'quota.syncBlocked.bytes' : 'quota.syncBlocked.docs')}
+          </span>
+        )}
         {Object.keys(a.stats).length > 0 && (
           <span className="faint" style={{ fontSize: 12 }}>
             {Object.entries(a.stats)

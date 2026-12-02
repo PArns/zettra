@@ -4,6 +4,7 @@ import { api, type DropLinkKind } from '../api';
 import { useT } from '../i18n';
 import type { DragNode, DropSpec } from '../lib/dnd';
 import { useToast } from './ui';
+import { friendlyError } from './useMe';
 
 export interface TargetNode {
   id: string;
@@ -24,7 +25,7 @@ export function useDropActions() {
       toast(message);
       void qc.invalidateQueries();
     };
-    const fail = (e: unknown) => toast(t('common.error', { message: (e as Error).message }));
+    const fail = (e: unknown) => toast(friendlyError(e) ?? t('common.error', { message: (e as Error).message }));
     const name = (n: { title: string | null }) => n.title ?? t('common.untitled');
 
     const upload = (files: File[], target: Parameters<typeof api.uploadTo>[1], what: string) =>

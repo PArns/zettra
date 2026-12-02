@@ -1,4 +1,5 @@
 import { MutationCache, QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { FeatureGate } from './components/useMe';
 import { StrictMode, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Compass, Search } from 'lucide-react';
@@ -90,16 +91,16 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/debug" element={<DebugPage />} />
               <Route path="/insights" element={<Insights />} />
               <Route path="/calendar" element={<CalendarPage />} />
-              <Route path="/map" element={<MapPage />} />
-              <Route path="/cases" element={<CasesPage />} />
-              <Route path="/case/:id" element={<CasePage />} />
+              <Route path="/map" element={<FeatureGate feature="map"><MapPage /></FeatureGate>} />
+              <Route path="/cases" element={<FeatureGate feature="cases"><CasesPage /></FeatureGate>} />
+              <Route path="/case/:id" element={<FeatureGate feature="cases"><CasePage /></FeatureGate>} />
               <Route path="/types" element={<TypesPage />} />
               <Route path="/types/:id" element={<TypesPage />} />
-              <Route path="/connections" element={<Connections />} />
+              <Route path="/connections" element={<FeatureGate feature="connectors"><Connections /></FeatureGate>} />
               <Route path="/admin" element={<AdminPage />} />
-              <Route path="/meeting/new" element={<NewMeetingPage />} />
-              <Route path="/meeting/:id" element={<MeetingPage />} />
-              <Route path="/memory" element={<MemoryPage />} />
+              <Route path="/meeting/new" element={<FeatureGate feature="meetings"><NewMeetingPage /></FeatureGate>} />
+              <Route path="/meeting/:id" element={<FeatureGate feature="meetings"><MeetingPage /></FeatureGate>} />
+              <Route path="/memory" element={<FeatureGate feature="memory"><MemoryPage /></FeatureGate>} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Shell>

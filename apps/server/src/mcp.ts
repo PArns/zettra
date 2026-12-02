@@ -12,6 +12,9 @@ import { getCase, listCases } from './services/cases.js';
 import { recall, remember } from './services/memory.js';
 import { domainIdForKey, inDomainSql, listDomains, setDomain } from './services/domains.js';
 import { ingest } from './services/ingest.js';
+import { featuresOf, type Feature } from './services/groups.js';
+import { mcpTokenActor } from './services/mcp-tokens.js';
+import { quotaError } from './services/quota.js';
 import { attention, contracts, createTask, ledger, openTasks, updateTask } from './services/assistant.js';
 import { getNode, neighbors, reviewEdge, reviewQueue } from './services/nodes.js';
 import { search } from './services/search.js';
@@ -23,7 +26,19 @@ import { applySupertag, listSupertags, setField, supertagInstances, SupertagErro
  * agents land as `origin = 'agent'`, `unreviewed` — in the same review queue as Zia's own
  * suggestions, so their trust is earned via the acceptance rate (design doc §18 #9).
  */
-function buildServer(ctx: AppContext, actor: Actor): McpServer {
+/** Tools behind a group feature; a tool the person may not use is not even listed. */
+const TOOL_FEATURES: Record<string, Feature> = {
+  ask: 'ask',
+  meeting_transcript: 'meetings',
+  person_statements: 'meetings',
+  cases: 'cases',
+  get_case: 'cases',
+  recall: 'memory',
+  remember: 'memory',
+  neighbors: 'map',
+};
+
+function buildServer(ctx: AppContext, actor: Actor, features: Set<Feature>): McpServer {
   const server = new McpServer(
     { name: 'zettra', version: '0.3.0' },
     {
@@ -37,11 +52,26 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
         'Never invent amounts or dates — answer those from `ask`, `ledger` or `get_node` fields.',
     },
   );
+  // Registers a tool only when its feature is enabled for this person; a write over the person's
+  // limit answers with a clear tool error instead of failing the request.
+  const tool = ((name: string, config: unknown, cb: (...args: unknown[]) => Promise<unknown>) => {
+    const feature = TOOL_FEATURES[name];
+    if (feature && !features.has(feature)) return undefined;
+    return (server.registerTool.bind(server) as (n: string, c: unknown, f: unknown) => unknown)(name, config, async (...args: unknown[]) => {
+      try {
+        return await cb(...args);
+      } catch (err) {
+        const q = quotaError(err);
+        if (!q) throw err;
+        return { content: [{ type: 'text' as const, text: `quota_exceeded: the user's ${q.limit === 'bytes' ? 'storage' : 'document'} limit (${q.max}) is reached; nothing was stored.` }], isError: true };
+      }
+    });
+  }) as typeof server.registerTool;
   const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] });
   const domainId = (key?: string) => (key ? withTenant(ctx.db, actor.tenantId, (tx) => domainIdForKey(tx, key)) : Promise.resolve(undefined));
   const domainArg = z.string().optional().describe('Optional life domain key, e.g. "privat", "arbeit", "verein"');
 
-  server.registerTool(
+  tool(
     'ask',
     {
       title: 'Ask Zettra',
@@ -52,7 +82,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     async ({ question, domain }) => text(await ask(ctx, actor, question, await domainId(domain))),
   );
 
-  server.registerTool(
+  tool(
     'search',
     {
       title: 'Search',
@@ -66,7 +96,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'get_node',
     {
       title: 'Read a node',
@@ -91,7 +121,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'neighbors',
     {
       title: 'Graph neighbourhood',
@@ -102,7 +132,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     async ({ id, depth }) => text(await neighbors(ctx, actor, id, depth ?? 1)),
   );
 
-  server.registerTool(
+  tool(
     'meeting_transcript',
     {
       title: 'Meeting transcript',
@@ -124,7 +154,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'person_statements',
     {
       title: 'What a person said',
@@ -135,7 +165,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     async ({ personId, limit }) => text(await personStatements(ctx, actor, personId, limit ?? 100)),
   );
 
-  server.registerTool(
+  tool(
     'attention',
     {
       title: 'What needs attention',
@@ -149,7 +179,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'complete_task',
     {
       title: 'Complete a task',
@@ -162,13 +192,13 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'list_tasks',
     { title: 'Open tasks', description: 'All open tasks with due dates and source documents.', inputSchema: { domain: domainArg }, annotations: { readOnlyHint: true } },
     async ({ domain }) => text(await openTasks(ctx, actor, undefined, await domainId(domain))),
   );
 
-  server.registerTool(
+  tool(
     'add_note',
     {
       title: 'Add a note',
@@ -188,7 +218,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'propose_link',
     {
       title: 'Propose a connection',
@@ -218,7 +248,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'propose_tag',
     {
       title: 'Propose a tag',
@@ -251,13 +281,13 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'review_queue',
     { title: 'Review queue', description: 'Unreviewed machine and agent suggestions, most uncertain first.', inputSchema: { limit: z.number().int().min(1).max(100).optional() }, annotations: { readOnlyHint: true } },
     async ({ limit }) => text(await reviewQueue(ctx, actor, limit ?? 30)),
   );
 
-  server.registerTool(
+  tool(
     'review_link',
     {
       title: 'Give an opinion on a suggested connection',
@@ -272,13 +302,13 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'domains',
     { title: 'Life domains', description: 'The user\'s life domains (e.g. privat, arbeit, verein) with document counts.', inputSchema: {}, annotations: { readOnlyHint: true } },
     async () => text((await listDomains(ctx, actor)).map((d) => ({ key: d.key, title: d.title, count: d.count }))),
   );
 
-  server.registerTool(
+  tool(
     'set_domain',
     {
       title: 'Set the domain of a node',
@@ -294,7 +324,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
 
   // ---- additional read tools -------------------------------------------------------------
 
-  server.registerTool(
+  tool(
     'upcoming_events',
     {
       title: 'Upcoming calendar events',
@@ -308,7 +338,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'ledger',
     {
       title: 'Fixed costs',
@@ -319,7 +349,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     async ({ domain }) => text(await ledger(ctx, actor, await domainId(domain))),
   );
 
-  server.registerTool(
+  tool(
     'contracts',
     {
       title: 'Contract radar',
@@ -330,7 +360,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     async ({ domain }) => text(await contracts(ctx, actor, await domainId(domain))),
   );
 
-  server.registerTool(
+  tool(
     'timeline',
     {
       title: 'Timeline',
@@ -371,7 +401,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'cases',
     {
       title: 'Cases (Vorgänge)',
@@ -385,7 +415,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'get_case',
     {
       title: 'Read a case',
@@ -399,7 +429,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'recall',
     {
       title: 'Recall from Zia\'s memory',
@@ -410,7 +440,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     async ({ query }) => text((await recall(ctx, actor, query, { limit: 15, budget: 6000 })).map((x) => ({ id: x.id, kind: x.kind, text: x.text, review: x.review }))),
   );
 
-  server.registerTool(
+  tool(
     'remember',
     {
       title: 'Remember something about the user',
@@ -427,7 +457,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
 
   // ---- additional write tools ------------------------------------------------------------
 
-  server.registerTool(
+  tool(
     'upload_document',
     {
       title: 'Upload a document',
@@ -447,7 +477,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'add_event_note',
     {
       title: 'Add meeting notes to an event',
@@ -472,7 +502,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'create_task',
     {
       title: 'Create a task',
@@ -491,7 +521,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'update_task',
     {
       title: 'Update a task',
@@ -511,7 +541,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'propose_field',
     {
       title: 'Propose a fact',
@@ -578,7 +608,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     throw err;
   };
 
-  server.registerTool(
+  tool(
     'list_supertags',
     {
       title: 'List supertags',
@@ -599,7 +629,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
       ),
   );
 
-  server.registerTool(
+  tool(
     'supertag_instances',
     {
       title: 'Supertag instances',
@@ -629,7 +659,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'apply_supertag',
     {
       title: 'Propose a supertag',
@@ -645,7 +675,7 @@ function buildServer(ctx: AppContext, actor: Actor): McpServer {
     },
   );
 
-  server.registerTool(
+  tool(
     'set_field',
     {
       title: 'Propose a supertag field value',
@@ -684,13 +714,14 @@ function tokenMatches(header: string | undefined, expected: string): boolean {
 }
 
 /** Handles one MCP HTTP request statelessly (a fresh server + transport per request). */
-export async function handleMcp(ctx: AppContext, actor: Actor, req: Request): Promise<Response> {
-  const token = ctx.config.MCP_TOKEN;
-  if (!token) return Response.json({ error: 'MCP is disabled — set MCP_TOKEN (≥16 chars) to enable it' }, { status: 404 });
-  if (!tokenMatches(req.headers.get('authorization') ?? undefined, token)) {
-    return Response.json({ error: 'unauthorized' }, { status: 401, headers: { 'www-authenticate': 'Bearer' } });
-  }
-  const server = buildServer(ctx, actor);
+export async function handleMcp(ctx: AppContext, fallback: Actor, req: Request): Promise<Response> {
+  const bearer = req.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1] ?? '';
+  // A personal token acts as its person; the instance-wide MCP_TOKEN (legacy) as the default actor.
+  const actor = (await mcpTokenActor(ctx, bearer)) ?? (ctx.config.MCP_TOKEN && tokenMatches(req.headers.get('authorization') ?? undefined, ctx.config.MCP_TOKEN) ? fallback : undefined);
+  if (!actor) return Response.json({ error: 'unauthorized' }, { status: 401, headers: { 'www-authenticate': 'Bearer' } });
+  const features = await featuresOf(ctx, actor);
+  if (!features.has('mcp')) return Response.json({ error: 'feature_disabled', code: 'feature_disabled', feature: 'mcp' }, { status: 403 });
+  const server = buildServer(ctx, actor, features);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   try {

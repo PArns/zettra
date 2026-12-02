@@ -3,6 +3,7 @@ import type { CalendarEvent, CalendarParty } from '@zettra/core';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant } from '../db/db.js';
 import { ingest } from '../services/ingest.js';
+import { quotaError } from '../services/quota.js';
 import { saveSyncState, type AccountRow } from './accounts.js';
 import { syncWindow, upsertEvents, type UpsertResult } from './calendar.js';
 
@@ -209,18 +210,25 @@ async function syncGmail(ctx: AppContext, actor: Actor, account: AccountRow, tok
         continue;
       }
     }
-    await ingest(ctx, actor, {
-      bytes: new Uint8Array(bytes),
-      filename: `${subject.slice(0, 80).replace(/[\\/:*?"<>|]/g, '_')}.eml`,
-      mime: 'message/rfc822',
-      source: `gmail:${account.id}`,
-      ...(messageId ? { sourceRef: messageId } : {}),
-      type: 'email',
-      props: { accountId: account.id, labels, ...(labels.some((l) => BULK_CATEGORIES.has(l)) ? { bulk: true } : {}) },
-    });
+    try {
+      await ingest(ctx, actor, {
+        bytes: new Uint8Array(bytes),
+        filename: `${subject.slice(0, 80).replace(/[\\/:*?"<>|]/g, '_')}.eml`,
+        mime: 'message/rfc822',
+        source: `gmail:${account.id}`,
+        ...(messageId ? { sourceRef: messageId } : {}),
+        type: 'email',
+        props: { accountId: account.id, labels, ...(labels.some((l) => BULK_CATEGORIES.has(l)) ? { bulk: true } : {}) },
+      });
+    } catch (err) {
+      const q = quotaError(err);
+      if (!q) throw err;
+      // Limit reached: a warning on the account; the history cursor stays, so these mails come later.
+      return { imported, skipped, historyId: profile.data.historyId, email: profile.data.emailAddress, quotaBlocked: q.limit };
+    }
     imported++;
   }
-  return { imported, skipped, historyId: profile.data.historyId, email: profile.data.emailAddress };
+  return { imported, skipped, historyId: profile.data.historyId, email: profile.data.emailAddress, quotaBlocked: undefined };
 }
 
 interface GoogleEvent {
@@ -311,13 +319,14 @@ export async function syncGoogle(ctx: AppContext, actor: Actor, account: Account
     account.id,
     {
       ...account.cursor,
-      ...(mail ? { historyId: mail.historyId } : {}),
+      ...(mail && !mail.quotaBlocked ? { historyId: mail.historyId } : {}),
       stats: {
         ...(mail ? { mailsImported: mail.imported } : {}),
+        ...(mail?.quotaBlocked ? { quotaBlocked: mail.quotaBlocked } : {}),
         ...(calendar ? { calendars: calendar.calendars, created: calendar.created, updated: calendar.updated, removed: calendar.removed } : {}),
       },
     },
     null,
   );
-  return { mail: mail ? { imported: mail.imported, skipped: mail.skipped } : undefined, calendar: calendar ? { created: calendar.created, updated: calendar.updated, removed: calendar.removed } : undefined };
+  return { mail: mail ? { imported: mail.imported, skipped: mail.skipped, ...(mail.quotaBlocked ? { quotaBlocked: mail.quotaBlocked } : {}) } : undefined, calendar: calendar ? { created: calendar.created, updated: calendar.updated, removed: calendar.removed } : undefined };
 }

@@ -9,6 +9,15 @@ import { withTenant } from '../db/db.js';
 import { CLOUD_MODELS, costUsd } from '../services/platform.js';
 import { createInvite, createReset, type SessionUser } from '../services/auth.js';
 import { seedDemo } from '../services/demo.js';
+import { deleteGroup, FEATURES, saveGroup, setDefaultGroup, setUserGroup, tenantGroups } from '../services/groups.js';
+
+const groupInput = z.object({
+  name: z.string().trim().min(1).max(60),
+  maxBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
+  maxDocs: z.number().int().min(0).max(2_000_000_000).nullable(),
+  features: z.array(z.enum(FEATURES)).max(FEATURES.length),
+});
+const uuid = z.string().uuid();
 
 const baseUrlOf = (ctx: AppContext, url: string) => (ctx.config.PUBLIC_URL ?? new URL(url).origin).replace(/\/$/, '');
 
@@ -206,6 +215,42 @@ export function createAdminApi(ctx: AppContext): Hono<{ Variables: { user?: Sess
     if (!actor) return c.json({ error: 'tenant not found' }, 404);
     const r = await seedDemo(ctx, actor, { force: force.force === true });
     return c.json(r, r.skipped ? 200 : 201);
+  });
+
+  app.use('/tenants/:id/*', async (c, next) => (uuid.safeParse(c.req.param('id')).success ? next() : c.json({ error: 'tenant not found' }, 404)));
+  // ---- user groups: limits and features per group, members, the default group ------------
+  app.get('/tenants/:id/groups', async (c) => {
+    const r = await tenantGroups(ctx, c.req.param('id'));
+    return r ? c.json(r) : c.json({ error: 'tenant not found' }, 404);
+  });
+  app.post('/tenants/:id/groups', async (c) => {
+    const body = groupInput.safeParse(await c.req.json());
+    if (!body.success) return c.json({ error: body.error.issues.map((i) => i.message).join('; ') }, 400);
+    const r = await saveGroup(ctx, c.req.param('id'), body.data);
+    return r === 'conflict' ? c.json({ error: 'a group with this name exists' }, 409) : r === 'not_found' ? c.json({ error: 'not found' }, 404) : c.json({ id: r }, 201);
+  });
+  app.put('/tenants/:id/groups/:groupId', async (c) => {
+    const body = groupInput.safeParse(await c.req.json());
+    if (!body.success) return c.json({ error: body.error.issues.map((i) => i.message).join('; ') }, 400);
+    const r = await saveGroup(ctx, c.req.param('id'), body.data, c.req.param('groupId'));
+    return r === 'conflict' ? c.json({ error: 'a group with this name exists' }, 409) : r === 'not_found' ? c.json({ error: 'group not found' }, 404) : c.json({ id: r });
+  });
+  /** Members move to `moveTo` first; the default group cannot be deleted. */
+  app.delete('/tenants/:id/groups/:groupId', async (c) => {
+    const moveTo = c.req.query('moveTo');
+    const r = await deleteGroup(ctx, c.req.param('id'), c.req.param('groupId'), moveTo && uuid.safeParse(moveTo).success ? moveTo : undefined);
+    if (r === 'ok') return c.json({ ok: true });
+    return c.json({ error: r }, r === 'not_found' ? 404 : 409);
+  });
+  app.put('/tenants/:id/default-group', async (c) => {
+    const body = z.object({ groupId: uuid }).safeParse(await c.req.json());
+    if (!body.success) return c.json({ error: 'groupId required' }, 400);
+    return (await setDefaultGroup(ctx, c.req.param('id'), body.data.groupId)) ? c.json({ ok: true }) : c.json({ error: 'group not found' }, 404);
+  });
+  app.put('/tenants/:id/users/:userId/group', async (c) => {
+    const body = z.object({ groupId: uuid }).safeParse(await c.req.json());
+    if (!body.success) return c.json({ error: 'groupId required' }, 400);
+    return (await setUserGroup(ctx, c.req.param('id'), c.req.param('userId'), body.data.groupId)) ? c.json({ ok: true }) : c.json({ error: 'user or group not found' }, 404);
   });
 
   return app;

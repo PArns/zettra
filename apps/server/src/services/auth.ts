@@ -80,12 +80,13 @@ export async function completeSetup(ctx: AppContext, actor: Actor, input: { emai
 }
 
 /** Adds a user with a password to the caller's tenant (owner action). */
-export async function addUser(ctx: AppContext, actor: Actor, input: { email: string; password: string; displayName?: string; role: 'owner' | 'member' }): Promise<string | undefined> {
+export async function addUser(ctx: AppContext, actor: Actor, input: { email: string; password: string; displayName?: string; role: 'owner' | 'member'; groupId?: string | null }): Promise<string | undefined> {
   const email = input.email.trim().toLowerCase();
   if (await ctx.db.selectFrom('credential').select('email').where('email', '=', email).executeTakeFirst()) return undefined;
   const userId = newId();
   await withTenant(ctx.db, actor.tenantId, (tx) =>
-    tx.insertInto('app_user').values({ id: userId, tenant_id: actor.tenantId, email, display_name: input.displayName ?? '', role: input.role }).execute(),
+    // Without a group the trigger puts the person into the tenant's default group.
+    tx.insertInto('app_user').values({ id: userId, tenant_id: actor.tenantId, email, display_name: input.displayName ?? '', role: input.role, ...(input.groupId ? { group_id: input.groupId } : {}) }).execute(),
   );
   await ctx.db.insertInto('credential').values({ email, user_id: userId, tenant_id: actor.tenantId, password_hash: await hashPassword(input.password) }).execute();
   return userId;
@@ -215,7 +216,7 @@ export interface LinkInfo {
 
 async function issueToken(
   ctx: AppContext,
-  row: { purpose: 'invite' | 'reset'; tenantId: string; userId?: string; email?: string; role?: string; displayName?: string; createdBy?: string; ttlMs: number },
+  row: { purpose: 'invite' | 'reset'; tenantId: string; userId?: string; email?: string; role?: string; displayName?: string; createdBy?: string; groupId?: string; ttlMs: number },
 ): Promise<{ token: string; expiresAt: Date }> {
   const token = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + row.ttlMs);
@@ -230,6 +231,7 @@ async function issueToken(
       role: row.role ?? null,
       display_name: row.displayName ?? null,
       created_by: row.createdBy ?? null,
+      group_id: row.groupId ?? null,
       expires_at: expiresAt,
     })
     .execute();
@@ -237,7 +239,7 @@ async function issueToken(
 }
 
 /** An owner invites someone to the tenant; they choose their own password. */
-export async function createInvite(ctx: AppContext, actor: Actor, input: { email: string; role: 'owner' | 'member'; displayName?: string }) {
+export async function createInvite(ctx: AppContext, actor: Actor, input: { email: string; role: 'owner' | 'member'; displayName?: string; groupId?: string }) {
   const email = input.email.trim().toLowerCase();
   if (await ctx.db.selectFrom('credential').select('email').where('email', '=', email).executeTakeFirst()) return undefined;
   // A new invitation replaces an open one for the same address.
@@ -248,6 +250,7 @@ export async function createInvite(ctx: AppContext, actor: Actor, input: { email
     email,
     role: input.role,
     ...(input.displayName ? { displayName: input.displayName } : {}),
+    ...(input.groupId ? { groupId: input.groupId } : {}),
     createdBy: actor.userId,
     ttlMs: INVITE_DAYS * 86_400_000,
   });
@@ -296,7 +299,7 @@ export async function redeemLink(ctx: AppContext, token: string, password: strin
       const space = await tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirstOrThrow();
       return { tenantId: row.tenant_id, userId: '', spaceId: space.id };
     });
-    const id = await addUser(ctx, actor, { email, password, role: row.role === 'owner' ? 'owner' : 'member', ...((displayName ?? row.display_name) ? { displayName: (displayName ?? row.display_name)! } : {}) });
+    const id = await addUser(ctx, actor, { email, password, role: row.role === 'owner' ? 'owner' : 'member', groupId: row.group_id, ...((displayName ?? row.display_name) ? { displayName: (displayName ?? row.display_name)! } : {}) });
     return id ? email : undefined;
   }
   await ctx.db.updateTable('credential').set({ password_hash: await hashPassword(password), updated_at: new Date() }).where('user_id', '=', row.user_id!).execute();

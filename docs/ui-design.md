@@ -285,7 +285,21 @@ The account dialog has four sections:
   (`PATCH /api/account/profile {locale}`) and applied on sign-in from `user.locale`.
 - **Erinnerungen:** reminder horizon and daily summary (see "Setup assistant").
 - **Sicherheit:** password.
-- **Personen:** owners only. "(du)" sits inline after your name.
+- **Personen:** owners only. "(du)" sits inline after your name. The invite form offers the
+  group when the tenant has more than one.
+- **Speicher:** two meters ("4,1 MB von 4,5 MB", "9 von 10 Dokumenten") on a fixed text track, blue,
+  amber from 90 %, red at the limit (`GET /api/account/me`).
+- **Agenten (MCP):** personal tokens, shown once; only with the group feature `mcp`.
+
+## User groups
+
+Every person is in one group (Super-Admin › "Gruppen & Limits"): storage and document limits
+(empty = unlimited) and features (`ask`, `cloud_ai`, `meetings`, `connectors`, `mcp`, `cases`,
+`memory`, `map`, `demo`). A disabled feature is hidden in the sidebar and the "+", and its page
+says "Nicht freigeschaltet"; the API answers 403 `feature_disabled`. At 90 % a chip in the start
+page head ("Speicher zu 91 % voll") leads to the inbox; an upload over the limit toasts the reason
+with "Aufräumen". Mail syncs that hit the limit show an amber note on the account and catch up
+later.
 
 The sidebar shows a language switch only when login is off; the sign-in and setup screens keep
 theirs.

@@ -43,6 +43,7 @@ import { dueForBucket, nodeDragProps, useDragState, useDropTarget } from '../lib
 import { currentLocale, useT, type MessageKey } from '../i18n';
 import { CountUp, MoreMenu, NodeIcon, Portal, useDialog, useLeaving, useToast } from '../components/ui';
 import { useNewNote } from '../components/editor/NewNote';
+import { useFeature } from '../components/useMe';
 import { daysUntil, formatDate, formatMoney, greeting, reasonLabel, relativeTime } from '../lib/format';
 
 const eur = (n: number) => formatMoney(n);
@@ -100,13 +101,15 @@ function DashboardView() {
   const att = useQuery({ queryKey: ['attention', domain], queryFn: () => api.attention(domain), refetchInterval: 5000 });
   const brief = useQuery({ queryKey: ['brief', domain], queryFn: () => api.brief(domain), refetchInterval: 30_000 });
   // Loaded with the rest, so the cases card never renders at a placeholder height first.
-  const cases = useQuery({ queryKey: ['cases', 'open', domain], queryFn: () => api.cases('open', domain), refetchInterval: 30_000 });
+  const canAsk = useFeature('ask');
+  const canCases = useFeature('cases');
+  const cases = useQuery({ queryKey: ['cases', 'open', domain], queryFn: () => api.cases('open', domain), refetchInterval: 30_000, enabled: canCases });
   const speech = useSpeech();
   const cards = useCards();
   const t = useT();
   // Every card's data is in before the cards render, so none of them pushes another down.
   const recent = useQuery({ queryKey: ['recent', domain], queryFn: () => api.recent(domain), refetchInterval: 30_000 });
-  const ready = att.data && dash.data && !cases.isPending && !recent.isPending;
+  const ready = att.data && dash.data && (!canCases || !cases.isPending) && !recent.isPending;
   return (
     <div className="zia">
       <div className="zia-inner">
@@ -135,7 +138,7 @@ function DashboardView() {
             )}
           </div>
         </header>
-        <AskBox />
+        {canAsk && <AskBox />}
         {cards.editing && <CustomiseBar />}
         {ready ? (
           <Bento a={att.data!} d={dash.data!} />
