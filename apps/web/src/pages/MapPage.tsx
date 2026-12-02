@@ -6,6 +6,7 @@ import { api } from '../api';
 import { useDomain } from '../components/domain';
 import { GraphMap } from '../components/GraphMap';
 import { NodeIcon, PageHeader } from '../components/ui';
+import { roveFocus } from '../lib/keys';
 import { useT } from '../i18n';
 import { typeLabel } from '../lib/format';
 
@@ -48,9 +49,24 @@ export function MapPage() {
             onFocus={() => setOpen(true)}
             placeholder={t('map.startFrom')}
             aria-label={t('map.startFrom')}
+            onKeyDown={(e) => {
+              // Enter starts from the best match; ↓ walks into the list.
+              const first = suggest.data?.[0];
+              if (e.key === 'Enter' && first && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                setParams({ n: first.id });
+                setQ('');
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                e.currentTarget.parentElement?.querySelector<HTMLElement>('.map-start-list .row')?.focus();
+              }
+            }}
           />
           {open && q.trim() && (suggest.data?.length ?? 0) > 0 && (
-            <div className="map-start-list" role="listbox">
+            <div className="map-start-list" role="listbox" onKeyDown={(e) => {
+              if (e.key === 'Escape') setOpen(false);
+              else roveFocus(e, [...e.currentTarget.querySelectorAll<HTMLElement>('.row')]);
+            }}>
               {suggest.data!.slice(0, 8).map((s) => (
                 <button
                   key={s.id}

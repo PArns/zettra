@@ -5,6 +5,7 @@ import { markSetupResume } from '../components/onboarding/steps';
 import { api, type Account, type ConnectionTest, type DomainMode } from '../api';
 import { domainStyle, useDomain } from '../components/domain';
 import { PageHeader, useToast } from '../components/ui';
+import { fieldsSubmitOnEnter } from '../lib/keys';
 import { useT, type MessageKey } from '../i18n';
 import { relativeTime } from '../lib/format';
 
@@ -219,8 +220,9 @@ export function AddAccount({ onDone }: { onDone: () => void }) {
     onError: (e) => toast((e as Error).message),
   });
 
+  const submit = () => (kind !== 'ics' && !password ? setMissing(true) : !create.isPending && create.mutate());
   return (
-    <div className="conn-card add panel">
+    <div className="conn-card add panel" onKeyDown={fieldsSubmitOnEnter(submit)}>
       <div className="seg" style={{ marginBottom: 14 }}>
         {(['imap', 'ics', 'caldav'] as const).map((k) => (
           <button key={k} className={kind === k ? 'on strong' : ''} onClick={() => { setKind(k); setTest(null); }}>
@@ -314,7 +316,7 @@ export function AddAccount({ onDone }: { onDone: () => void }) {
           </div>
         )}
         {/* Enabled always: a missing password is explained inline instead of a mute grey button. */}
-        <button className="btn primary" disabled={create.isPending} onClick={() => (kind !== 'ics' && !password ? setMissing(true) : create.mutate())}>
+        <button className="btn primary" disabled={create.isPending} onClick={submit}>
           {t('connections.form.submit')}
         </button>
       </div>

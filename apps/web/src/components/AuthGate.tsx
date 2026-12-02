@@ -246,12 +246,25 @@ function LinkBox({ email, link, expiresAt }: { email: string; link: string; expi
   );
 }
 
+let openAccountDialog: (() => void) | null = null;
+/** Opens the account dialog from elsewhere (command palette); false when login is off. */
+export function openAccount(): boolean {
+  openAccountDialog?.();
+  return !!openAccountDialog;
+}
+
 /** Sidebar account row: who is signed in, account dialog, sign out. Hidden when login is off. */
 export function AccountRow() {
   const t = useT();
   const qc = useQueryClient();
   const status = useQuery({ queryKey: ['auth'], queryFn: api.authStatus, staleTime: 60_000, retry: false });
   const [open, setOpen] = useState(false);
+  const signedIn = !!(status.data as AuthStatus | undefined)?.user;
+  useEffect(() => {
+    if (!signedIn) return;
+    openAccountDialog = () => setOpen(true);
+    return () => void (openAccountDialog = null);
+  }, [signedIn]);
   const user = (status.data as AuthStatus | undefined)?.user;
   if (!user) return null;
   const signOut = async () => {

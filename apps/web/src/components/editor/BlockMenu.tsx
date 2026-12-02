@@ -1,4 +1,5 @@
 import type { ChainedCommands, Editor, JSONContent } from '@tiptap/core';
+import { roveFocus } from '../../lib/keys';
 import { TextSelection } from '@tiptap/pm/state';
 import { ArrowDown, ArrowUp, Copy, FileInput, LinkHorizontal, Trash2 } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -100,7 +101,7 @@ export function BlockMenu({ editor, pos, anchor, noteId, host, onClose }: { edit
   };
   return (
     <Portal>
-      <div ref={ref} className="menu menu-icons ed-block-menu" role="menu" aria-label={t('editor.blockMenu.title')} style={{ position: 'fixed', left: at.left, top: at.top }}>
+      <div ref={ref} className="menu menu-icons ed-block-menu" role="menu" aria-label={t('editor.blockMenu.title')} onKeyDown={(e) => (e.key === 'Tab' ? onClose() : roveFocus(e, [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')], { orientation: 'both', wrap: true }))} style={{ position: 'fixed', left: at.left, top: at.top }}>
         <div className="ed-block-menu-label">{t('editor.blockMenu.turnInto')}</div>
         <div className="ed-block-menu-grid">
           {TURN_INTO.map((key) => {

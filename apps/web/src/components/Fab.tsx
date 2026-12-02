@@ -7,6 +7,7 @@ import { captureState } from '../lib/capture';
 import { clampHeight, loadHeight, NOTE_HEIGHT, saveHeight } from '../lib/noteHeight';
 import { onLaunchFiles, takeShared } from '../lib/pwa';
 import { useDropTarget } from '../lib/dnd';
+import { roveFocus } from '../lib/keys';
 import { useT } from '../i18n';
 import { NewCaseDialog } from './cases';
 import { CaptureList, useCaptureFiles } from './NoteFiles';
@@ -17,16 +18,17 @@ import { textDoc } from './editor/quickText';
 
 // The quick note's editor (TipTap) loads when the sheet opens, never with the "+" itself.
 const QuickEditor = lazy(() => import('./editor/QuickEditor'));
-import { StatusPill, useToast } from './ui';
+import { StatusPill, useDialog, useToast } from './ui';
+import { useHotkeys } from './Hotkeys';
 import { useErrorToast, useFeature } from './useMe';
 
 type Mode = 'closed' | 'menu' | 'note' | 'remember' | 'upload';
 
-/** True while the user is typing somewhere or a dialog is open: single-key shortcuts stay quiet. */
-function busyElsewhere(e: KeyboardEvent): boolean {
-  const el = e.target as HTMLElement | null;
-  const typing = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
-  return !!typing || !!document.querySelector('[role="dialog"]');
+type Quick = 'note' | 'upload' | 'remember' | 'case' | 'menu';
+let openFab: ((mode: Quick) => void) | null = null;
+/** Opens the "+" in a given state from elsewhere (command palette, shortcuts). */
+export function openQuick(mode: Quick) {
+  openFab?.(mode);
 }
 
 /**
@@ -66,17 +68,17 @@ export function Fab() {
   useEffect(() => onLaunchFiles((files) => (setIncoming({ text: '', files }), setMode('note'))), []);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && mode !== 'closed') setMode('closed');
-      else if (e.key === 'n' && !e.metaKey && !e.ctrlKey && !e.altKey && mode === 'closed' && !busyElsewhere(e) && !newNote.busy) {
-        // "n" starts a real note in the editor.
-        e.preventDefault();
-        newNote.create();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [mode, newNote]);
+    openFab = (m) => (m === 'case' ? setNewCase(true) : setMode(m));
+    return () => void (openFab = null);
+  }, []);
+  // "n" starts a real note in the editor, "u" opens the upload (only when nothing else has focus).
+  useHotkeys(
+    {
+      n: () => !newNote.busy && newNote.create(),
+      u: () => setMode('upload'),
+    },
+    'global',
+  );
 
   useEffect(() => {
     if (mode === 'closed') return;
@@ -91,9 +93,9 @@ export function Fab() {
     <div className={`fab-wrap ${open ? 'open' : ''}`} ref={ref}>
       {open && <div className="fab-scrim" aria-hidden="true" />}
       {open && (
-        <div className="fab-sheet" role="dialog" aria-label={t('fab.label')}>
+        <FabSheet label={t('fab.label')} onClose={() => setMode('closed')}>
           {mode === 'menu' && (
-            <div className="fab-menu" role="menu">
+            <div className="fab-menu" role="menu" onKeyDown={(e) => roveFocus(e, [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')], { wrap: true })}>
               <FabItem
                 i={0}
                 icon={NotebookPen}
@@ -143,7 +145,7 @@ export function Fab() {
           )}
           {mode === 'remember' && <QuickRemember onBack={() => setMode('menu')} onDone={() => setMode('closed')} />}
           {mode === 'upload' && <QuickUpload onBack={() => setMode('menu')} />}
-        </div>
+        </FabSheet>
       )}
       <button
         type="button"
@@ -156,6 +158,20 @@ export function Fab() {
         <Plus />
       </button>
       {newCase && <NewCaseDialog nodeIds={[]} onClose={() => setNewCase(false)} />}
+    </div>
+  );
+}
+
+/**
+ * The sheet is a dialog: focus moves in (first item or field), Tab stays inside, Escape closes the
+ * sheet (after any "/" or "@" menu inside it) and focus returns to the "+".
+ */
+function FabSheet({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useDialog(ref, onClose);
+  return (
+    <div ref={ref} className="fab-sheet" role="dialog" aria-label={label} tabIndex={-1}>
+      {children}
     </div>
   );
 }
