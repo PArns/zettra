@@ -84,7 +84,7 @@ export async function remember(
   const key = memoryKey(text);
   if (key.length < 3) return { status: 'suppressed' };
   const embedding = await embedOne(ctx, text);
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     // Only memories this actor may see count: another user's personal memory is neither matched,
     // strengthened nor returned. A meaning forgotten in any visible scope is not re-learned by Zia/agents.
     const scope = input.personal ? actor.userId || null : null;
@@ -138,7 +138,7 @@ export async function recall(ctx: AppContext, actor: Actor, query: string, opts:
   const terms = questionTerms(query);
   const q = terms.length ? terms.join(' or ') : query.trim();
   const vector = query.trim() ? await embedOne(ctx, query.trim()) : null;
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const base = (tx: Tx) =>
       tx
         .selectFrom('zia_memory')
@@ -195,7 +195,7 @@ export async function forgetByText(ctx: AppContext, actor: Actor, text: string):
   const terms = questionTerms(text);
   if (!terms.length) return undefined;
   const q = terms.join(' ');
-  const matches = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+  const matches = await withTenant(ctx.db, actor, async (tx) => {
     const base = () => tx.selectFrom('zia_memory').select([...COLUMNS]).where('review', '<>', 'rejected').where(visibleTo(actor)).limit(5);
     const all = await base().where(sql<boolean>`tsv @@ (websearch_to_tsquery('german', ${q}) || websearch_to_tsquery('simple', ${q}))`).execute();
     return all.length ? all : base().where(sql<boolean>`word_similarity(${q}, text) >= ${MEMORY_LEARNING.FORGET_TRIGRAM_MIN}`).orderBy(sql`word_similarity(${q}, text)`, 'desc').execute();
@@ -208,7 +208,7 @@ export async function forgetByText(ctx: AppContext, actor: Actor, text: string):
 }
 
 export async function setReview(ctx: AppContext, actor: Actor, id: string, review: 'confirmed' | 'rejected'): Promise<boolean> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const r = await tx
       .updateTable('zia_memory')
       .set({ review, pinned: review === 'rejected' ? false : sql`pinned`, ...(review === 'confirmed' ? { confidence: 1 } : {}), updated_at: new Date() })
@@ -227,7 +227,7 @@ export async function setReview(ctx: AppContext, actor: Actor, id: string, revie
 /** The user edits a memory: their wording, confirmed. */
 export async function updateMemory(ctx: AppContext, actor: Actor, id: string, patch: { text?: string; kind?: MemoryKind; pinned?: boolean }): Promise<Memory | undefined> {
   const embedding = patch.text ? await embedOne(ctx, patch.text) : undefined;
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const r = await tx
       .updateTable('zia_memory')
       .set({
@@ -246,7 +246,7 @@ export async function updateMemory(ctx: AppContext, actor: Actor, id: string, pa
 
 /** Everything Zia remembers (for the memory page), newest first; rejected only on request. */
 export async function listMemories(ctx: AppContext, actor: Actor, opts: { includeForgotten?: boolean; review?: 'unreviewed' | 'confirmed' } = {}): Promise<Memory[]> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     let q = tx.selectFrom('zia_memory').select([...COLUMNS]).where(visibleTo(actor)).orderBy('pinned', 'desc').orderBy('updated_at', 'desc').limit(500);
     if (!opts.includeForgotten) q = q.where('review', '<>', 'rejected');
     if (opts.review) q = q.where('review', '=', opts.review);

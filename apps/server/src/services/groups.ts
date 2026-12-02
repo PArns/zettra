@@ -30,7 +30,7 @@ export async function featuresInTx(tx: Tx, userId: string): Promise<Set<Feature>
 /** The features the actor may use. A system actor (no user: folder watcher, jobs) may use all. */
 export async function featuresOf(ctx: AppContext, actor: Actor): Promise<Set<Feature>> {
   if (!actor.userId) return new Set(FEATURES);
-  return withTenant(ctx.db, actor.tenantId, (tx) => featuresInTx(tx, actor.userId));
+  return withTenant(ctx.db, actor, (tx) => featuresInTx(tx, actor.userId));
 }
 
 export async function can(ctx: AppContext, actor: Actor, feature: Feature): Promise<boolean> {
@@ -173,6 +173,6 @@ export async function setUserGroup(ctx: AppContext, tenantId: string, userId: st
 /** Groups of the caller's tenant (names only), for the owner's invite form. */
 export async function groupNames(ctx: AppContext, actor: Actor) {
   const tenant = await ctx.db.selectFrom('tenant').select('default_group_id').where('id', '=', actor.tenantId).executeTakeFirst();
-  const groups = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('user_group').select(['id', 'name']).orderBy('created_at').execute());
+  const groups = await withTenant(ctx.db, actor, (tx) => tx.selectFrom('user_group').select(['id', 'name']).orderBy('created_at').execute());
   return { defaultGroupId: tenant?.default_group_id ?? null, groups };
 }

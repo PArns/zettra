@@ -74,7 +74,7 @@ export async function speakerStep(
     const inputHash = hash(node.blob_sha256, ctx.router.describe('diarize').model ?? '');
     const cached = force
       ? undefined
-      : await withTenant(ctx.db, actor.tenantId, (tx) =>
+      : await withTenant(ctx.db, actor, (tx) =>
           tx.selectFrom('extraction').select(['id', 'output']).where('node_id', '=', node.id).where('step', '=', 'diarize').where('step_version', '=', DIARIZE_VERSION).where('input_hash', '=', inputHash).where('status', '=', 'succeeded').executeTakeFirst(),
         );
     // Embeddings are stripped when speaker recognition is switched off — then diarize again.
@@ -83,7 +83,7 @@ export async function speakerStep(
     } else {
       const bytes = new Uint8Array(await ctx.blobs.get(node.blob_sha256));
       diar = await ctx.router.diarize(bytes, node.original_name ?? 'audio', { purpose: 'diarize', report });
-      await withTenant(ctx.db, actor.tenantId, (tx) =>
+      await withTenant(ctx.db, actor, (tx) =>
         tx
           .insertInto('extraction')
           .values({ id: newId(), tenant_id: actor.tenantId, node_id: node.id, step: 'diarize', step_version: DIARIZE_VERSION, input_hash: inputHash, model: ctx.router.describe('diarize').model ?? null, status: 'succeeded', output: json(diar), finished_at: new Date() })
@@ -93,7 +93,7 @@ export async function speakerStep(
     }
   }
 
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     // ---- utterances -------------------------------------------------------------------------
     const existing = await tx.selectFrom('utterance').selectAll().where('recording_id', '=', node.id).orderBy('ord').execute();
     const stale = existing.length > 0 && existing[0]!.extraction_id !== asr.extractionId;

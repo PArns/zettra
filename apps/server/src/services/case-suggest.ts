@@ -50,7 +50,7 @@ export async function suggestForTitle(ctx: AppContext, actor: Actor, title: stri
 
 /** Entries that probably belong to an existing case: shared parties and topics, near in time. */
 export async function suggestForCase(ctx: AppContext, actor: Actor, caseId: string, limit = 10): Promise<MemberSuggestion[]> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const rows = await sql<{
       id: string; type: string; title: string | null; occurred_at: Date | null; parties: string[] | null; topics: string[] | null; days_off: number | null; in_case_id: string | null; in_case_title: string | null;
     }>`
@@ -134,7 +134,7 @@ export interface CaseCandidate {
 export async function caseCandidates(ctx: AppContext, actor: Actor, limit = 8): Promise<CaseCandidate[]> {
   const tenant = await ctx.db.selectFrom('tenant').select('settings').where('id', '=', actor.tenantId).executeTakeFirstOrThrow();
   const dismissed = new Set(((tenant.settings as { caseCandidatesDismissed?: string[] }).caseCandidatesDismissed ?? []));
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const rows = await sql<{ org_id: string; org_title: string | null; topic_id: string; topic_title: string | null; id: string; at: Date | null }>`
       select o.id as org_id, o.title as org_title, t.id as topic_id, t.title as topic_title, n.id, n.occurred_at as at
       from node n

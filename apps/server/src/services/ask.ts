@@ -136,7 +136,7 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
   }
 
   if (intent.kind === 'spending') {
-    const rows = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+    const rows = await withTenant(ctx.db, actor, async (tx) =>
       (
         await sql<{ id: string; title: string | null; amount: string; date: Date | null }>`
           select n.id, n.title, a.value_num as amount, coalesce(dd.value_date, n.occurred_at) as date
@@ -185,7 +185,7 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
   if (hits.hits.length === 0) return { ...base, answer: m.nothingFound(), citations: [], mode: 'none' };
 
   const ids = hits.hits.map((h) => h.node.id);
-  const passages = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+  const passages = await withTenant(ctx.db, actor, async (tx) =>
     (
       await sql<{ node_id: string; chunk_id: string; text: string; anchor: unknown; restricted: boolean }>`
         select distinct on (c.node_id) c.node_id, c.id as chunk_id, c.text, c.anchor,
@@ -286,7 +286,7 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
 /** True when one of these nodes is about a local-only topic (LOCAL_ONLY_TOPICS). */
 async function restrictedSubjects(ctx: AppContext, actor: Actor, ids: string[]): Promise<boolean> {
   if (!ids.length) return false;
-  const row = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+  const row = await withTenant(ctx.db, actor, async (tx) =>
     (
       await sql<{ restricted: boolean }>`
         select exists (select 1 from edge e join node t on t.id = e.dst
@@ -298,7 +298,7 @@ async function restrictedSubjects(ctx: AppContext, actor: Actor, ids: string[]):
 }
 
 async function logRun(ctx: AppContext, actor: Actor, r: ModelCallReport) {
-  await withTenant(ctx.db, actor.tenantId, (tx) =>
+  await withTenant(ctx.db, actor, (tx) =>
     tx
       .insertInto('model_run')
       .values({

@@ -214,14 +214,17 @@ export async function leaveCases(tx: Tx, actor: Actor, nodeId: string): Promise<
 
 /** Recomputes a case's cached facts (dates, member count) and its machine title. */
 export async function refreshCase(tx: Tx, caseId: string): Promise<void> {
-  const c = await tx.selectFrom('node').select(['props']).where('id', '=', caseId).executeTakeFirst();
+  const c = await tx.selectFrom('node').select(['props', 'visibility']).where('id', '=', caseId).executeTakeFirst();
   if (!c) return;
   const props = (c.props ?? {}) as CaseProps;
+  // A shared case is described by its shared members only: a personal mail in it must not lend
+  // the case its subject (the member itself is hidden from others by RLS).
   const stats = (
     await sql<{ n: number; first: Date | null; last: Date | null; ids: string[] }>`
       select count(*)::int as n, min(m.occurred_at) as first, max(m.occurred_at) as last, array_agg(m.id) as ids
       from edge e join node m on m.id = e.src and ${caseMemberSql('m')}
-      where e.dst = ${caseId} and e.kind = 'in_case' and e.review <> 'rejected'`.execute(tx)
+      where e.dst = ${caseId} and e.kind = 'in_case' and e.review <> 'rejected'
+        and (${c.visibility === 'personal'} or m.visibility = 'shared')`.execute(tx)
   ).rows[0]!;
   const title = props.titleSource === 'user' || !stats.ids?.length ? undefined : await caseTitle(tx, stats.ids);
   await tx
@@ -238,7 +241,7 @@ export async function refreshCase(tx: Tx, caseId: string): Promise<void> {
 
 /** Assigns every content node not yet in a case (backfill after an upgrade, or on demand). */
 export async function rebuildCases(ctx: AppContext, actor: Actor): Promise<number> {
-  const ids = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+  const ids = await withTenant(ctx.db, actor, async (tx) =>
     (
       await sql<{ id: string }>`
         select n.id from node n
@@ -253,7 +256,7 @@ export async function rebuildCases(ctx: AppContext, actor: Actor): Promise<numbe
   let cases = 0;
   for (const nodeId of ids) {
     if (done.has(nodeId)) continue;
-    const members = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const members = await withTenant(ctx.db, actor, async (tx) => {
       const id = await assignCases(tx, actor, nodeId);
       return id ? (await tx.selectFrom('edge').select('src').where('dst', '=', id).where('kind', '=', 'in_case').execute()).map((m) => m.src) : undefined;
     });
@@ -306,7 +309,7 @@ function deriveStatus(props: CaseProps, openTasks: number, lastAt: string | null
 }
 
 export async function listCases(ctx: AppContext, actor: Actor, opts: { status?: CaseStatus; domainId?: string } = {}): Promise<CaseSummary[]> {
-  const rows = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+  const rows = await withTenant(ctx.db, actor, async (tx) =>
     (
       await sql<{ id: string; title: string | null; props: CaseProps; members: number; open_tasks: number; next_due: Date | null; unreviewed: number }>`
         select c.id, c.title, c.props,
@@ -358,7 +361,7 @@ function payAmount(kind: string | null, props: Record<string, unknown>): number 
 export async function getCase(ctx: AppContext, actor: Actor, id: string, locale: Locale = 'de') {
   const summary = (await listCases(ctx, actor)).find((c) => c.id === id);
   if (!summary) return undefined;
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const timeline = (
       await sql<{ id: string; type: string; title: string | null; summary: string | null; occurred_at: Date | null; edge_id: string; review: string; origin: string; mail_class: string | null; thumb: boolean }>`
         select m.id, m.type, m.title, m.summary, m.occurred_at, e.id as edge_id, e.review, e.origin, m.mail_class,
@@ -415,7 +418,7 @@ export async function getCase(ctx: AppContext, actor: Actor, id: string, locale:
 
 /** User edits: title and status become the user's (never overwritten by the machine). */
 export async function updateCase(ctx: AppContext, actor: Actor, id: string, patch: { title?: string | null; status?: CaseStatus | null }): Promise<boolean> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const c = await tx.selectFrom('node').select('props').where('id', '=', id).where('type', '=', 'case').where('deleted_at', 'is', null).executeTakeFirst();
     if (!c) return false;
     const props = { ...((c.props ?? {}) as CaseProps), userTouched: true };
@@ -442,7 +445,7 @@ export async function updateCase(ctx: AppContext, actor: Actor, id: string, patc
 
 /** A case created by hand from a set of nodes (user-owned from the start). */
 export async function createCase(ctx: AppContext, actor: Actor, title: string, nodeIds: string[]): Promise<string> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const id = newId();
     await tx
       .insertInto('node')
@@ -475,7 +478,7 @@ async function setMembership(tx: Tx, actor: Actor, caseId: string, nodeId: strin
 
 /** Add (confirmed) or remove (rejected — stays out on later runs) a member, by explicit user action. */
 export async function setCaseMember(ctx: AppContext, actor: Actor, caseId: string, nodeId: string, member: boolean): Promise<boolean> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const c = await tx.selectFrom('node').select('id').where('id', '=', caseId).where('type', '=', 'case').where('deleted_at', 'is', null).executeTakeFirst();
     const n = await tx.selectFrom('node').select('id').where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst();
     if (!c || !n) return false;

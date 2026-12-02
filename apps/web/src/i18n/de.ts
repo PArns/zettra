@@ -849,7 +849,7 @@ export const de = {
       activeShort: 'aktiv',
       pausedShort: 'pausiert',
       shared: 'Für alle',
-      sharedTitle: 'Geteilt: alle in diesem Zettra sehen das Konto. Aus: nur du siehst es, Importe zählen für dich.',
+      sharedTitle: 'Geteilt: alle in diesem Zettra sehen das Konto und seine Mails und Termine. Aus: nur du siehst das Konto und alles, was es importiert (auch Anhänge und daraus erkannte Aufgaben) – auch Owner nicht. Personen und Firmen daraus bleiben für alle sichtbar, die Mail selbst nicht. Importe zählen für dich.',
       syncNow: 'Jetzt synchronisieren',
       removeTitle: 'Verbindung entfernen (Daten bleiben)',
       removeConfirm: '„{name}“ trennen? Bereits importierte Mails/Termine bleiben erhalten.',

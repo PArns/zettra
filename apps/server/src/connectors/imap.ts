@@ -69,7 +69,7 @@ export async function syncImap(ctx: AppContext, actor: Actor, account: AccountRo
           if (!msg || !msg.source) continue;
           const messageId = msg.envelope?.messageId?.trim();
           const known = messageId
-            ? await withTenant(ctx.db, actor.tenantId, (tx) =>
+            ? await withTenant(ctx.db, actor, (tx) =>
                 tx.selectFrom('node').select('id').where('type', '=', 'email').where('source_ref', '=', messageId).where('deleted_at', 'is', null).executeTakeFirst(),
               )
             : undefined;

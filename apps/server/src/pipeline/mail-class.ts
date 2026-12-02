@@ -12,7 +12,7 @@ export interface MailSignals {
 /** The user's explicit rule for a sender address (stored on the person node, set via the UI/API). */
 async function senderRule(ctx: AppContext, actor: Actor, address: string | null | undefined): Promise<MailClass | undefined> {
   if (!address) return undefined;
-  const row = await withTenant(ctx.db, actor.tenantId, (tx) =>
+  const row = await withTenant(ctx.db, actor, (tx) =>
     tx
       .selectFrom('node')
       .select(sql<string | null>`props->>'mailClass'`.as('rule'))
@@ -31,7 +31,7 @@ async function senderRule(ctx: AppContext, actor: Actor, address: string | null 
  * overwritten (invariant 5); a sender rule beats every signal.
  */
 export async function applyMailClass(ctx: AppContext, actor: Actor, nodeId: string, signals: MailSignals): Promise<MailClass> {
-  const node = await withTenant(ctx.db, actor.tenantId, (tx) =>
+  const node = await withTenant(ctx.db, actor, (tx) =>
     tx.selectFrom('node').select(['props', 'security']).where('id', '=', nodeId).executeTakeFirstOrThrow(),
   );
   const props = node.props as { folder?: string; labels?: string[]; bulk?: boolean };
@@ -49,7 +49,7 @@ export async function applyMailClass(ctx: AppContext, actor: Actor, nodeId: stri
     : // Extracted before headers were kept: fall back to the old bulk flag.
       { mailClass: rule ?? (props.bulk ? 'bulk' : 'normal'), confidence: 0.6, reasons: [] };
 
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const existing = await tx.selectFrom('node_field').select(['id', 'value_text', 'review']).where('node_id', '=', nodeId).where('key', '=', 'mail_class').execute();
     const decided = existing.find((f) => f.review === 'confirmed' || f.review === 'corrected');
     // The user's own verdict on this mail stands — unless they have since set a rule for the sender.

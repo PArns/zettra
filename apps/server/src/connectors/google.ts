@@ -209,7 +209,7 @@ async function syncGmail(ctx: AppContext, actor: Actor, account: AccountRow, tok
     const messageId = /^message-id:\s*(<[^>]+>)/im.exec(head)?.[1];
     const subject = /^subject:\s*(.*)$/im.exec(head)?.[1]?.trim() ?? 'mail';
     if (messageId) {
-      const known = await withTenant(ctx.db, actor.tenantId, (tx) =>
+      const known = await withTenant(ctx.db, actor, (tx) =>
         tx.selectFrom('node').select('id').where('type', '=', 'email').where('source_ref', '=', messageId).where('deleted_at', 'is', null).executeTakeFirst(),
       );
       if (known) {

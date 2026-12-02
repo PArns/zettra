@@ -58,7 +58,7 @@ const localToday = () => {
 
 export async function openTasks(ctx: AppContext, actor: Actor, today = localToday(), domainId?: string, locale: Locale = 'de', soonDays?: number): Promise<TaskItem[]> {
   const horizon = soonDays ?? (await reminderPrefs(ctx, actor)).days;
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const rows = await sql<{
       id: string; title: string; occurred_at: Date | null; props: Record<string, unknown>;
       doc_id: string | null; doc_title: string | null; has_iban: boolean; amount: string | null;
@@ -101,7 +101,7 @@ export async function updateTask(
   patch: { done?: boolean; dismissed?: boolean; snoozeDays?: number; title?: string; due?: string | null },
   opts: { agent?: boolean } = {},
 ): Promise<boolean> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const t = await tx.selectFrom('node').select(['props', 'title', 'source', 'source_ref', 'owner_id']).where('id', '=', id).where('type', '=', 'task').executeTakeFirst();
     if (!t) return false;
     // An agent (MCP) only changes tasks an agent created for this person; the person's own and
@@ -170,7 +170,7 @@ export async function createTask(
   actor: Actor,
   input: { title: string; due?: string | undefined; forNode?: string | undefined; kind?: string | undefined; origin: 'user' | 'agent'; agent?: string | undefined },
 ): Promise<string | undefined> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     if (input.forNode) {
       const target = await tx.selectFrom('node').select('id').where('id', '=', input.forNode).where('deleted_at', 'is', null).executeTakeFirst();
       if (!target) return undefined;
@@ -223,7 +223,7 @@ export interface LedgerItem {
 
 /** Life ledger: recurring costs per provider (latest document wins), normalised to per month. */
 export async function ledger(ctx: AppContext, actor: Actor, domainId?: string): Promise<{ items: LedgerItem[]; monthlyTotal: number; yearlyTotal: number }> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const rows = await sql<{
       node_id: string; title: string | null; issuer: string | null; monthly: string; amount: string | null; interval: string | null; review: string;
     }>`
@@ -267,7 +267,7 @@ export interface ContractItem {
 
 /** Contract radar: everything with a term, sorted by the cancellation window. */
 export async function contracts(ctx: AppContext, actor: Actor, domainId?: string): Promise<ContractItem[]> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const rows = await sql<{
       node_id: string; title: string | null; issuer: string | null; cancel_by: Date | null; contract_end: Date | null; notice: string | null; monthly: string | null;
     }>`
@@ -303,7 +303,7 @@ export async function contracts(ctx: AppContext, actor: Actor, domainId?: string
 
 /** New machine-made connections the user may want to glance at ("Zia hat verknüpft …"). */
 export async function recentLinks(ctx: AppContext, actor: Actor, limit = 6, domainId?: string) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) =>
+  return withTenant(ctx.db, actor, async (tx) =>
     (
       await sql<{
         id: string; kind: string; confidence: number; evidence: Array<{ reason?: string; quote?: string; agent?: string }>; origin: string;
@@ -331,13 +331,13 @@ export interface ReminderPrefs {
 }
 
 export async function reminderPrefs(ctx: AppContext, actor: Actor): Promise<ReminderPrefs> {
-  const row = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('app_user').select(['remind_days', 'daily_brief']).where('id', '=', actor.userId).executeTakeFirst());
+  const row = await withTenant(ctx.db, actor, (tx) => tx.selectFrom('app_user').select(['remind_days', 'daily_brief']).where('id', '=', actor.userId).executeTakeFirst());
   return { days: row?.remind_days ?? 7, dailyBrief: row?.daily_brief ?? true };
 }
 
 export async function setReminderPrefs(ctx: AppContext, actor: Actor, patch: Partial<ReminderPrefs>): Promise<void> {
   if (patch.days === undefined && patch.dailyBrief === undefined) return;
-  await withTenant(ctx.db, actor.tenantId, (tx) =>
+  await withTenant(ctx.db, actor, (tx) =>
     tx
       .updateTable('app_user')
       .set({ ...(patch.days !== undefined ? { remind_days: patch.days } : {}), ...(patch.dailyBrief !== undefined ? { daily_brief: patch.dailyBrief } : {}) })
@@ -359,7 +359,7 @@ export async function attention(ctx: AppContext, actor: Actor, domainId?: string
   ]);
   const counts = { overdue: 0, today: 0, week: 0, later: 0, undated: 0 } as Record<Bucket, number>;
   for (const t of tasks) counts[t.bucket]++;
-  const newToday = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+  const newToday = await withTenant(ctx.db, actor, async (tx) =>
     (
       await sql<{ n: number }>`select count(*)::int as n from node n where n.deleted_at is null and n.type in ('document','email','note') and n.created_at > now() - interval '24 hours' and ${domainId ? inDomainSql('n', domainId) : sql<boolean>`true`}`.execute(tx)
     ).rows[0]!.n,
@@ -374,7 +374,7 @@ export async function brief(ctx: AppContext, actor: Actor, domainId?: string, lo
   const a = await attention(ctx, actor, domainId, locale);
   // The daily summary is switched off: nothing to read out.
   if (!a.reminders.dailyBrief) return { text: '', lines: [] as string[] };
-  const user = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('app_user').select('display_name').where('id', '=', actor.userId).executeTakeFirst());
+  const user = await withTenant(ctx.db, actor, (tx) => tx.selectFrom('app_user').select('display_name').where('id', '=', actor.userId).executeTakeFirst());
   const lines: string[] = [`${m.hello(new Date().getHours())}${user?.display_name ? `, ${user.display_name}` : ''}. ${m.todayIs(f.longDay(a.today))}`];
   const list = (items: TaskItem[]) => items.slice(0, 3).map((t) => t.title).join('; ');
   const overdue = a.tasks.filter((t) => t.bucket === 'overdue');
@@ -399,7 +399,7 @@ export async function brief(ctx: AppContext, actor: Actor, domainId?: string, lo
 
 /** Learning curve (design doc §18 #5): how often the machine was right, per task and origin. */
 export async function quality(ctx: AppContext, actor: Actor) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const edges = await sql<{ kind: string; origin: string; review: string; n: number }>`
       select kind, origin, review, count(*)::int as n from edge
       where origin in ('heuristic', 'model', 'agent') group by 1, 2, 3`.execute(tx);
@@ -444,7 +444,7 @@ export async function quality(ctx: AppContext, actor: Actor) {
 }
 
 async function fieldMap(ctx: AppContext, actor: Actor, nodeId: string) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const node = await tx.selectFrom('node').select(['title']).where('id', '=', nodeId).executeTakeFirst();
     if (!node) return undefined;
     const rows = await tx

@@ -103,7 +103,7 @@ function view(r: { id: string; kind: string; name: string; config: unknown; secr
 }
 
 export async function listAccounts(ctx: AppContext, actor: Actor): Promise<AccountView[]> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) =>
+  return withTenant(ctx.db, actor, async (tx) =>
     (await tx.selectFrom('account').select(['id', 'kind', 'name', 'config', 'secret_ref', 'last_sync_at', 'last_error', 'cursor', 'owner_id']).where(visibleTo(actor)).orderBy('created_at').execute()).map(view),
   );
 }
@@ -111,7 +111,7 @@ export async function listAccounts(ctx: AppContext, actor: Actor): Promise<Accou
 export async function createAccount(ctx: AppContext, actor: Actor, input: AccountInput): Promise<AccountView> {
   const id = newId();
   const secret = 'password' in input ? ctx.secrets.encrypt(input.password) : null;
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const row = await tx
       .insertInto('account')
       .values({
@@ -136,11 +136,11 @@ export async function updateAccount(
   id: string,
   patch: { name?: string; domain?: string | null; domains?: string[]; domainMode?: z.infer<typeof domainMode>; enabled?: boolean; password?: string; config?: Record<string, unknown>; shared?: boolean },
 ) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const row = await tx.selectFrom('account').select(['config', 'owner_id']).where('id', '=', id).where(visibleTo(actor)).executeTakeFirst();
     if (!row) return false;
     // Sharing is the owner's decision; a shared account becomes personal again only for the person
-    // who takes it over (shortcut: anyone who sees it may; restrict to admins if tenants need that).
+    // who takes it over (the API lets only an owner of the tenant do that: it hides the history).
     const owner = patch.shared === true && row.owner_id === actor.userId ? null : patch.shared === false && row.owner_id === null ? actor.userId || null : row.owner_id;
     const config = { ...(row.config as Record<string, unknown>) };
     if (patch.domains !== undefined || patch.domain !== undefined) {
@@ -160,25 +160,27 @@ export async function updateAccount(
       })
       .where('id', '=', id)
       .execute();
+    // Personal ↔ shared: what the account synced (and what was made from it) follows.
+    if (owner !== row.owner_id) await sql`select zettra_apply_account_visibility(${id}::uuid)`.execute(tx);
     return true;
   });
 }
 
 export async function deleteAccount(ctx: AppContext, actor: Actor, id: string) {
   // Synced items stay (they are the user's documents); only the connection goes away.
-  return withTenant(ctx.db, actor.tenantId, async (tx) => Number((await tx.deleteFrom('account').where('id', '=', id).where(visibleTo(actor)).executeTakeFirst()).numDeletedRows) > 0);
+  return withTenant(ctx.db, actor, async (tx) => Number((await tx.deleteFrom('account').where('id', '=', id).where(visibleTo(actor)).executeTakeFirst()).numDeletedRows) > 0);
 }
 
 /** An account the actor may see (background jobs run as a system actor and see all). */
 export async function loadAccount(ctx: AppContext, actor: Actor, id: string): Promise<AccountRow | undefined> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const r = await tx.selectFrom('account').select(['id', 'kind', 'name', 'config', 'secret_ref', 'cursor', 'owner_id']).where('id', '=', id).where(visibleTo(actor)).executeTakeFirst();
     return r ? { ...r, config: r.config as Record<string, unknown>, cursor: (r.cursor ?? {}) as Record<string, unknown> } : undefined;
   });
 }
 
 export async function saveSyncState(ctx: AppContext, actor: Actor, id: string, cursor: Record<string, unknown>, error: string | null) {
-  await withTenant(ctx.db, actor.tenantId, (tx) =>
+  await withTenant(ctx.db, actor, (tx) =>
     tx.updateTable('account').set({ cursor: json(cursor), last_sync_at: new Date(), last_error: error }).where('id', '=', id).execute(),
   );
 }

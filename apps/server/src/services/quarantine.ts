@@ -113,18 +113,18 @@ function shape(r: Row, scope: QuarantineScope): QuarantineItem {
 }
 
 export async function listQuarantine(ctx: AppContext, actor: Actor, scope: QuarantineScope): Promise<QuarantineItem[]> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => (await rows(tx, actor, scope)).map((r) => shape(r, scope)));
+  return withTenant(ctx.db, actor, async (tx) => (await rows(tx, actor, scope)).map((r) => shape(r, scope)));
 }
 
 export async function quarantineCount(ctx: AppContext, actor: Actor, scope: QuarantineScope): Promise<number> {
-  const r = await withTenant(ctx.db, actor.tenantId, (tx) =>
+  const r = await withTenant(ctx.db, actor, (tx) =>
     sql<{ n: number }>`select count(*)::int as n from node n where n.security = 'quarantined' and n.deleted_at is null and ${visible(actor, scope)}`.execute(tx),
   );
   return r.rows[0]?.n ?? 0;
 }
 
 export async function getQuarantined(ctx: AppContext, actor: Actor, scope: QuarantineScope, id: string): Promise<QuarantineItem | undefined> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const r = (await rows(tx, actor, scope, id))[0];
     return r ? shape(r, scope) : undefined;
   });
@@ -137,12 +137,12 @@ export async function getQuarantined(ctx: AppContext, actor: Actor, scope: Quara
 export async function rescan(ctx: AppContext, actor: Actor, scope: QuarantineScope, id: string): Promise<{ verdict: string } | undefined> {
   const item = await getQuarantined(ctx, actor, scope, id);
   if (!item?.sha256) return undefined;
-  const node = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['original_name', 'mime']).where('id', '=', id).executeTakeFirstOrThrow());
+  const node = await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select(['original_name', 'mime']).where('id', '=', id).executeTakeFirstOrThrow());
   const bytes = new Uint8Array(await ctx.blobs.get(item.sha256));
   // The node is 'quarantined' here, so the step records the new verdict (only a release is kept).
   const out = await securityStep(ctx, actor.tenantId, { id, blob_sha256: item.sha256, original_name: node.original_name, mime: node.mime, security: 'quarantined' }, bytes, node.mime ?? undefined, true);
   if (out.verdict !== 'quarantined') {
-    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    await withTenant(ctx.db, actor, async (tx) => {
       await tx.updateTable('node').set({ status: 'ingesting', error: null, updated_at: new Date() }).where('id', '=', id).execute();
       await ctx.queue.enqueuePipeline(tx, { tenantId: actor.tenantId, nodeId: id });
     });
@@ -155,7 +155,7 @@ export async function release(ctx: AppContext, actor: Actor, scope: QuarantineSc
   const item = await getQuarantined(ctx, actor, scope, id);
   if (!item) return 'not_found';
   if (!item.canRelease) return 'forbidden';
-  await withTenant(ctx.db, actor.tenantId, async (tx) => {
+  await withTenant(ctx.db, actor, async (tx) => {
     await tx
       .updateTable('node')
       .set({
@@ -191,7 +191,7 @@ export async function release(ctx: AppContext, actor: Actor, scope: QuarantineSc
 export async function purge(ctx: AppContext, actor: Actor, scope: QuarantineScope, id: string): Promise<boolean> {
   const item = await getQuarantined(ctx, actor, scope, id);
   if (!item) return false;
-  await withTenant(ctx.db, actor.tenantId, async (tx) => {
+  await withTenant(ctx.db, actor, async (tx) => {
     await leaveCases(tx, actor, id);
     await tx.deleteFrom('node').where('id', '=', id).execute();
     if (item.sha256) {

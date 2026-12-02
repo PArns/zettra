@@ -88,7 +88,7 @@ export async function addUser(ctx: AppContext, actor: Actor, input: { email: str
   const email = input.email.trim().toLowerCase();
   if (await ctx.db.selectFrom('credential').select('email').where('email', '=', email).executeTakeFirst()) return undefined;
   const userId = newId();
-  await withTenant(ctx.db, actor.tenantId, (tx) =>
+  await withTenant(ctx.db, actor, (tx) =>
     // Without a group the trigger puts the person into the tenant's default group.
     tx.insertInto('app_user').values({ id: userId, tenant_id: actor.tenantId, email, display_name: input.displayName ?? '', role: input.role, ...(input.groupId ? { group_id: input.groupId } : {}) }).execute(),
   );
@@ -350,7 +350,7 @@ export async function redeemLink(ctx: AppContext, token: string, password: strin
 
 /** People of a tenant and open invitations (owner view). */
 export async function listPeople(ctx: AppContext, actor: Actor) {
-  const users = await withTenant(ctx.db, actor.tenantId, (tx) =>
+  const users = await withTenant(ctx.db, actor, (tx) =>
     tx.selectFrom('app_user').select(['id', 'email', 'display_name', 'role', 'last_login_at', 'created_at']).orderBy('created_at').execute(),
   );
   const invites = await ctx.db
@@ -379,7 +379,7 @@ export async function updateProfile(
   actor: Actor,
   patch: { displayName?: string; locale?: 'de' | 'en' | null; timezone?: string; timezoneAuto?: boolean; onboardingStep?: string | null; onboarded?: boolean },
 ): Promise<void> {
-  await withTenant(ctx.db, actor.tenantId, (tx) =>
+  await withTenant(ctx.db, actor, (tx) =>
     tx
       .updateTable('app_user')
       .set({

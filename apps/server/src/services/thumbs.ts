@@ -18,7 +18,7 @@ const inflight = new Map<string, Promise<Buffer | undefined>>();
  * never rendered: the rasteriser would resolve its external references (local files).
  */
 export async function thumbnail(ctx: AppContext, actor: Actor, nodeId: string): Promise<Buffer | undefined> {
-  const node = await withTenant(ctx.db, actor.tenantId, (tx) =>
+  const node = await withTenant(ctx.db, actor, (tx) =>
     tx.selectFrom('node').select(['blob_sha256', 'mime', 'content_kind', 'security']).where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst(),
   );
   if (!node?.blob_sha256) return undefined;

@@ -63,7 +63,7 @@ async function stateInTx(tx: Tx, nodeId: string): Promise<PageState> {
 
 /** The current page of a node (version 0 and an optional seed when nothing was written yet). */
 export async function getPage(ctx: AppContext, actor: Actor, nodeId: string): Promise<PageState | undefined> {
-  const r = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+  const r = await withTenant(ctx.db, actor, async (tx) => {
     if (!(await liveNode(tx, nodeId))) return undefined;
     const state = await stateInTx(tx, nodeId);
     const blob = state.version === 0 && !state.seed
@@ -85,7 +85,7 @@ export async function getPage(ctx: AppContext, actor: Actor, nodeId: string): Pr
  * `mentions` edges and schedules re-indexing. Originals and extractions are never touched.
  */
 export async function savePage(ctx: AppContext, actor: Actor, nodeId: string, input: SaveInput): Promise<SaveResult> {
-  return withTenant(ctx.db, actor.tenantId, (tx) => savePageInTx(ctx, tx, actor, nodeId, input));
+  return withTenant(ctx.db, actor, (tx) => savePageInTx(ctx, tx, actor, nodeId, input));
 }
 
 async function savePageInTx(ctx: AppContext, tx: Tx, actor: Actor, nodeId: string, input: SaveInput): Promise<SaveResult> {
@@ -257,7 +257,7 @@ async function syncMentions(tx: Tx, actor: Actor, nodeId: string, ids: string[])
 }
 
 export async function listPageVersions(ctx: AppContext, actor: Actor, nodeId: string) {
-  return withTenant(ctx.db, actor.tenantId, (tx) =>
+  return withTenant(ctx.db, actor, (tx) =>
     tx
       .selectFrom('page_version as v')
       .leftJoin('app_user as u', 'u.id', 'v.author_id')
@@ -270,14 +270,14 @@ export async function listPageVersions(ctx: AppContext, actor: Actor, nodeId: st
 }
 
 export async function getPageVersion(ctx: AppContext, actor: Actor, nodeId: string, version: number) {
-  return withTenant(ctx.db, actor.tenantId, (tx) =>
+  return withTenant(ctx.db, actor, (tx) =>
     tx.selectFrom('page_version').select(['version', 'doc', 'origin', 'author_id', 'created_at']).where('node_id', '=', nodeId).where('version', '=', version).executeTakeFirst(),
   );
 }
 
 /** Restoring never rewrites history: the old content becomes a new version. */
 export async function restorePageVersion(ctx: AppContext, actor: Actor, nodeId: string, version: number, baseVersion: number): Promise<SaveResult> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const old = await tx.selectFrom('page_version').select('doc').where('node_id', '=', nodeId).where('version', '=', version).executeTakeFirst();
     if (!old) return { status: 'not_found' };
     return savePageInTx(ctx, tx, actor, nodeId, { doc: old.doc as PageDoc, baseVersion, origin: 'restore', restoredFrom: version });
@@ -286,7 +286,7 @@ export async function restorePageVersion(ctx: AppContext, actor: Actor, nodeId: 
 
 /** A new, empty (or pre-filled) note — no blob: its page is the content from the first keystroke. */
 export async function createNote(ctx: AppContext, actor: Actor, input: { title?: string; doc?: PageDoc }): Promise<string> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const id = newId();
     await tx
       .insertInto('node')
@@ -334,7 +334,7 @@ export async function recentNodes(
   actor: Actor,
   opts: { types: string[]; limit?: number; domainId?: string | undefined; pinnedFirst?: boolean },
 ): Promise<RecentItem[]> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const rows = await sql<{ id: string; type: string; title: string | null; summary: string | null; edited_at: Date; pinned: boolean }>`
       select n.id, n.type, n.title, n.summary,
              greatest(n.created_at, coalesce((select max(v.created_at) from page_version v where v.node_id = n.id), n.created_at)) as edited_at,

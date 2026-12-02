@@ -351,6 +351,19 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return user;
   };
 
+  /** Tenant-wide settings and other people's files: owners (and super admins); everyone without login. */
+  const isAdmin = (c: { get: (k: 'user') => SessionUser | undefined }) => !authOn || c.get('user')?.role === 'owner' || !!c.get('user')?.superadmin;
+  const admin = (c: { get: (k: 'user') => SessionUser | undefined }) => {
+    if (!isAdmin(c)) throw new HttpError(403, 'only an owner can change this');
+  };
+  /** A file's own person or an owner may change its processing; the node must exist. */
+  const ownFileOrAdmin = async (c: { get: (k: 'user') => SessionUser | undefined }, id: string) => {
+    const node = await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select(['owner_id', 'security']).where('id', '=', id).executeTakeFirst());
+    if (!node) throw new HttpError(404, 'node not found');
+    if (node.owner_id && node.owner_id !== actor.userId && !isAdmin(c)) throw new HttpError(403, 'only its owner or an owner of the account can change this file');
+    return node;
+  };
+
   app.get('/api/account/people', async (c) => c.json(await listPeople(ctx, owner(c).actor)));
   app.get('/api/account/groups', async (c) => c.json(await groupNames(ctx, owner(c).actor)));
   // Personal MCP tokens (gated by the `mcp` feature above): an agent acts as exactly this person.
@@ -407,7 +420,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
 
   app.get('/api/health', async (c) => {
-    await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').limit(1).execute());
+    await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select('id').limit(1).execute());
     return c.json({ ok: true, role: ctx.config.ROLE });
   });
 
@@ -429,7 +442,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
 
   // ---- Zia ------------------------------------------------------------------------------
   const domainOf = async (key: string | undefined) =>
-    key && key !== 'all' ? withTenant(ctx.db, actor.tenantId, (tx) => domainIdForKey(tx, key)) : undefined;
+    key && key !== 'all' ? withTenant(ctx.db, actor, (tx) => domainIdForKey(tx, key)) : undefined;
 
   app.post('/api/ask', async (c) => {
     const input = parse(z.object({ question: z.string().min(2).max(1000), domain: z.string().max(60).optional() }), await c.req.json());
@@ -555,8 +568,15 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const input = parse(z.object({ kind: z.enum(['imap', 'ics', 'caldav']), config: z.record(z.string(), z.unknown()), password: z.string().max(500).optional() }), await c.req.json());
     return c.json(await testConnection({ kind: input.kind, config: input.config, ...(input.password ? { password: input.password } : {}) }));
   });
+  /** A tenant-shared account is everyone's: only an owner changes, takes over or deletes it. */
+  const sharedAccountGuard = async (c: { get: (k: 'user') => SessionUser | undefined }, id: string) => {
+    const account = await loadAccount(ctx, actor, id);
+    if (!account) throw new HttpError(404, 'account not found');
+    if (account.owner_id === null && !isAdmin(c)) throw new HttpError(403, 'only an owner can change a shared account');
+  };
   app.patch('/api/accounts/:id', async (c) => {
     const id = parse(uuid, c.req.param('id'));
+    await sharedAccountGuard(c, id);
     const patch = parse(
       z.object({
         name: z.string().min(1).max(80).optional(),
@@ -585,6 +605,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({ ok: true, reclassified });
   });
   app.delete('/api/accounts/:id', async (c) => {
+    await sharedAccountGuard(c, parse(uuid, c.req.param('id')));
     if (!(await deleteAccount(ctx, actor, parse(uuid, c.req.param('id'))))) throw new HttpError(404, 'account not found');
     return c.json({ ok: true });
   });
@@ -618,7 +639,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   app.post('/api/events/:id/note', async (c) => {
     const id = parse(uuid, c.req.param('id'));
     const input = parse(z.object({ text: z.string().min(1).max(200_000), title: z.string().max(300).optional() }), await c.req.json());
-    const event = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['title']).where('id', '=', id).where('type', '=', 'event').executeTakeFirst());
+    const event = await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select(['title']).where('id', '=', id).where('type', '=', 'event').executeTakeFirst());
     if (!event) throw new HttpError(404, 'event not found');
     const r = await ingest(ctx, actor, {
       bytes: new TextEncoder().encode(input.text),
@@ -687,19 +708,6 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   const operator = (c: { get: (k: 'user') => SessionUser | undefined }) => {
     if (authOn && !c.get('user')?.superadmin) throw new HttpError(403, 'only a super admin can change this');
   };
-  /** Tenant-wide settings and other people's files: owners (and super admins); everyone without login. */
-  const isAdmin = (c: { get: (k: 'user') => SessionUser | undefined }) => !authOn || c.get('user')?.role === 'owner' || !!c.get('user')?.superadmin;
-  const admin = (c: { get: (k: 'user') => SessionUser | undefined }) => {
-    if (!isAdmin(c)) throw new HttpError(403, 'only an owner can change this');
-  };
-  /** A file's own person or an owner may change its processing; the node must exist. */
-  const ownFileOrAdmin = async (c: { get: (k: 'user') => SessionUser | undefined }, id: string) => {
-    const node = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['owner_id', 'security']).where('id', '=', id).executeTakeFirst());
-    if (!node) throw new HttpError(404, 'node not found');
-    if (node.owner_id && node.owner_id !== actor.userId && !isAdmin(c)) throw new HttpError(403, 'only its owner or an owner of the account can change this file');
-    return node;
-  };
-
   /** Where Zia's language model runs and the tenant's privacy policy (read-only for everyone). */
   app.get('/api/ai', (c) =>
     c.json({
@@ -740,7 +748,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       { linkTo: field('linkTo'), linkKind: field('linkKind'), domain: field('domain'), tag: field('tag') },
     );
     if (target.linkTo) {
-      const exists = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('id', '=', target.linkTo!).where('deleted_at', 'is', null).executeTakeFirst());
+      const exists = await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select('id').where('id', '=', target.linkTo!).where('deleted_at', 'is', null).executeTakeFirst());
       if (!exists) throw new HttpError(404, 'linkTo node not found');
     }
     const max = ctx.config.MAX_UPLOAD_MB * 1024 * 1024;
@@ -839,7 +847,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   /** Counts for the inbox class filter (one grouped query over the typed columns). */
   app.get('/api/nodes/counts', async (c) => {
     const types = (c.req.query('type') ?? 'document,note,email').split(',').filter(Boolean);
-    const row = await withTenant(ctx.db, actor.tenantId, async (tx) =>
+    const row = await withTenant(ctx.db, actor, async (tx) =>
       (
         await sql<{ all: number; normal: number; bulk: number; spam: number; quarantined: number }>`
           select count(*) filter (where mail_class is distinct from 'spam')::int as all,
@@ -899,7 +907,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
 
   app.get('/api/nodes/:id/file', async (c) => {
     const id = parse(uuid, c.req.param('id'));
-    const node = await withTenant(ctx.db, actor.tenantId, (tx) =>
+    const node = await withTenant(ctx.db, actor, (tx) =>
       tx.selectFrom('node').select(['blob_sha256', 'mime', 'original_name', 'security']).where('id', '=', id).executeTakeFirst(),
     );
     if (!node?.blob_sha256) throw new HttpError(404, 'no file');
@@ -948,7 +956,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
   app.delete('/api/senders/:id/mail-rule', async (c) => {
     const id = parse(uuid, c.req.param('id'));
-    await withTenant(ctx.db, actor.tenantId, (tx) => tx.updateTable('node').set({ props: sql`props - 'mailClass'` }).where('id', '=', id).where('type', '=', 'person').execute());
+    await withTenant(ctx.db, actor, (tx) => tx.updateTable('node').set({ props: sql`props - 'mailClass'` }).where('id', '=', id).where('type', '=', 'person').execute());
     return c.json({ ok: true });
   });
 
@@ -957,7 +965,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const id = parse(uuid, c.req.param('id'));
     const input = parse(z.object({ action: z.enum(['release', 'quarantine']) }), await c.req.json());
     await ownFileOrAdmin(c, id);
-    const ok = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const ok = await withTenant(ctx.db, actor, async (tx) => {
       const node = await tx.selectFrom('node').select(['security', 'blob_sha256', 'props']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
       if (!node?.blob_sha256) return false;
       // Releasing a blocked file is an admin decision (a scanner hit: super admin), see quarantine.ts.
@@ -1004,7 +1012,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const input = parse(z.object({ src: uuid, dst: uuid, kind: z.enum(EDGE_KINDS) }), await c.req.json());
     const id = await addEdge(ctx, actor, input.src, input.dst, input.kind);
     // A link the user draws can join two matters into one case.
-    if ((CASE_EDGES as readonly string[]).includes(input.kind)) await withTenant(ctx.db, actor.tenantId, (tx) => assignCases(tx, actor, input.src));
+    if ((CASE_EDGES as readonly string[]).includes(input.kind)) await withTenant(ctx.db, actor, (tx) => assignCases(tx, actor, input.src));
     return c.json({ id }, 201);
   });
 
@@ -1369,7 +1377,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
 
   app.get('/api/debug/model-runs', async (c) => {
     admin(c);
-    return c.json(await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('model_run').selectAll().orderBy('created_at', 'desc').limit(100).execute()));
+    return c.json(await withTenant(ctx.db, actor, (tx) => tx.selectFrom('model_run').selectAll().orderBy('created_at', 'desc').limit(100).execute()));
   });
 
   return app;

@@ -462,7 +462,7 @@ async function embedNode(
  * budget (MAX_CONTAINER_FILES) kept on the top-level node. Re-runs only draw for children beyond what they already got.
  */
 async function claimChildren(ctx: AppContext, actor: Actor, nodeId: string, wanted: number): Promise<{ depth: number; granted: number }> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     let root = nodeId;
     let depth = 0;
     for (; depth <= MAIL_LIMITS.maxNesting; depth++) {
@@ -488,7 +488,7 @@ async function claimChildren(ctx: AppContext, actor: Actor, nodeId: string, want
 }
 
 async function noteDropped(ctx: AppContext, actor: Actor, nodeId: string, dropped: number, reason: 'spam' | 'nesting' | 'limits' | 'quota'): Promise<void> {
-  await withTenant(ctx.db, actor.tenantId, (tx) =>
+  await withTenant(ctx.db, actor, (tx) =>
     tx
       .updateTable('node')
       .set({ props: sql`props || jsonb_build_object('droppedAttachments', ${dropped}::int, 'droppedReason', ${reason}::text)` })
@@ -518,7 +518,7 @@ async function applyArchive(ctx: AppContext, actor: Actor, nodeId: string, all: 
 /** Ingests a child (archive entry, attachment); false when the owner's quota refused it. */
 async function ingestChild(ctx: AppContext, actor: Actor, input: IngestInput): Promise<boolean> {
   try {
-    await withTenant(ctx.db, actor.tenantId, (tx) => ingestInTx(ctx, tx, actor, input));
+    await withTenant(ctx.db, actor, (tx) => ingestInTx(ctx, tx, actor, input));
     return true;
   } catch (err) {
     if (quotaError(err)) return false;
@@ -535,7 +535,7 @@ async function withinQuota<T extends { bytes: Uint8Array }>(ctx: AppContext, act
   if (items.length === 0 || (room.bytes === null && room.docs === null)) return { take: items, dropped: 0 };
   const shas = items.map((i) => sha256Hex(i.bytes));
   const known = new Set(
-    (await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('blob_sha256').where('blob_sha256', 'in', shas).where('deleted_at', 'is', null).execute())).map((r) => r.blob_sha256),
+    (await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select('blob_sha256').where('blob_sha256', 'in', shas).where('deleted_at', 'is', null).execute())).map((r) => r.blob_sha256),
   );
   const fits = new Set(takeWithinRoom(items.filter((_, i) => !known.has(shas[i]!)), (i) => i.bytes.length, room).take);
   const take = items.filter((it, i) => known.has(shas[i]!) || fits.has(it));
@@ -559,7 +559,7 @@ async function applyEmail(ctx: AppContext, actor: Actor, nodeId: string, extract
   const limited = email.attachments.length - wanted.slice(0, granted).length;
   if (overQuota > 0) await noteDropped(ctx, actor, nodeId, limited + overQuota, 'quota');
   else if (limited > 0) await noteDropped(ctx, actor, nodeId, limited, mailClass === 'spam' ? 'spam' : depth >= MAIL_LIMITS.maxNesting ? 'nesting' : 'limits');
-  await withTenant(ctx.db, actor.tenantId, async (tx) => {
+  await withTenant(ctx.db, actor, async (tx) => {
     if (email.messageId) {
       await tx
         .updateTable('node')
@@ -674,7 +674,7 @@ async function runEventSteps(
     attendees,
   });
   await writeChunks(ctx, actor.tenantId, nodeId, [{ text }], null, outcome, policy, report);
-  await withTenant(ctx.db, actor.tenantId, async (tx) => {
+  await withTenant(ctx.db, actor, async (tx) => {
     for (const p of [organizer, ...attendees].filter((x): x is Party => !!x)) {
       const personId = await personFor(tx, actor, { address: p.email, ...(p.name ? { name: p.name } : {}) });
       await tx
@@ -696,7 +696,7 @@ async function runEventSteps(
  * calendar sync already knows the occurrence (same UID/key), the existing event is linked.
  */
 async function applyCalendarFile(ctx: AppContext, actor: Actor, nodeId: string, events: CalendarEvent[]): Promise<void> {
-  const parentEmail = await withTenant(ctx.db, actor.tenantId, (tx) =>
+  const parentEmail = await withTenant(ctx.db, actor, (tx) =>
     tx
       .selectFrom('edge')
       .innerJoin('node as m', 'm.id', 'edge.dst')
@@ -707,7 +707,7 @@ async function applyCalendarFile(ctx: AppContext, actor: Actor, nodeId: string, 
       .executeTakeFirst(),
   );
   const keys = events.map((e) => e.key);
-  const known = await withTenant(ctx.db, actor.tenantId, (tx) =>
+  const known = await withTenant(ctx.db, actor, (tx) =>
     tx.selectFrom('node').select(['id', 'source_ref']).where('type', '=', 'event').where('deleted_at', 'is', null).where('source_ref', 'in', keys.length ? keys : ['-']).execute(),
   );
   const knownByKey = new Map(known.map((k) => [k.source_ref, k.id]));
@@ -715,7 +715,7 @@ async function applyCalendarFile(ctx: AppContext, actor: Actor, nodeId: string, 
   const res = await upsertEvents(ctx, actor, fresh, { source: parentEmail ? 'invite' : `ics:${nodeId}`, derivedFrom: nodeId });
   const eventIds = [...knownByKey.values(), ...res.ids];
   if (parentEmail) {
-    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    await withTenant(ctx.db, actor, async (tx) => {
       for (const id of eventIds) {
         await tx
           .insertInto('edge')

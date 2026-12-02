@@ -59,7 +59,7 @@ export async function listDomainsTx(tx: Tx): Promise<DomainInfo[]> {
 }
 
 export async function listDomains(ctx: AppContext, actor: Actor) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const domains = await listDomainsTx(tx);
     const counts = await sql<{ dst: string; n: number }>`
       select e.dst, count(*)::int as n from edge e join node n on n.id = e.src and n.deleted_at is null
@@ -275,7 +275,7 @@ export async function setDomain(
   domainKey: string,
   origin: 'user' | 'agent' = 'user',
 ): Promise<{ reclassified: number } | { refused: string } | undefined> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const domains = await listDomainsTx(tx);
     const target = domains.find((d) => d.key === domainKey);
     if (!target) return undefined;
@@ -349,7 +349,7 @@ export async function setDomain(
  * removed from every other domain, so the latest explicit rule wins and rules never conflict.
  */
 export async function updateDomainRules(ctx: AppContext, actor: Actor, key: string, rules: { emailDomains?: string[]; keywords?: string[]; entities?: string[] }) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const all = await listDomainsTx(tx);
     const d = all.find((x) => x.key === key);
     if (!d) return false;
@@ -380,7 +380,7 @@ export async function updateDomainRules(ctx: AppContext, actor: Actor, key: stri
 /** Creates a new domain (e.g. "Nebenjob", "Ehrenamt"). */
 export async function createDomain(ctx: AppContext, actor: Actor, title: string) {
   const key = title.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40);
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     await tx
       .insertInto('node')
       .values({
@@ -419,7 +419,7 @@ export async function chooseDomains(ctx: AppContext, actor: Actor, keys: string[
   for (const title of newTitles) if (title.trim()) await createDomain(ctx, actor, title.trim());
   const created = newTitles.map((t) => t.trim().toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40));
   const keep = new Set([...keys, ...created]);
-  await withTenant(ctx.db, actor.tenantId, async (tx) => {
+  await withTenant(ctx.db, actor, async (tx) => {
     for (const d of await listDomainsTx(tx)) {
       if (!keep.has(d.key)) await tx.updateTable('node').set({ deleted_at: new Date() }).where('id', '=', d.id).execute();
     }
@@ -450,7 +450,7 @@ export interface LearningSuggestion {
  * rules with one click.
  */
 export async function learningSuggestions(ctx: AppContext, actor: Actor): Promise<LearningSuggestion[]> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const domains = await listDomainsTx(tx);
     const keyOf = new Map(domains.map((d) => [d.id, d.key]));
     const self = [...(await selfPersonIds(tx))];
@@ -507,7 +507,7 @@ export async function applyLearning(
   actor: Actor,
   assignments: Array<{ kind: LearningSuggestion['kind']; ref: string; domain: string }>,
 ): Promise<{ reclassified: number }> {
-  const domains = await withTenant(ctx.db, actor.tenantId, (tx) => listDomainsTx(tx));
+  const domains = await withTenant(ctx.db, actor, (tx) => listDomainsTx(tx));
   for (const d of domains) {
     const mine = assignments.filter((a) => a.domain === d.key);
     const others = new Set(assignments.filter((a) => a.domain !== d.key).map((a) => a.ref));
@@ -520,6 +520,7 @@ export async function applyLearning(
 }
 
 export async function reclassifyAll(ctx: AppContext, actor: Actor, limit = 5000): Promise<{ reclassified: number }> {
+  // Tenant-wide maintenance (rules changed): also personal items of others; nothing is returned but a count.
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const domains = await listDomainsTx(tx);
     const nodes = await sql<{ id: string; dst: string | null }>`

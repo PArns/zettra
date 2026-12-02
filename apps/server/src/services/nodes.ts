@@ -11,7 +11,7 @@ export async function listNodes(
   actor: Actor,
   opts: { types?: string[]; limit?: number; before?: string; status?: string; mailClass?: string; security?: string; includeSpam?: boolean },
 ) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     let q = tx
       .selectFrom('node')
       .select(['id', 'type', 'title', 'summary', 'status', 'error', 'occurred_at', 'created_at', 'content_kind', 'source', 'original_name', 'security', 'mail_class'])
@@ -35,7 +35,7 @@ export async function listNodes(
 }
 
 export async function getNode(ctx: AppContext, actor: Actor, id: string) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const node = await tx.selectFrom('node').selectAll().where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
     if (!node) return undefined;
 
@@ -117,7 +117,7 @@ export async function updateNode(
   id: string,
   patch: { title?: string; summary?: string; occurredAt?: string | null },
 ) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const node = await tx.selectFrom('node').select(['title', 'summary', 'occurred_at', 'props']).where('id', '=', id).executeTakeFirst();
     if (!node) return false;
     const props = { ...(node.props ?? {}) } as Record<string, unknown>;
@@ -151,7 +151,7 @@ export async function updateNode(
 const PART_EDGES = ['attachment_of', 'transcript_of'];
 
 export async function deleteNode(ctx: AppContext, actor: Actor, id: string) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const at = new Date();
     const r = await tx.updateTable('node').set({ deleted_at: at }).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
     if (Number(r.numUpdatedRows) === 0) return false;
@@ -175,7 +175,7 @@ export async function deleteNode(ctx: AppContext, actor: Actor, id: string) {
 
 /** Undo a delete: restores the node and everything that went to the trash with it. */
 export async function restoreNode(ctx: AppContext, actor: Actor, id: string) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const n = await tx.selectFrom('node').select('deleted_at').where('id', '=', id).executeTakeFirst();
     if (!n?.deleted_at) return false;
     await tx.updateTable('node').set({ deleted_at: null }).where('deleted_at', '=', n.deleted_at).execute();
@@ -218,7 +218,7 @@ export type EdgeVerdict = 'confirmed' | 'rejected';
  * and learning are untouched, the user decides in Prüfen; decided or user-made connections are refused.
  */
 export async function reviewEdge(ctx: AppContext, actor: Actor, edgeId: string, verdict: EdgeVerdict, note?: string, by: 'user' | 'agent' = 'user'): Promise<boolean | 'decided' | 'noted'> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const edge = await tx.selectFrom('edge').selectAll().where('id', '=', edgeId).executeTakeFirst();
     if (!edge) return false;
     if (by === 'agent') {
@@ -251,7 +251,7 @@ export async function reviewField(
   verdict: 'confirmed' | 'rejected' | 'corrected',
   value?: { text?: string; num?: number; date?: string },
 ) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const field = await tx.selectFrom('node_field').selectAll().where('id', '=', fieldId).executeTakeFirst();
     if (!field) return false;
     const previous = { key: field.key, text: field.value_text, num: field.value_num, date: field.value_date, origin: field.origin, confidence: field.confidence };
@@ -297,7 +297,7 @@ export async function reviewField(
 /** Manual link created by the user — confirmed by definition. */
 export async function addEdge(ctx: AppContext, actor: Actor, src: string, dst: string, kind: string) {
   if (src === dst) throw new Error('cannot link a node to itself');
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const id = newId();
     await tx
       .insertInto('edge')
@@ -312,7 +312,7 @@ export async function addEdge(ctx: AppContext, actor: Actor, src: string, dst: s
 export async function allExist(ctx: AppContext, actor: Actor, ids: string[]): Promise<boolean> {
   const unique = [...new Set(ids)];
   if (unique.length === 0) return true;
-  const rows = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('id', 'in', unique).where('deleted_at', 'is', null).execute());
+  const rows = await withTenant(ctx.db, actor, (tx) => tx.selectFrom('node').select('id').where('id', 'in', unique).where('deleted_at', 'is', null).execute());
   return rows.length === unique.length;
 }
 
@@ -324,7 +324,7 @@ export async function allExist(ctx: AppContext, actor: Actor, ids: string[]): Pr
 export async function attachToNote(ctx: AppContext, actor: Actor, noteId: string, fileIds: string[]) {
   const ids = [...new Set(fileIds)].filter((f) => f !== noteId);
   if (ids.length === 0) return;
-  await withTenant(ctx.db, actor.tenantId, (tx) =>
+  await withTenant(ctx.db, actor, (tx) =>
     tx
       .insertInto('edge')
       .values(ids.map((src) => ({ id: newId(), tenant_id: actor.tenantId, src, dst: noteId, kind: 'attachment_of', origin: 'user', confidence: 1, review: 'confirmed' })))
@@ -336,7 +336,7 @@ export async function attachToNote(ctx: AppContext, actor: Actor, noteId: string
 /** Tags a node by tag name (created if new) — an explicit user action, so confirmed. */
 export async function tagNode(ctx: AppContext, actor: Actor, nodeId: string, name: string): Promise<{ tagId: string } | undefined> {
   const tag = name.trim().toLowerCase();
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const node = await tx.selectFrom('node').select('id').where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst();
     if (!node) return undefined;
     let tagId = (
@@ -392,7 +392,7 @@ export async function reviewCounts(tx: Tx, withActions = true): Promise<{ edges:
 
 export async function reviewQueue(ctx: AppContext, actor: Actor, limit = 50) {
   const withActions = await can(ctx, actor, 'meetings');
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const edges = await sql<{
       id: string; kind: string; origin: string; confidence: number; created_at: Date;
       src_id: string; src_title: string | null; src_type: string;
@@ -422,7 +422,7 @@ export async function reviewQueue(ctx: AppContext, actor: Actor, limit = 50) {
 }
 
 export async function listTopics(ctx: AppContext, actor: Actor) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) =>
+  return withTenant(ctx.db, actor, async (tx) =>
     (
       await sql<{ id: string; title: string; key: string; parent_id: string | null; count: number }>`
         select t.id, t.title, t.props->>'key' as key,
@@ -439,7 +439,7 @@ export async function listTopics(ctx: AppContext, actor: Actor) {
 /** Neighbourhood for graph explorer / mind map: recursive walk, rejected edges excluded. */
 export async function neighbors(ctx: AppContext, actor: Actor, id: string, depth = 1, limit = 200) {
   const d = Math.max(1, Math.min(depth, 3));
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const walk = await sql<{ node_id: string; depth: number }>`
       with recursive walk(node_id, depth, path) as (
         select ${id}::uuid, 0, array[${id}::uuid]

@@ -34,7 +34,7 @@ export async function upsertEvents(
   events: CalendarEvent[],
   opts: { source: string; accountId?: string; snapshot?: { from: Date; to: Date }; derivedFrom?: string },
 ): Promise<UpsertResult> {
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, actor, async (tx) => {
     const res: UpsertResult = { created: 0, updated: 0, removed: 0, ids: [] };
     // A calendar sync adopts events that were first known from an e-mail invitation.
     const adopt = opts.source.startsWith('cal:');
@@ -194,7 +194,7 @@ export async function syncCalendar(ctx: AppContext, actor: Actor, account: Accou
 
 /** Upcoming (and running) events for the Zia feed. */
 export async function upcomingEvents(ctx: AppContext, actor: Actor, days = 7, domainSql?: (alias: string) => ReturnType<typeof sql<boolean>>) {
-  return withTenant(ctx.db, actor.tenantId, async (tx) =>
+  return withTenant(ctx.db, actor, async (tx) =>
     (
       await sql<{ id: string; title: string | null; start: string; end: string; all_day: boolean; location: string | null; notes: number; attendees: number }>`
         select n.id, n.title, n.props->>'start' as start, n.props->>'end' as end, coalesce((n.props->>'allDay')::boolean, false) as all_day,
