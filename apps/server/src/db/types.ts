@@ -310,6 +310,8 @@ export interface AccountTable {
   created_at: DefaultTimestamp;
   /** null = tenant-shared account (migration 0023). */
   owner_id: string | null;
+  /** Who shared it (migration 0026); only they or an admin make it personal again. */
+  shared_by: Generated<string | null>;
 }
 
 export interface UtteranceTable {

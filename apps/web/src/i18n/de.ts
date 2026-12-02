@@ -850,6 +850,7 @@ export const de = {
       pausedShort: 'pausiert',
       shared: 'Für alle',
       sharedTitle: 'Geteilt: alle in diesem Zettra sehen das Konto. Aus: nur du siehst es, Importe zählen für dich.',
+      sharedLocked: 'Für alle geteilt. Wieder persönlich machen kann es nur, wer es geteilt hat, oder ein Admin.',
       syncNow: 'Jetzt synchronisieren',
       removeTitle: 'Verbindung entfernen (Daten bleiben)',
       removeConfirm: '„{name}“ trennen? Bereits importierte Mails/Termine bleiben erhalten.',

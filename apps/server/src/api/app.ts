@@ -542,6 +542,12 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const input = parse(z.object({ kind: z.enum(['imap', 'ics', 'caldav']), config: z.record(z.string(), z.unknown()), password: z.string().max(500).optional() }), await c.req.json());
     return c.json(await testConnection({ kind: input.kind, config: input.config, ...(input.password ? { password: input.password } : {}) }));
   });
+  /** Admin rights of the signed-in person: tenant owner or super admin (everyone without login). */
+  const quarantineScope = (c: { get: (k: 'user') => SessionUser | undefined }): QuarantineScope => {
+    const user = c.get('user');
+    if (!authOn || !user) return { admin: true, superadmin: true }; // single user without login
+    return { admin: user.role === 'owner' || user.superadmin, superadmin: user.superadmin };
+  };
   app.patch('/api/accounts/:id', async (c) => {
     const id = parse(uuid, c.req.param('id'));
     const patch = parse(
@@ -566,8 +572,9 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
       ...(patch.password ? { password: patch.password } : {}),
       ...(patch.folders ? { config: { folders: patch.folders } } : {}),
-    });
+    }, quarantineScope(c).admin);
     if (!ok) throw new HttpError(404, 'account not found');
+    if (ok === 'forbidden') throw new HttpError(403, 'only whoever shared this account, or an admin, can make it personal');
     const reclassified = patch.domain !== undefined || patch.domains !== undefined || patch.domainMode ? (await reclassifyAfterAccountChange(ctx, actor)).reclassified : 0;
     return c.json({ ok: true, reclassified });
   });
@@ -749,11 +756,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   registerPageRoutes(app, ctx, actor);
 
   // ---- Quarantine: blocked files, why, and what to do with them ------------------------------
-  const quarantineScope = (c: { get: (k: 'user') => SessionUser | undefined }): QuarantineScope => {
-    const user = c.get('user');
-    if (!authOn || !user) return { admin: true, superadmin: true }; // single user without login
-    return { admin: user.role === 'owner' || user.superadmin, superadmin: user.superadmin };
-  };
+
   app.get('/api/quarantine', async (c) => {
     const scope = quarantineScope(c);
     return c.json({ admin: scope.admin, items: await listQuarantine(ctx, actor, scope) });

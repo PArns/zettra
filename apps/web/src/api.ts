@@ -371,6 +371,8 @@ export interface Account {
   stats: Record<string, unknown>;
   /** Tenant-shared (visible to everyone); otherwise the signed-in person's own account. */
   shared?: boolean;
+  /** You shared it: you (or an admin) may make it personal again. */
+  sharedByYou?: boolean;
 }
 
 /** A security-blocked file (server: services/quarantine.ts). */
