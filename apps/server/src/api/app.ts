@@ -51,6 +51,7 @@ import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
 import { sql } from 'kysely';
 import { newId, withTenant } from '../db/db.js';
+import { nodeCard } from '../services/node-meta.js';
 import { accountUsage, quotaError } from '../services/quota.js';
 import { canRelease, listQuarantine, purge, quarantineCount, release, rescan, type QuarantineScope } from '../services/quarantine.js';
 import { FEATURES, FeatureDisabled, featuresOf, groupNames, requireFeature, type Feature } from '../services/groups.js';
@@ -450,7 +451,12 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     if (!id) throw new HttpError(404, 'node not found');
     return c.json({ id }, 201);
   });
-  app.get('/api/tasks', async (c) => c.json(await openTasks(ctx, actor, undefined, await domainOf(c.req.query('domain')), loc(c))));
+  app.get('/api/tasks', async (c) => {
+    // `for` + `scope`: the editor's "Offene Aufgaben" block (this note's tasks, or also its links').
+    const q = parse(z.object({ for: uuid.optional(), scope: z.enum(['note', 'linked']).optional() }), { for: c.req.query('for'), scope: c.req.query('scope') });
+    const about = q.for ? { nodeId: q.for, linked: q.scope === 'linked' } : undefined;
+    return c.json(await openTasks(ctx, actor, undefined, await domainOf(c.req.query('domain')), loc(c), undefined, about));
+  });
   app.patch('/api/tasks/:id', async (c) => {
     const id = parse(uuid, c.req.param('id'));
     const patch = parse(
@@ -819,6 +825,13 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       ).rows[0]!,
     );
     return c.json(row);
+  });
+
+  /** The live card of a node embedded in a note: title, type, typed facts, thumbnail flag, excerpt. */
+  app.get('/api/nodes/:id/card', async (c) => {
+    const card = await withTenant(ctx.db, actor.tenantId, (tx) => nodeCard(tx, parse(uuid, c.req.param('id'))));
+    if (!card) throw new HttpError(404, 'node not found');
+    return c.json(card);
   });
 
   app.get('/api/nodes/:id', async (c) => {
