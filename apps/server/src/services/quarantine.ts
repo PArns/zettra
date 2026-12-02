@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { newId, withTenant } from '../db/db.js';
 import { securityStep } from '../pipeline/security.js';
+import { encryptedZip, zipPassword } from '../security/zip-crypto.js';
 import { leaveCases } from './cases.js';
 
 /**
@@ -16,7 +17,8 @@ import { leaveCases } from './cases.js';
  *  - Releasing is an admin action, logged (feedback row: who, when, what it was) and reversible
  *    (quarantine again). A file a virus scanner identified (a signature) is released only by a
  *    super admin — heuristics can be wrong, a signature match practically never is.
- *  - A blocked file is never served (no preview, no download); there is no password-ZIP export.
+ *  - A blocked file is never served as itself (no preview, no plain download). Admins may take
+ *    it out as a password-protected ZIP (random password shown once), logged like a release.
  */
 
 export interface QuarantineScope {
@@ -204,4 +206,24 @@ export async function purge(ctx: AppContext, actor: Actor, scope: QuarantineScop
       .execute();
   });
   return true;
+}
+
+/**
+ * Admin export: the blocked file inside a password-protected ZIP, so no scanner, mail filter or
+ * double click opens it by accident. The password is random, returned once and not stored; the
+ * download is logged (feedback row: who, when, which file).
+ */
+export async function exportZip(ctx: AppContext, actor: Actor, scope: QuarantineScope, id: string): Promise<{ zip: Buffer; password: string; filename: string } | 'not_found' | 'forbidden'> {
+  if (!scope.admin) return 'forbidden';
+  const item = await getQuarantined(ctx, actor, scope, id);
+  if (!item?.sha256) return 'not_found';
+  const password = zipPassword();
+  const zip = encryptedZip([{ name: item.name, data: new Uint8Array(await ctx.blobs.get(item.sha256)), date: item.receivedAt }], password);
+  await withTenant(ctx.db, actor.tenantId, (tx) =>
+    tx
+      .insertInto('feedback')
+      .values({ id: newId(), tenant_id: actor.tenantId, user_id: actor.userId || null, target_type: 'node', target_id: id, verdict: 'downloaded', note: `downloaded from quarantine as password ZIP: ${item.name} (${item.sha256})`.slice(0, 1000) })
+      .execute(),
+  );
+  return { zip, password, filename: `${item.name.replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 100)}.zip` };
 }

@@ -157,6 +157,13 @@ describe('ask', () => {
     expect(r.answer).toBe('Kündigungsfrist 1 Monat [1].');
   });
 
+  it('does not cut a sentence at an abbreviation or a day number', () => {
+    const r = extractiveAnswer('Stadtwerke Rechnung letzten Monat', [
+      { n: 1, title: 'Mahnung Stadtwerke', text: 'Zahlungserinnerung – Rechnung Nr. 2026-1187 vom 3. November über 84,00 €. Bitte zahlen Sie bis zum 29.11.2026.' },
+    ]);
+    expect(r.quotes[1]).toBe('Zahlungserinnerung – Rechnung Nr. 2026-1187 vom 3. November über 84,00 €.');
+  });
+
   it('adds deterministic facts', () => {
     const facts = deterministicFacts('Allianz Versicherungs-AG\nJahresbeitrag 684,20 €\nTermin am 15.12.2026', NOW);
     expect(Object.fromEntries(facts.map((f) => [f.key, f.valueText ?? f.valueNum ?? f.valueDate]))).toMatchObject({

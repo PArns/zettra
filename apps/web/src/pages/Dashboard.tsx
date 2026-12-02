@@ -163,7 +163,7 @@ function DashboardView() {
 }
 
 /** On phones the start page opens with these; the rest wait behind "Mehr anzeigen". */
-const PHONE_FIRST: CardId[] = ['feed', 'mails'];
+const PHONE_FIRST: CardId[] = ['feed', 'mails', 'recent']; // "continue where I left off" is one tap
 
 function Bento({ a, d }: { a: Attention; d: DashboardData }) {
   const t = useT();

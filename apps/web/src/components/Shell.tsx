@@ -12,6 +12,7 @@ import {
   Folder,
   Globe,
   Inbox,
+  MonitorDown,
   ListChecks,
   Menu,
   Network,
@@ -31,6 +32,7 @@ import { Link, NavLink, useLocation } from 'react-router-dom';
 import { api, type Domain, type Feature, type Topic } from '../api';
 import { useT } from '../i18n';
 import { setDragMode, useDragState, useDropTarget } from '../lib/dnd';
+import { useInstall } from '../lib/pwa';
 import { recordPath } from '../lib/trail';
 import { CommandPalette } from './CommandPalette';
 import { domainColor, useDomain } from './domain';
@@ -38,7 +40,7 @@ import { useDropActions } from './drop';
 import { Fab } from './Fab';
 import { Onboarding } from './Onboarding';
 import { SetupAssistantHost, openSetupAssistant } from './onboarding/SetupAssistant';
-import { Ambient, Brand, LanguageSwitch, useDismiss } from './ui';
+import { Ambient, Brand, LanguageSwitch, useDismiss, useToast } from './ui';
 import { AccountRow } from './AuthGate';
 import { useUpload } from './useUpload';
 import { useMe } from './useMe';
@@ -307,6 +309,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     <TrendingUp /> <span className="label">{t('nav.insights')}</span>
                   </NavLink>
                 )}
+                <InstallItem />
               </div>
             )}
             {/* Everything you set up once lives under one entry. */}
@@ -399,6 +402,19 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** "Als App installieren": Chrome/Edge's prompt, or how to do it in Safari; gone once installed. */
+function InstallItem() {
+  const t = useT();
+  const toast = useToast();
+  const install = useInstall();
+  if (!install.kind) return null;
+  return (
+    <button type="button" className="nav-item" onClick={() => (install.kind === 'prompt' ? void install.prompt() : toast(t('pwa.installHintSafari')))}>
+      <MonitorDown /> <span className="label">{t('pwa.install')}</span>
+    </button>
   );
 }
 

@@ -148,9 +148,13 @@ export function ConnectStep({ commit }: { commit: Commit }) {
   commit.current = null;
   const accounts = useQuery({ queryKey: ['accounts'], queryFn: api.accounts });
   const [adding, setAdding] = useState(false);
+  // Back from Google's sign-in: its outcome, here rather than behind the dialog.
+  const google = new URLSearchParams(window.location.search);
   return (
     <>
       <StepHead say={t('setup.connect.say')} title={t('setup.connect.title')} />
+      {google.get('google') === 'connected' && <div className="notice">{t('connections.googleConnected')}</div>}
+      {google.get('google') === 'error' && <div className="error-box">{t('connections.googleError', { message: google.get('message') ?? '' })}</div>}
       {!!accounts.data?.length && (
         <div className="setup-connected">
           {accounts.data.map((a) => (
@@ -160,7 +164,7 @@ export function ConnectStep({ commit }: { commit: Commit }) {
           ))}
         </div>
       )}
-      <GoogleConnect />
+      <GoogleConnect fromSetup />
       {adding ? (
         <AddAccount onDone={() => setAdding(false)} />
       ) : (
