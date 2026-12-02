@@ -24,3 +24,15 @@ describe('folder watcher back-off', () => {
     expect(watchStatus([at('quota_docs'), at('quota_bytes')])).toEqual({ blocked: 'bytes', waiting: 2, failing: 0 });
   });
 });
+
+describe('folder watcher: freed room', () => {
+  it('notices more room (smaller usage, raised or removed limit) but not less', async () => {
+    const { roomGrew } = await import('../src/worker.js');
+    expect(roomGrew({ bytes: 10, docs: 0 }, { bytes: 10, docs: 1 })).toBe(true);
+    expect(roomGrew({ bytes: 10, docs: 0 }, { bytes: 20, docs: 0 })).toBe(true);
+    expect(roomGrew({ bytes: 10, docs: 0 }, { bytes: null, docs: 0 })).toBe(true);
+    expect(roomGrew({ bytes: 10, docs: 0 }, { bytes: 10, docs: 0 })).toBe(false);
+    expect(roomGrew({ bytes: 10, docs: 2 }, { bytes: 5, docs: 1 })).toBe(false);
+    expect(roomGrew({ bytes: null, docs: null }, { bytes: null, docs: null })).toBe(false);
+  });
+});
