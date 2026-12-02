@@ -44,23 +44,38 @@ interface SlashItem {
   key: string;
   icon: ReactNode;
   run: (c: ChainedCommands) => ChainedCommands;
+  /** Other words that find it ("aufgabe" → To-do), typed without umlauts too. */
+  also: string[];
+  /** Only offered once you type a filter. */
+  rare?: boolean;
 }
 
+/** The six everyday blocks lead; the rest follow, and the rare ones need a filter. */
 const SLASH: SlashItem[] = [
-  { key: 'text', icon: <Pilcrow />, run: (c) => c.setParagraph() },
-  { key: 'h1', icon: <Heading1 />, run: (c) => c.setHeading({ level: 1 }) },
-  { key: 'h2', icon: <Heading2 />, run: (c) => c.setHeading({ level: 2 }) },
-  { key: 'h3', icon: <Heading3 />, run: (c) => c.setHeading({ level: 3 }) },
-  { key: 'bullet', icon: <List />, run: (c) => c.toggleBulletList() },
-  { key: 'numbered', icon: <ListOrdered />, run: (c) => c.toggleOrderedList() },
-  { key: 'todo', icon: <CheckSquare />, run: (c) => c.toggleTaskList() },
-  { key: 'quote', icon: <Quote />, run: (c) => c.toggleBlockquote() },
-  { key: 'callout', icon: <Info />, run: (c) => c.wrapIn('callout') },
-  { key: 'divider', icon: <Minus />, run: (c) => c.setHorizontalRule() },
-  { key: 'code', icon: <Code />, run: (c) => c.toggleCodeBlock() },
-  { key: 'table', icon: <Table />, run: (c) => c.insertTable({ rows: 3, cols: 3, withHeaderRow: true }) },
-  { key: 'mention', icon: <AtSign />, run: (c) => c.insertContent('@') },
+  { key: 'h2', icon: <Heading2 />, run: (c) => c.setHeading({ level: 2 }), also: ['ueberschrift', 'überschrift', 'titel', 'heading'] },
+  { key: 'bullet', icon: <List />, run: (c) => c.toggleBulletList(), also: ['liste', 'aufzaehlung', 'aufzählung', 'punkte', 'list'] },
+  { key: 'todo', icon: <CheckSquare />, run: (c) => c.toggleTaskList(), also: ['aufgabe', 'aufgaben', 'checkbox', 'haken', 'task'] },
+  { key: 'mention', icon: <AtSign />, run: (c) => c.insertContent('@'), also: ['verweis', 'link', 'erwaehnen', 'erwähnen', 'person'] },
+  { key: 'table', icon: <Table />, run: (c) => c.insertTable({ rows: 3, cols: 3, withHeaderRow: true }), also: ['tabelle'] },
+  { key: 'divider', icon: <Minus />, run: (c) => c.setHorizontalRule(), also: ['trennlinie', 'linie', 'trenner', 'hr'] },
+  { key: 'text', icon: <Pilcrow />, run: (c) => c.setParagraph(), also: ['absatz', 'paragraph'] },
+  { key: 'h1', icon: <Heading1 />, run: (c) => c.setHeading({ level: 1 }), also: ['ueberschrift', 'überschrift', 'gross', 'groß'] },
+  { key: 'numbered', icon: <ListOrdered />, run: (c) => c.toggleOrderedList(), also: ['nummer', 'nummeriert', 'zahlen'] },
+  { key: 'quote', icon: <Quote />, run: (c) => c.toggleBlockquote(), also: ['zitat'] },
+  { key: 'callout', icon: <Info />, run: (c) => c.wrapIn('callout'), also: ['hinweis', 'box', 'info'] },
+  { key: 'h3', icon: <Heading3 />, run: (c) => c.setHeading({ level: 3 }), also: ['ueberschrift', 'überschrift', 'klein'], rare: true },
+  { key: 'code', icon: <Code />, run: (c) => c.toggleCodeBlock(), also: ['quelltext'], rare: true },
+  // SPEC-GAP: "Handschrift" — InkCanvas stores strokes as meeting marks; embedding it as a page block
+  // needs its own node type and stroke storage per note.
 ];
+
+/** Slash items for a filter: by label, key or synonym; everything but the rare ones when empty. */
+export function slashMatches(query: string, label: (key: string) => string): SlashItem[] {
+  const fold = (x: string) => x.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+  const q = fold(query.trim());
+  if (!q) return SLASH.filter((s) => !s.rare);
+  return SLASH.filter((s) => [label(s.key), s.key, ...s.also].some((w) => fold(w).includes(q)));
+}
 
 function slashCommand(t: typeof T) {
   const label = (k: string) => t(`editor.slash.${k}` as Parameters<typeof T>[0]);
@@ -73,10 +88,7 @@ function slashCommand(t: typeof T) {
           pluginKey: new PluginKey('slashCommand'),
           char: '/',
           allow: ({ editor }) => !editor.isActive('codeBlock'),
-          items: ({ query }) => {
-            const q = query.toLowerCase();
-            return SLASH.filter((s) => !q || label(s.key).toLowerCase().includes(q) || s.key.startsWith(q));
-          },
+          items: ({ query }) => slashMatches(query, label),
           command: ({ editor, range, props }) => void props.run(editor.chain().focus().deleteRange(range)).run(),
           render: menuRender<SlashItem>((s) => ({ key: s.key, label: label(s.key), icon: s.icon }), () => t('editor.noCommand')),
         }),
@@ -185,7 +197,8 @@ export function pageExtensions(t: typeof T): Extensions {
   return [
     StarterKit.configure({ link: { openOnClick: false, autolink: true, defaultProtocol: 'https' } }),
     TaskList,
-    TaskItem.configure({ nested: true }),
+    // The checkbox's (visually hidden) label is short and in the UI language; the item's text follows it.
+    TaskItem.configure({ nested: true, a11y: { checkboxLabel: (_node, checked) => t(checked ? 'editor.todoDone' : 'editor.todoOpen') } }),
     TableKit.configure({ table: { resizable: false } }),
     Callout,
     Markdown,

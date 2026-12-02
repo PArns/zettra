@@ -37,6 +37,7 @@ export interface NodeUserStateTable {
   node_id: string;
   seen_at: Timestamp | null;
   done_at: Timestamp | null;
+  pinned_at: Timestamp | null;
   updated_at: DefaultTimestamp;
 }
 

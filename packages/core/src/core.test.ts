@@ -156,6 +156,8 @@ describe('heuristicEnrichment', () => {
   it('keeps meaningful filenames as title', () => {
     expect(deriveTitle('Mietvertrag_Wohnung_Berlin.pdf', 'x')).toBe('Mietvertrag Wohnung Berlin');
     expect(deriveTitle('IMG_2034.jpg', 'Arztbrief')).toBe('Arztbrief');
+    expect(deriveTitle(undefined, 'Anruf mit Autohaus Meier wegen Inspektion.')).toBe('Anruf mit Autohaus Meier wegen Inspektion');
+    expect(deriveTitle(undefined, 'Mal sehen ...')).toBe('Mal sehen ...');
   });
 });
 

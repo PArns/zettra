@@ -24,8 +24,12 @@ All tokens live in `apps/web/src/styles.css` as oklch values on `:root`, with da
   - no kicker above page titles, because the sidebar already says where you are;
   - no helper sentences under controls;
   - no outlines where a fill will do.
-- **Rare actions live behind "…":** on a node page, attaching a file and opening the map are in the
-  `MoreMenu`. "Zia fragen", "Verknüpfen" and "Neuer Vorgang" stay visible.
+- **Rare actions live behind "…":** on a node page, "Neuer Vorgang", attaching a file and opening
+  the map are in the `MoreMenu`. "Zia fragen" and "Verknüpfen" stay visible. On the start page,
+  "Briefing vorlesen" and "Anpassen" are in its "…".
+- **Plain words:** no "Supertag", "Regel · 50 %" or "automatisch · 53 %" on screen. A supertag is a
+  "Vorlage" (the page) and a node's "Art"; a machine value is "Von Zia erkannt"; a guessed area reads
+  "Zia hat das unter Privat einsortiert". Percentages and reasons live in the tooltip.
 - **"Normal" is silent:** a "ready" status is a small green dot with muted text, not a pill.
 - **Spacing scale:** 4 · 8 · 12 · 16 · 24 · 32 · 48 · 64 px (`--s-1` … `--s-8`).
 
@@ -134,8 +138,12 @@ A frosted round "+" (56 px) sits bottom right on every page (`components/Fab.tsx
 the centre slot of the tab bar. Toasts and the page's bottom padding make room for it.
 
 It opens a frosted sheet:
+- **Neue Notiz:** creates an empty note (`POST /api/notes`) and opens it in the editor
+  (`useNewNote`, also behind `n`, the command palette's empty state, the notes page and the
+  dashboard's "Zuletzt bearbeitet").
 - **Schnelle Notiz:** a textarea. ⌘/Ctrl+Enter saves via `POST /api/inbox/note`, and a toast
-  offers "Öffnen".
+  offers "Öffnen"; the same text again says "Gibt es schon". "Im Editor öffnen" moves the text into
+  a real note. The key hint is hidden on touch screens.
 - **Datei hochladen:** a file picker, or drop files on the sheet (`/api/inbox`). Progress shows
   while uploading, then the live status of each file.
 - **Meeting aufnehmen:** links to `/meeting/new`. The row has a slot (`.fab-item-aside`,
@@ -143,7 +151,7 @@ It opens a frosted sheet:
 - **Neuer Vorgang:** the existing create-case dialog.
 - **Merk dir … (Zia):** tells Zia something to remember (`POST /api/memory`); see "Zia's memory".
 
-Keyboard: `n` opens a new note when no field or dialog has focus. Escape closes.
+Keyboard: `n` starts a new note in the editor when no field or dialog has focus. Escape closes.
 
 The dashboard's old inbox-drop and quick-note card is gone, because the "+" replaces it. The inbox
 page keeps its big drop zone.
@@ -293,11 +301,28 @@ theirs.
 - **Breadcrumbs:** they follow the real path (`lib/trail.ts`: "Themen › Auto › Rechnung") and end
   with the current title.
 - **Review queue:**
+  - on notes the user wrote, only entities and money/date facts are queued; guesses about their
+    tags, topic, area and kind stay unreviewed but out of the queue. The badge and the page count
+    the same rows (one server definition);
   - grouped by entry, with "Alle bestätigen" per group;
   - a sticky progress bar ("12 / 136 geprüft");
   - every decision waits six seconds before it is sent, so "Rückgängig" in the toast simply
     cancels it.
+- **Notes (`/notes`):** "Notizen" in the sidebar and the phone tab bar; notes by last edit
+  (`GET /api/notes`), pinned first (`PUT /api/nodes/:id/state {pinned}`, per person), "Neue Notiz"
+  in the header. A note's breadcrumb falls back to "Notizen".
+- **Note page:** the editor sits right under the title. Area, date and tags fold into one line
+  ("Privat · 02.12. · 2 Tags ›") that opens the properties; no tabs — "Verknüpft (n)" toggles the
+  links in place. Kinds (supertags) are not offered on notes. To-dos in a note are real tasks
+  (the user's own, confirmed) and show in "Zu erledigen"; ticking the box in the note finishes them.
+  The editor's bubble has four 36 px buttons (B, I, Überschrift, Link) and "…"; the slash menu leads
+  with Überschrift, Liste, To-do, Verweis, Tabelle, Trennlinie, knows German synonyms ("aufgabe"),
+  and its popups stay inside the viewport.
+- **Status:** "Fertig" is never shown; only "Wird verarbeitet …" and "Fehler".
 - **Node page:**
+  - documents lead with Betrag, Fällig am, Aussteller, IBAN and the GiroCode; everything else
+    (kind, date, topics, tags, people, other fields) is behind "Alle Felder (n)";
+  - the original (viewer or text) comes before "Seite bearbeiten" / "Text bearbeitbar machen";
   - the tabs sit right under the header and banners;
   - fields keep one 36 px rhythm, in two columns from 1200 px;
   - values that repeat one shown above fold into "Weitere Felder (n)";
@@ -311,7 +336,8 @@ theirs.
   - review meta 5.8:1;
   - dimmed inbox row 6.9:1.
 - **Targets:**
-  - chips are at least 28 px tall, and a chip's ✓ and ✕ get 24 px;
+  - everything pressable — sidebar items, chips, tag pills, "+ Tag", format buttons — is at least
+    36 px tall; a chip's ✓ and ✕ get 28 px;
   - the feed's source links and the link rows are padded to 44 px.
 - **Phones:**
   - inbox rows become cards with a meta line ("E-Mail · 30.11.2026");
@@ -350,9 +376,11 @@ favicon in `index.html` is the same drawing). The wordmark is "Zettra" in Geist 
   From top to bottom:
   - the lockup;
   - a pill command bar ("Suchen oder fragen", hint `/`);
-  - the domain pills;
-  - the navigation: Zia, Briefkasten, Prüfen, Kalender, Vorgänge, Karte; the topics; the Zia and
-    Debug sections;
+  - one area picker ("Alle Bereiche ▾"), shown only once more than one area has entries; while
+    something is dragged it opens so a drop can still set the area;
+  - the navigation: Start, Briefkasten, Notizen, Kalender, Prüfen (only while something waits),
+    Vorgänge; the topics; "Mehr" (Vorlagen, Zusammenhänge, Gedächtnis, and Erkennungsqualität for
+    operators); Einstellungen;
   - the account row and the language switch.
 
   The current page is a raised frosted pill with a small blue bar on its left edge.
@@ -360,8 +388,8 @@ favicon in `index.html` is the same drawing). The wordmark is "Zettra" in Geist 
   icon tile and the title.
 - **Phone (≤ 860 px):**
   - a slim frosted top bar (lockup, search);
-  - a floating frosted tab bar (Zia, Briefkasten, Kalender, Prüfen, Mehr); the active tab is a
-    blue-tinted pill;
+  - a floating frosted tab bar (Start, Briefkasten, "+", Notizen, Kalender, Mehr); the active tab
+    is a blue-tinted pill, and the review count sits on "Mehr";
   - the sidebar becomes a floating drawer.
 
   No page scrolls sideways at 390 px.
@@ -372,18 +400,18 @@ Answer "what needs me today and this week" at a glance, then let every row be ha
 At 1440 × 900 the head, the ask bar, the day bar and the first row of cards take about 250 px; on a
 390 px phone the first card starts above the fold.
 
-- **"Lage" head (one row):** a small orb, the greeting, then risk chips, each a button to its card
-  or page; zero counts are not shown: überfällig (with the € total), Fristen in 14 T., ungelesene
-  wichtige Mails, prüfen, in Quarantäne. Then **"Zia arbeitet"**, always present: ready / files in
-  processing / errors / "KI nicht verbunden" (no LLM or OCR), with a popover holding what the System
-  card used to show. "Vorlesen" (the briefing, read aloud; it is no longer printed) and "Anpassen"
-  sit at the right. The grid keeps the tools in place when the chips wrap.
+- **Head (one row):** a small orb, the greeting, then at most two problem chips, each a button to
+  its card; zero counts are not shown: überfällig (with the € total) and Fristen in 14 T. System
+  trouble is one "System" chip for operators only: "N blockiert (Sicherheitsrisiko)", "KI-Dienst
+  offline – Einstellungen" or processing errors. "…" at the right holds "Briefing vorlesen" and
+  "Anpassen".
 - **Ask bar:** full width. Suggestions float under it while it has focus and is empty; an answer
   floats under it as a panel (Esc or × closes it). Neither pushes the page.
-- **Day bar:** today and tomorrow as pills in time order — overdue tasks (with amount), appointments,
-  tasks due, cancellation deadlines, today's important unread mail — with a "now" line. Each pill
-  opens the side panel. Empty, it is one quiet line. On phones it is the "Jetzt wichtig" list: five
-  rows, then "+ N weitere".
+- **No day bar:** today and tomorrow are already the top of "Zu erledigen" and the appointments.
+- **"Zuletzt bearbeitet":** notes and documents by last edit (`GET /api/recent`), with "Neue Notiz"
+  and "Alle Notizen".
+- **Phones:** the page opens with "Zu erledigen" and the mails; the other cards wait behind
+  "Mehr anzeigen".
 - **One date language:** "seit 3 T." · "heute" · "morgen" · "in 8 T." · "Do., 24.12."
   (`dash/due.tsx`), coloured by kind and days left (`lib/due.ts`): a cancellation window of 14 days
   or less and anything overdue is red; payments within 3 days and other things within 2 are amber.
@@ -529,6 +557,13 @@ A newer version of a document shows "Änderungen gegenüber Vorversion":
 The older document links to its newer version. Price-change tasks have their own trending-up icon.
 
 ## Search
+
+Everyday language works without a model (core `parseSearchQuery`): filler words ("was habe ich
+zum … notiert") are dropped; "heute", "gestern", "letzte Woche", "letzten Monat", "letztes Jahr" and
+month names ("November", "im Mai", "Dezember 2024") become a date range checked on typed columns
+(`occurred_at` or a dated field). When no entry has all terms, any term counts and more matches rank
+higher. Without a model, Ask shows the top matches as cards ("Mahnung Stadtwerke · 84,00 € · fällig
+29.11.") with amounts and dates from typed fields. Result rows are real links.
 
 `/` (outside text fields) or ⌘K opens the quick search.
 - **Rows** show the type plate or a thumbnail, the title, and a subline: type · sender/org · date ·

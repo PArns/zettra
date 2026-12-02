@@ -10,6 +10,8 @@ import {
   CheckCircle2,
   Copy,
   Cpu,
+  History,
+  NotebookPen,
   FileSignature,
   Link as LinkIcon,
   MessageSquareReply,
@@ -28,7 +30,7 @@ import { DueChip } from '../dash/due';
 import { CARD_TITLE, CardsProvider, DashCard, roving, useCards, type CardId } from '../dash/layout';
 import { MailsCard } from '../dash/mails';
 import { BUCKET_LABEL, RescheduleButton } from '../dash/reschedule';
-import { LageChips, Timeline } from '../dash/today';
+import { LageChips } from '../dash/today';
 import { dueKind, urgency } from '../lib/due';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, type AskResult, type Attention, type Dashboard as DashboardData, type TaskItem } from '../api';
@@ -38,8 +40,9 @@ import { MiniCalendar } from '../components/MiniCalendar';
 import { CaseStatusChip } from '../components/cases';
 import { dueForBucket, nodeDragProps, useDragState, useDropTarget } from '../lib/dnd';
 import { currentLocale, useT, type MessageKey } from '../i18n';
-import { CountUp, NodeIcon, Portal, useDialog, useLeaving, useToast } from '../components/ui';
-import { daysUntil, formatDate, formatMoney, greeting, reasonLabel } from '../lib/format';
+import { CountUp, MoreMenu, NodeIcon, Portal, useDialog, useLeaving, useToast } from '../components/ui';
+import { useNewNote } from '../components/editor/NewNote';
+import { daysUntil, formatDate, formatMoney, greeting, reasonLabel, relativeTime } from '../lib/format';
 
 const eur = (n: number) => formatMoney(n);
 const HINTS: MessageKey[] = ['zia.hints.todo', 'zia.hints.fixedCosts', 'zia.hints.cancel', 'zia.hints.insurance'];
@@ -100,7 +103,9 @@ function DashboardView() {
   const speech = useSpeech();
   const cards = useCards();
   const t = useT();
-  const ready = att.data && dash.data && !cases.isPending;
+  // Every card's data is in before the cards render, so none of them pushes another down.
+  const recent = useQuery({ queryKey: ['recent', domain], queryFn: () => api.recent(domain), refetchInterval: 30_000 });
+  const ready = att.data && dash.data && !cases.isPending && !recent.isPending;
   return (
     <div className="zia">
       <div className="zia-inner">
@@ -108,27 +113,28 @@ function DashboardView() {
           <div className={`orb sm ${dash.data?.status.ingesting || speech.speaking ? 'busy' : ''}`} aria-hidden="true" />
           <h1>{dash.data?.userName ? t('zia.greetingName', { greeting: greeting(), name: dash.data.userName }) : t('zia.greetingPlain', { greeting: greeting() })}</h1>
           <LageChips a={att.data} d={dash.data} />
+          {/* Rare tools wait behind "⋯": reading the briefing aloud and arranging the cards. */}
           <div className="dash-head-tools">
-            {speech.supported && (
-              <button
-                type="button"
-                className="icon-btn"
-                disabled={!brief.data}
-                onClick={() => (speech.speaking ? speech.stop() : speech.speak(brief.data!.text))}
-                title={speech.speaking ? t('zia.stop') : t('zia.readAloudTitle')}
-                aria-label={speech.speaking ? t('zia.stop') : t('zia.readAloudTitle')}
-                aria-pressed={speech.speaking}
-              >
-                {speech.speaking ? <Square /> : <Volume2 />}
+            {speech.speaking && (
+              <button type="button" className="icon-btn" onClick={speech.stop} title={t('zia.stop')} aria-label={t('zia.stop')}>
+                <Square />
               </button>
             )}
-            <button type="button" className={`btn sm dash-custom ${cards.editing ? 'primary' : 'ghost'}`} aria-pressed={cards.editing} title={t('dash.layout.customise')} onClick={() => cards.setEditing(!cards.editing)}>
-              {cards.editing ? <Check /> : <SlidersHorizontal />} <span className="dash-tool-label">{cards.editing ? t('dash.layout.done') : t('dash.layout.customise')}</span>
-            </button>
+            {cards.editing ? (
+              <button type="button" className="btn sm primary dash-custom" aria-pressed="true" onClick={() => cards.setEditing(false)}>
+                <Check /> <span className="dash-tool-label">{t('dash.layout.done')}</span>
+              </button>
+            ) : (
+              <MoreMenu
+                items={[
+                  ...(speech.supported && brief.data ? [{ icon: Volume2, label: t('dash.lage.readAloud'), onSelect: () => speech.speak(brief.data!.text) }] : []),
+                  { icon: SlidersHorizontal, label: t('dash.layout.customise'), onSelect: () => cards.setEditing(true) },
+                ]}
+              />
+            )}
           </div>
         </header>
         <AskBox />
-        <Timeline a={att.data} />
         {cards.editing && <CustomiseBar />}
         {ready ? (
           <Bento a={att.data!} d={dash.data!} />
@@ -152,12 +158,20 @@ function DashboardView() {
   );
 }
 
+/** On phones the start page opens with these; the rest wait behind "Mehr anzeigen". */
+const PHONE_FIRST: CardId[] = ['feed', 'mails'];
+
 function Bento({ a, d }: { a: Attention; d: DashboardData }) {
+  const t = useT();
   const cards = useCards();
+  const narrow = useNarrow(700);
+  const [all, setAll] = useState(false);
+  const shown = (ids: CardId[]) => (narrow && !all && !cards.editing ? ids.filter((id) => PHONE_FIRST.includes(id)) : ids);
   const render = (id: CardId) =>
     ({
       feed: <FeedCard a={a} />,
       mails: <MailsCard a={a} />,
+      recent: <RecentCard />,
       contracts: <ContractsCard a={a} />,
       calendar: <MiniCalendar events={a.events} />,
       cases: <ActiveCasesCard />,
@@ -165,19 +179,25 @@ function Bento({ a, d }: { a: Attention; d: DashboardData }) {
       links: <LinksCard a={a} />,
       system: <SystemCard d={d} />,
     })[id];
-  const main = cards.column('main');
-  const side = cards.column('side');
+  const main = shown(cards.column('main'));
+  const side = shown(cards.column('side'));
+  const hiddenOnPhone = narrow && !all && !cards.editing ? (['main', 'side', 'full'] as const).flatMap((c) => cards.column(c)).filter((id) => !PHONE_FIRST.includes(id)).length : 0;
   // A column the person emptied gives its width to the other.
   const one = !main.length || !side.length;
   return (
     <div className={`bento ${cards.editing ? 'editing' : ''}`}>
       {main.length > 0 && <div className={`${one ? 'span-12' : 'span-7'} col`}>{main.map((id) => <Fragment key={id}>{render(id)}</Fragment>)}</div>}
       {side.length > 0 && <div className={`${one ? 'span-12' : 'span-5'} col`}>{side.map((id) => <Fragment key={id}>{render(id)}</Fragment>)}</div>}
-      {cards.column('full').map((id) => (
+      {shown(cards.column('full')).map((id) => (
         <div key={id} className="span-12 col">
           {render(id)}
         </div>
       ))}
+      {hiddenOnPhone > 0 && (
+        <button type="button" className="btn ghost dash-more span-12" onClick={() => setAll(true)}>
+          {t('dash.showMore')}
+        </button>
+      )}
     </div>
   );
 }
@@ -326,7 +346,9 @@ function AnswerCard({ r, onClose }: { r: AskResult; onClose: () => void }) {
       : r.mode === 'llm'
         ? t('zia.mode.llm', { model: r.model ?? t('zia.mode.llmFallback') })
         : r.mode === 'extractive'
-          ? t('zia.mode.extractive')
+          ? r.results?.length
+            ? t('zia.mode.results')
+            : t('zia.mode.extractive')
           : '';
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -341,8 +363,24 @@ function AnswerCard({ r, onClose }: { r: AskResult; onClose: () => void }) {
           <X />
         </button>
       </div>
-      <div className="answer-body">{r.answer.split('\n').map(renderLine)}</div>
-      {r.citations.length > 0 && (
+      {/* Without a model: what was found, as cards with their typed facts — not stitched quotes. */}
+      {r.mode === 'extractive' && r.results?.length ? (
+        <div className="answer-results">
+          <div className="faint">{t('zia.found')}</div>
+          {r.results.map((x) => (
+            <Link key={x.nodeId} to={`/n/${x.nodeId}`} className="answer-card">
+              <NodeIcon type={x.type} size={14} />
+              <span className="t">{x.title}</span>
+              <span className="m">
+                {[x.amount != null ? eur(x.amount) : null, x.due ? t('zia.dueShort', { date: formatDate(x.due) }) : x.date ? formatDate(x.date) : null].filter(Boolean).join(' · ')}
+              </span>
+            </Link>
+          ))}
+        </div>
+      ) : (
+        <div className="answer-body">{r.answer.split('\n').map(renderLine)}</div>
+      )}
+      {r.citations.length > 0 && !(r.mode === 'extractive' && r.results?.length) && (
         <div className="answer-sources">
           {r.citations.map((c) => (
             <Link key={c.n} to={linkFor(c.n)!} className="source-chip">
@@ -779,6 +817,44 @@ function DoneZone() {
     <div className={`done-zone drop-target ${drop.over ? 'drop-over' : ''}`} {...drop.props}>
       <CheckCircle2 /> {t('dnd.doneZone')}
     </div>
+  );
+}
+
+/** "Zuletzt bearbeitet": notes and documents by last edit, so yesterday's note is one click away. */
+function RecentCard() {
+  const t = useT();
+  const { domain } = useDomain();
+  const newNote = useNewNote();
+  const q = useQuery({ queryKey: ['recent', domain], queryFn: () => api.recent(domain), refetchInterval: 30_000 });
+  const items = q.data ?? [];
+  return (
+    <DashCard
+      id="recent"
+      icon={History}
+      empty={q.data && items.length === 0 ? t('dash.recent.empty') : undefined}
+      more={
+        <>
+          <button type="button" className="icon-btn" title={t('notes.new')} aria-label={t('notes.new')} disabled={newNote.busy} onClick={newNote.create}>
+            <NotebookPen />
+          </button>
+          <Link to="/notes" className="more">
+            {t('dash.recent.all')} <ArrowRight size={12} />
+          </Link>
+        </>
+      }
+    >
+      <div className="glass-list">
+        {items.map((n) => (
+          <Link key={n.id} to={`/n/${n.id}`} className="glass-row recent-row" {...nodeDragProps({ id: n.id, type: n.type, title: n.title })}>
+            <NodeIcon type={n.type} size={14} />
+            <span className="t">{n.title || t('common.untitled')}</span>
+            <time className="m" dateTime={n.editedAt}>
+              {relativeTime(n.editedAt)}
+            </time>
+          </Link>
+        ))}
+      </div>
+    </DashCard>
   );
 }
 

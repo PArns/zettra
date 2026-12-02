@@ -124,6 +124,80 @@ describe('pages (§16j)', () => {
     expect(steps).toHaveLength(2);
   });
 
+  it('a note names companies but never gets an issuer, a sender or a new organisation from them', async () => {
+    const orgs = () => withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('type', '=', 'org').execute());
+    const before = (await orgs()).length;
+    const id = await newNote('Anruf Werkstatt');
+    await put(id, doc(para('Stadtwerke Notizhausen GmbH'), para('Anruf mit Autohaus Meier wegen Inspektion. Siehe ', { id, label: 'x' }, ' und [[Rech')), 0);
+    await runPipeline(ctx, actor.tenantId, id);
+    const fields = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node_field').select('key').where('node_id', '=', id).execute());
+    expect(fields.map((f) => f.key)).not.toContain('issuer');
+    const sender = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('edge').select('id').where('src', '=', id).where('kind', '=', 'sender').execute());
+    expect(sender).toEqual([]);
+    expect((await orgs()).length).toBe(before);
+  });
+
+  it('everyday questions: filler words dropped, any-term fallback, dates filter on typed columns, cards without a model', async () => {
+    const id = await newNote('Wagen');
+    await put(id, doc(para('Beim Auto quietschen die Bremsen, Termin bei Autohaus Kranich.')), 0);
+    await runPipeline(ctx, actor.tenantId, id);
+    expect((await search(ctx, actor, { q: 'was habe ich zum Auto notiert' })).hits.map((h) => h.node.id)).toContain(id);
+    // No passage has all terms: any term counts.
+    expect((await search(ctx, actor, { q: 'Kranich Bremsen Vergaser' })).hits.map((h) => h.node.id)).toContain(id);
+    // Written today: found for "heute", not for "letztes Jahr" (that falls back to the best matches, flagged).
+    const today = await search(ctx, actor, { q: 'Kranich heute' });
+    expect(today.hits.map((h) => h.node.id)).toContain(id);
+    expect(today.signals).toContain('date');
+    expect((await search(ctx, actor, { q: 'Kranich letztes Jahr' })).signals).toContain('date-relaxed');
+    expect((await search(ctx, actor, { q: 'heute' })).hits.map((h) => h.node.id)).toContain(id);
+
+    const r = await ask(ctx, actor, 'Was habe ich zum Auto notiert?');
+    expect(r.results?.map((x) => x.nodeId)).toContain(id);
+  });
+
+  it("guesses about a note's tags and topic stay unreviewed but are not queued; badge = queue", async () => {
+    const id = await newNote('Steuer');
+    await put(id, doc(para('Steuererklärung beim Finanzamt abgeben, Steuerberater anrufen.')), 0);
+    await runPipeline(ctx, actor.tenantId, id);
+    const guesses = await withTenant(ctx.db, actor.tenantId, (tx) =>
+      tx.selectFrom('edge').select(['id', 'review']).where('src', '=', id).where('kind', 'in', ['about_topic', 'tagged_with']).execute(),
+    );
+    expect(guesses.length).toBeGreaterThan(0);
+    expect(guesses.every((g) => g.review === 'unreviewed')).toBe(true);
+    const queue = (await (await req('/api/review?limit=200')).json()) as { edges: Array<{ id: string }>; counts: { edges: number; fields: number } };
+    expect(queue.edges.map((e) => e.id)).not.toEqual(expect.arrayContaining([guesses[0]!.id]));
+    const dash = (await (await req('/api/dashboard')).json()) as { reviewPending: number };
+    expect(dash.reviewPending).toBe(queue.counts.edges + queue.counts.fields);
+  });
+
+  it("a note's checkboxes are the user's own tasks: confirmed, linked, ticked from the note", async () => {
+    const todo = (text: string, checked: boolean) => ({ type: 'taskList', content: [{ type: 'taskItem', attrs: { checked }, content: [para(text)] }] });
+    const id = await newNote('Werkstatt', doc(todo('Reifen bestellen', false), todo('Rückruf Werkstatt', false)));
+    const open = async () => ((await (await req('/api/tasks')).json()) as Array<{ title: string; docId: string | null }>).filter((t) => t.docId === id).map((t) => t.title).sort();
+    expect(await open()).toEqual(['Reifen bestellen', 'Rückruf Werkstatt']);
+    const edge = await withTenant(ctx.db, actor.tenantId, (tx) =>
+      tx.selectFrom('edge').innerJoin('node', 'node.id', 'edge.src').select(['edge.origin', 'edge.review']).where('edge.dst', '=', id).where('edge.kind', '=', 'due_for').execute(),
+    );
+    expect(edge).toEqual([{ origin: 'user', review: 'confirmed' }, { origin: 'user', review: 'confirmed' }]);
+    // Ticking one in the note finishes it; removing the other drops it.
+    await put(id, doc(todo('Reifen bestellen', true)), 1);
+    expect(await open()).toEqual([]);
+    await put(id, doc(todo('Reifen bestellen', false)), 2);
+    expect(await open()).toEqual(['Reifen bestellen']);
+  });
+
+  it('lists notes by last edit with pinned ones first; recent mixes notes and documents', async () => {
+    const a = await newNote('Alte Notiz', doc(para('eins')));
+    const b = await newNote('Neue Notiz', doc(para('zwei')));
+    const list = async () => ((await (await req('/api/notes')).json()) as Array<{ id: string; pinned: boolean }>).filter((n) => n.id === a || n.id === b);
+    expect((await list()).map((n) => n.id)).toEqual([b, a]);
+    expect((await req(`/api/nodes/${a}/state`, 'PUT', { pinned: true })).status).toBe(200);
+    expect(await list()).toEqual([expect.objectContaining({ id: a, pinned: true }), expect.objectContaining({ id: b, pinned: false })]);
+    await put(b, doc(para('zwei, geändert')), 1);
+    const recent = (await (await req('/api/recent?limit=3')).json()) as Array<{ id: string; type: string }>;
+    expect(recent[0]).toMatchObject({ id: b, type: 'note' });
+  });
+
   it("a document's page annotates the original: blob unchanged, both texts searchable, re-runs keep user content", async () => {
     const id = await upload('Versicherungsschein Hausrat Police 4711. Beitrag 120,00 € jährlich.', 'hausrat.txt');
     const node = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['blob_sha256']).where('id', '=', id).executeTakeFirstOrThrow());

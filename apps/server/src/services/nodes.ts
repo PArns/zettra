@@ -296,6 +296,27 @@ export async function tagNode(ctx: AppContext, actor: Actor, nodeId: string, nam
 }
 
 /** Unreviewed machine output, most uncertain first (design doc §5.3). */
+/**
+ * What the Prüfen queue holds — one definition for its list, its counts and the sidebar badge, so
+ * they always agree. Guesses about a note the user wrote (tags, topic, domain, kind) stay
+ * `unreviewed` (invariant 5) but are not queued (nor for the to-dos written in a note); on notes only
+ * entities and money/date facts are.
+ * Expects the aliases e/s/d (edge, source, target) and f/n (field, node), all live.
+ */
+const NOTE_QUIET_EDGES = ['about_topic', 'tagged_with', 'in_domain', 'has_supertag'];
+export const reviewEdgeWhere = sql<boolean>`e.review = 'unreviewed' and e.origin in ('model', 'heuristic')
+  and (not (s.type = 'note' or (s.type = 'task' and s.source = 'note')) or e.kind <> all(${NOTE_QUIET_EDGES}::text[]))`;
+export const reviewFieldWhere = sql<boolean>`f.review = 'unreviewed' and (n.type <> 'note' or f.value_num is not null or f.value_date is not null)`;
+
+/** Number of decisions waiting in the Prüfen queue (the badge). */
+export async function reviewCounts(tx: Tx): Promise<{ edges: number; fields: number }> {
+  const r = await sql<{ edges: number; fields: number }>`
+    select (select count(*)::int from edge e join node s on s.id = e.src and s.deleted_at is null join node d on d.id = e.dst and d.deleted_at is null
+              where ${reviewEdgeWhere}) as edges,
+           (select count(*)::int from node_field f join node n on n.id = f.node_id and n.deleted_at is null where ${reviewFieldWhere}) as fields`.execute(tx);
+  return r.rows[0]!;
+}
+
 export async function reviewQueue(ctx: AppContext, actor: Actor, limit = 50) {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const edges = await sql<{
@@ -309,7 +330,7 @@ export async function reviewQueue(ctx: AppContext, actor: Actor, limit = 50) {
       from edge e
       join node s on s.id = e.src and s.deleted_at is null
       join node d on d.id = e.dst and d.deleted_at is null
-      where e.review = 'unreviewed' and e.origin in ('model', 'heuristic')
+      where ${reviewEdgeWhere}
       order by e.confidence asc, e.created_at desc
       limit ${limit}`.execute(tx);
     const fields = await sql<{
@@ -319,13 +340,10 @@ export async function reviewQueue(ctx: AppContext, actor: Actor, limit = 50) {
       select f.id, f.key, f.value_text, f.value_num, f.value_date, f.origin, f.confidence, f.evidence,
              n.id as node_id, n.title as node_title, n.type as node_type
       from node_field f join node n on n.id = f.node_id and n.deleted_at is null
-      where f.review = 'unreviewed'
+      where ${reviewFieldWhere}
       order by f.confidence asc, f.created_at desc
       limit ${limit}`.execute(tx);
-    const counts = await sql<{ edges: number; fields: number }>`
-      select (select count(*)::int from edge where review = 'unreviewed' and origin in ('model','heuristic')) as edges,
-             (select count(*)::int from node_field where review = 'unreviewed') as fields`.execute(tx);
-    return { edges: edges.rows, fields: fields.rows, counts: counts.rows[0]! };
+    return { edges: edges.rows, fields: fields.rows, counts: await reviewCounts(tx) };
   });
 }
 

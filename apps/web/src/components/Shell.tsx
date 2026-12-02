@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
   ChevronDown,
+  Ellipsis,
+  StickyNote,
   Layers,
   Brain,
   Briefcase,
@@ -33,7 +35,7 @@ import { domainColor, useDomain } from './domain';
 import { useDropActions } from './drop';
 import { Fab } from './Fab';
 import { Onboarding } from './Onboarding';
-import { Ambient, Brand, LanguageSwitch } from './ui';
+import { Ambient, Brand, LanguageSwitch, useDismiss } from './ui';
 import { AccountRow } from './AuthGate';
 import { useUpload } from './useUpload';
 
@@ -147,6 +149,18 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (topics.data) writeNumber('zettra.topicRows', rootTopics.length);
   }, [topics.data, rootTopics.length]);
+  // Rows that appear with data (Prüfen, the area picker) hold their place from last time while
+  // loading, so the navigation below never jumps.
+  const reviewSlot = readNumber('zettra.reviewRow', 0) > 0;
+  useEffect(() => {
+    if (dash.data) writeNumber('zettra.reviewRow', reviewPending > 0 ? 1 : 0);
+  }, [dash.data, reviewPending]);
+  const pickerKnown = domains.length > 0;
+  const pickerNow = domain !== 'all' || domains.filter((d) => d.count > 0).length > 1;
+  const showPicker = pickerKnown ? pickerNow : readNumber('zettra.domainPicker', 0) > 0;
+  useEffect(() => {
+    if (pickerKnown) writeNumber('zettra.domainPicker', pickerNow ? 1 : 0);
+  }, [pickerKnown, pickerNow]);
   const emptyTopics = (topics.data ?? []).filter((tp) => !tp.parent_id && tp.count === 0);
   const [allTopics, setAllTopics] = useState(false);
   const shownTopics = allTopics ? rootTopics : rootTopics.slice(0, TOPIC_CAP);
@@ -164,6 +178,11 @@ export function Shell({ children }: { children: ReactNode }) {
   const isOperator = !auth.data?.authEnabled || !!auth.data?.user?.superadmin || new URLSearchParams(location.search).has('debug');
   const settingsActive = ['/connections', '/debug', '/admin'].includes(location.pathname);
   const [settingsOpen, setSettingsOpen] = useState(settingsActive);
+  const moreActive = ['/types', '/map', '/memory', '/insights'].some((p) => location.pathname === p || location.pathname.startsWith(`${p}/`));
+  const [moreOpen, setMoreOpen] = useState(moreActive);
+  useEffect(() => {
+    if (moreActive) setMoreOpen(true);
+  }, [moreActive]);
   useEffect(() => {
     if (settingsActive) setSettingsOpen(true);
   }, [settingsActive]);
@@ -193,17 +212,8 @@ export function Shell({ children }: { children: ReactNode }) {
           <kbd className="kbd">/</kbd>
         </button>
 
-        <div className="sb-domains">
-          <div className="sb-label">{t('nav.domains')}</div>
-          <div className="domain-switch">
-            <button className={domain === 'all' ? 'on all' : ''} onClick={() => setDomain('all')}>
-              {t('nav.allDomains')}
-            </button>
-            {domains.map((d) => (
-              <DomainChip key={d.key} d={d} on={domain === d.key} onPick={() => setDomain(d.key)} />
-            ))}
-          </div>
-        </div>
+        {/* One picker instead of a row of chips; only worth showing once more than one area has entries. */}
+        {showPicker && <DomainPicker domain={domain} domains={domains} setDomain={setDomain} />}
 
         <nav className="sb-nav" ref={navRef}>
           <div className="sb-group">
@@ -211,31 +221,33 @@ export function Shell({ children }: { children: ReactNode }) {
               <Sparkles /> <span className="label">{t('nav.zia')}</span>
             </NavLink>
             <InboxLink ingesting={ingesting} />
-            <NavLink to="/review" className={tabNavClass}>
-              <ListChecks /> <span className="label">{t('nav.review')}</span>
-              {reviewPending > 0 && (
-                <span className="count warn" title={t('nav.reviewPending', { count: reviewPending })}>
-                  {reviewPending > 999 ? '999+' : reviewPending}
-                </span>
-              )}
+            <NavLink to="/notes" className={tabNavClass}>
+              <StickyNote /> <span className="label">{t('nav.notes')}</span>
             </NavLink>
             <NavLink to="/calendar" className={tabNavClass}>
               <CalendarDays /> <span className="label">{t('nav.calendar')}</span>
             </NavLink>
+            {/* Prüfen only appears when something waits (or while you are on it). */}
+            {dash.isPending && reviewSlot ? (
+              <span className="skeleton nav-skeleton" />
+            ) : (reviewPending > 0 || location.pathname === '/review') && (
+              <NavLink to="/review" className={navClass}>
+                <ListChecks /> <span className="label">{t('nav.review')}</span>
+                {reviewPending > 0 && (
+                  <span className="count warn" title={t('nav.reviewPending', { count: reviewPending })}>
+                    {reviewPending > 999 ? '999+' : reviewPending}
+                  </span>
+                )}
+              </NavLink>
+            )}
             <NavLink to="/cases" className={navClass}>
               <Briefcase /> <span className="label">{t('nav.cases')}</span>
-            </NavLink>
-            <NavLink to="/types" className={navClass}>
-              <Hash /> <span className="label">{t('nav.types')}</span>
-            </NavLink>
-            <NavLink to="/map" className={navClass}>
-              <Network /> <span className="label">{t('nav.map')}</span>
             </NavLink>
           </div>
 
           <div className="sb-group">
             <div className="sb-label">{t('nav.topics')}</div>
-            {topics.isPending && Array.from({ length: Math.min(topicSlots, TOPIC_CAP) }, (_, i) => <span key={i} className="skeleton nav-skeleton" />)}
+            {topics.isPending && Array.from({ length: Math.min(topicSlots, TOPIC_CAP) + (topicSlots > TOPIC_CAP ? 1 : 0) }, (_, i) => <span key={i} className="skeleton nav-skeleton" />)}
             {shownTopics.map((tp) => (
               <TopicLink key={tp.id} tp={tp} />
             ))}
@@ -249,13 +261,29 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="sb-group">
-            <div className="sb-label">{t('nav.sectionZia')}</div>
-            <NavLink to="/memory" className={navClass}>
-              <Brain /> <span className="label">{t('nav.memory')}</span>
-            </NavLink>
-            <NavLink to="/insights" className={navClass}>
-              <TrendingUp /> <span className="label">{t('nav.insights')}</span>
-            </NavLink>
+            {/* Rarely used places fold away under "Mehr". */}
+            <button type="button" className={`nav-item ${moreActive ? 'active' : ''}`} aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
+              <Ellipsis /> <span className="label">{t('nav.moreSection')}</span>
+              <ChevronDown className="chev" />
+            </button>
+            {moreOpen && (
+              <div className="nav-sub">
+                <NavLink to="/types" className={navClass}>
+                  <Hash /> <span className="label">{t('nav.types')}</span>
+                </NavLink>
+                <NavLink to="/map" className={navClass}>
+                  <Network /> <span className="label">{t('nav.map')}</span>
+                </NavLink>
+                <NavLink to="/memory" className={navClass}>
+                  <Brain /> <span className="label">{t('nav.memory')}</span>
+                </NavLink>
+                {isOperator && (
+                  <NavLink to="/insights" className={navClass}>
+                    <TrendingUp /> <span className="label">{t('nav.insights')}</span>
+                  </NavLink>
+                )}
+              </div>
+            )}
             {/* Everything you set up once lives under one entry. */}
             <button type="button" className={`nav-item ${settingsActive ? 'active' : ''}`} aria-expanded={settingsOpen} onClick={() => setSettingsOpen((o) => !o)}>
               <Settings2 /> <span className="label">{t('nav.settings')}</span>
@@ -315,11 +343,12 @@ export function Shell({ children }: { children: ReactNode }) {
         <TabLink to="/" icon={Sparkles} label={t('nav.zia')} end />
         <TabLink to="/inbox" icon={Inbox} label={t('nav.inbox')} />
         <span className="tab-spacer" aria-hidden="true" />
+        <TabLink to="/notes" icon={StickyNote} label={t('nav.notes')} />
         <TabLink to="/calendar" icon={CalendarDays} label={t('nav.calendar')} />
-        <TabLink to="/review" icon={ListChecks} label={t('nav.review')} badge={reviewPending} />
         <button type="button" className="tab-item" aria-expanded={drawer} onClick={() => setDrawer(true)}>
           <Menu />
           <span>{t('nav.more')}</span>
+          {reviewPending > 0 ? <b className="tab-badge" title={t('nav.reviewPending', { count: reviewPending })}>{reviewPending > 99 ? '99+' : reviewPending}</b> : null}
         </button>
       </nav>
 
@@ -351,22 +380,60 @@ function TabLink({ to, icon: Icon, label, end, badge }: { to: string; icon: Luci
   );
 }
 
-/** A domain tab in the sidebar: picks the filter, and takes files or nodes into that domain. */
+/** "Alle Bereiche ▾": one control that filters every page by area. */
+function DomainPicker({ domain, domains, setDomain }: { domain: string; domains: Domain[]; setDomain: (k: string) => void }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useDismiss(open, () => setOpen(false), ref);
+  // While something is dragged the areas open by themselves, so a drop can still set the area.
+  const drag = useDragState();
+  const show = open || drag.mode === 'node' || drag.mode === 'files';
+  const current = domains.find((d) => d.key === domain);
+  const pick = (k: string) => {
+    setDomain(k);
+    setOpen(false);
+  };
+  return (
+    <div className="sb-domains menu-wrap" ref={ref}>
+      <button type="button" className="domain-picker" aria-haspopup="menu" aria-expanded={open} title={t('nav.domainPicker')} onClick={() => setOpen((o) => !o)}>
+        <span className="dot" style={{ background: current ? domainColor(current.key) : 'var(--ink-3)' }} />
+        <span className="label">{current?.title ?? t('nav.allDomainsLong')}</span>
+        <ChevronDown className="chev" />
+      </button>
+      {show && (
+        <div className="menu domain-menu" role="menu">
+          <button type="button" role="menuitemradio" aria-checked={domain === 'all'} onClick={() => pick('all')}>
+            <span className="dot" style={{ background: 'var(--ink-3)' }} /> {t('nav.allDomainsLong')}
+          </button>
+          {domains.map((d) => (
+            <DomainChip key={d.key} d={d} on={domain === d.key} onPick={() => pick(d.key)} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** An area in the picker: picks the filter, and takes files or nodes into that area. */
 function DomainChip({ d, on, onPick }: { d: Domain; on: boolean; onPick: () => void }) {
   const t = useT();
   const actions = useDropActions();
   const drop = useDropTarget(actions.ontoDomain(d.key, d.title));
   return (
     <button
-      className={`${on ? 'on' : ''} drop-target ${drop.over ? 'drop-over' : ''}`}
+      type="button"
+      role="menuitemradio"
+      aria-checked={on}
+      className={`drop-target ${drop.over ? 'drop-over' : ''}`}
       onClick={onPick}
-      style={on ? { background: domainColor(d.key) } : undefined}
       title={t('nav.domainEntries', { count: d.count })}
       data-domain={d.key}
       {...drop.props}
     >
-      {!on && <span className="dot" style={{ background: domainColor(d.key) }} />}
+      <span className="dot" style={{ background: domainColor(d.key) }} />
       {d.title}
+      <span className="count">{d.count}</span>
     </button>
   );
 }

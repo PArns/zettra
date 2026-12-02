@@ -210,8 +210,8 @@ export function Review() {
                           )}
                           {item.kind === 'field' && item.quote && <span className="faint review-quote">{t('common.quote', { text: item.quote })}</span>}
                         </span>
-                        <span className="row-meta">
-                          {originLabel(item.origin)} · {confidenceLabel(item.confidence)}
+                        <span className="row-meta" title={confidenceLabel(item.confidence)}>
+                          {originLabel(item.origin)}
                         </span>
                         <button className="icon-btn ok" title={t('review.confirmKey')} aria-label={t('review.confirmKey')} onClick={() => decide([item], true)}>
                           <Check />

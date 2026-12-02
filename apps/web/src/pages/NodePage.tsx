@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Briefcase,
+  BriefcasePlus,
   Calendar,
   Check,
   ChevronDown,
@@ -30,14 +31,14 @@ import { GraphMap } from '../components/GraphMap';
 import { Breadcrumb } from '../components/Breadcrumb';
 import { LinkPicker } from '../components/LinkPicker';
 import { useDeleteNode } from '../components/useDeleteNode';
-import { NewCaseButton } from '../components/cases';
+import { NewCaseDialog } from '../components/cases';
 import { VersionPanels } from '../components/VersionDiff';
 import { SummaryEditor } from '../components/editor/SummaryEditor';
 import { canPreview, DownloadLink, MailClassPanel, SecurityBanner } from '../components/MailSecurity';
 import { DocumentViewer } from '../components/viewer/DocumentViewer';
 import { iconFor, MoreMenu, NodeIcon, PageSkeleton, StatusPill, TitleField, Track, useToast } from '../components/ui';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
-import { useT } from '../i18n';
+import { currentLocale, useT } from '../i18n';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, originLabel, reasonLabel, relativeTime, typeLabel } from '../lib/format';
 import { NodeSupertags } from '../supertags/NodeSupertags';
 import { stApi } from '../supertags/api';
@@ -73,23 +74,26 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
   const isEntity = ['topic', 'tag', 'person', 'org', 'domain', 'task'].includes(d.node.type);
   const TypeIcon = iconFor(d.node.type, d.node.content_kind ?? null);
 
-  const del = useDeleteNode({ returnTo: '/inbox' });
-  // Pipeline details are for operators (or everyone when login is off), or with ?debug.
+  const isNote = d.node.type === 'note';
+  const del = useDeleteNode({ returnTo: isNote ? '/notes' : '/inbox' });
+  // Pipeline details only on request (?debug).
   const [params] = useSearchParams();
-  const auth = useQuery({ queryKey: ['auth'], queryFn: api.authStatus, staleTime: 60_000, retry: false });
-  const isOperator = !auth.data?.authEnabled || !!auth.data?.user?.superadmin || params.has('debug');
+  const isOperator = params.has('debug');
+  const [newCase, setNewCase] = useState(false);
+  const inCase = d.edges.some((e) => e.kind === 'in_case' && e.direction === 'out' && e.review !== 'rejected');
+  const links = d.connections ?? d.edges.length;
   // The summary is only worth a card when it is not just the start of the raw text again.
   const flat = (x: string) => x.replace(/\s+/g, ' ').trim();
   const realSummary = !!d.node.summary && !flat(d.pages.map((pg) => pg.text).join(' ')).startsWith(flat(d.node.summary).slice(0, 60));
   return (
     <div className={`page wide node-page drop-target ${drop.over ? 'drop-over page-drop' : ''}`} {...drop.props}>
-      <Breadcrumb title={d.node.title ?? t('common.untitled')} fallback={{ label: t('nav.inbox'), to: '/inbox' }} />
+      <Breadcrumb title={d.node.title ?? t('common.untitled')} fallback={isNote ? { label: t('nav.notes'), to: '/notes' } : { label: t('nav.inbox'), to: '/inbox' }} />
       <header className="page-head">
         <div className="page-head-row">
           <span className="page-icon">
             <TypeIcon />
           </span>
-          <TitleEditor key={d.node.id} id={d.node.id} title={d.node.title ?? ''} />
+          <TitleEditor key={d.node.id} id={d.node.id} title={d.node.title ?? ''} placeholder={isNote ? t('editor.titlePlaceholder') : t('common.untitled')} />
         </div>
       </header>
       <div className="node-actions">
@@ -110,11 +114,15 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
         <button type="button" className="btn ghost" onClick={() => setLinking(true)}>
           <Link2 /> {t('node.linkTo')}
         </button>
-        {!d.edges.some((e) => e.kind === 'in_case' && e.direction === 'out' && e.review !== 'rejected') && !isEntity && (
-          <NewCaseButton nodeIds={[d.node.id]} className="btn ghost" />
+        {/* A note is its editor; its links are one toggle away instead of a tab bar above the text. */}
+        {isNote && (
+          <button type="button" className={`btn ghost ${tab === 'links' ? 'on' : ''}`} aria-pressed={tab === 'links'} onClick={() => setTab(tab === 'links' ? 'content' : 'links')}>
+            <Network /> {t('node.tabs.links')} <span className="faint tabular">({links})</span>
+          </button>
         )}
         <MoreMenu
           items={[
+            ...(!inCase && !isEntity ? [{ icon: BriefcasePlus, label: t('node.newCase'), onSelect: () => setNewCase(true) }] : []),
             { icon: Paperclip, label: t('node.attach'), onSelect: () => fileInput.current?.click() },
             { icon: Network, label: t('node.openMap'), onSelect: () => navigate(`/map?n=${d.node.id}`) },
             { icon: Trash, label: t('node.delete'), danger: true, onSelect: () => del.mutate(d.node.id) },
@@ -122,13 +130,16 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
         />
       </div>
       {linking && <LinkPicker source={target} onClose={() => setLinking(false)} />}
+      {newCase && <NewCaseDialog nodeIds={[d.node.id]} onClose={() => setNewCase(false)} />}
       <CaseBanner d={d} />
       <VersionPanels d={d} />
       <SecurityBanner d={d} />
       {d.node.type === 'event' && <EventPanel d={d} />}
       {d.node.type === 'email' && d.node.mail_class !== undefined && <MailClassPanel d={d} />}
       {isEntity && <Properties d={d} />}
+      {isNote && <NoteMeta d={d} />}
 
+      {!isNote && (
       <Track className="tabs" role="tablist">
         {!isEntity && (
           <button role="tab" aria-selected={tab === 'content'} className={`tab ${tab === 'content' ? 'active' : ''}`} onClick={() => setTab('content')}>
@@ -136,7 +147,7 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
           </button>
         )}
         <button role="tab" aria-selected={tab === 'links' || isEntity} className={`tab ${tab === 'links' || isEntity ? 'active' : ''}`} onClick={() => setTab('links')}>
-          {t('node.tabs.links')} <span className="faint tabular">{d.connections ?? d.edges.length}</span>
+          {t('node.tabs.links')} <span className="faint tabular">({links})</span>
         </button>
         {!isEntity && isOperator && (
           <button role="tab" aria-selected={tab === 'debug'} className={`tab ${tab === 'debug' ? 'active' : ''}`} onClick={() => setTab('debug')}>
@@ -144,14 +155,15 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
           </button>
         )}
       </Track>
+      )}
       {isEntity || tab === 'links' ? (
         <Connections edges={d.edges} rootId={d.node.id} />
       ) : tab === 'debug' && isOperator ? (
         <Debug d={d} />
       ) : (
         <>
-          <Properties d={d} />
-          {(realSummary || PAGE_TYPES.includes(d.node.type)) && <SummaryEditor id={d.node.id} summary={realSummary ? (d.node.summary ?? '') : ''} />}
+          {!isNote && <Properties d={d} />}
+          {!isNote && (realSummary || PAGE_TYPES.includes(d.node.type)) && <SummaryEditor id={d.node.id} summary={realSummary ? (d.node.summary ?? '') : ''} />}
           <Content d={d} />
         </>
       )}
@@ -159,7 +171,7 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
   );
 }
 
-function TitleEditor({ id, title }: { id: string; title: string }) {
+function TitleEditor({ id, title, placeholder }: { id: string; title: string; placeholder: string }) {
   const t = useT();
   const [value, setValue] = useState(title);
   const qc = useQueryClient();
@@ -171,7 +183,7 @@ function TitleEditor({ id, title }: { id: string; title: string }) {
   return (
     <TitleField
       value={value}
-      placeholder={t('common.untitled')}
+      placeholder={placeholder}
       label={t('inbox.columns.title')}
       onChange={setValue}
       onCommit={() => value !== title && save.mutate()}
@@ -236,7 +248,6 @@ function Properties({ d }: { d: NodeDetail }) {
       </div>
       <div className="prop-value" title={`${originLabel(f.origin)} · ${confidenceLabel(f.confidence)}${f.evidence?.[0]?.quote ? ` · ${t('common.quote', { text: f.evidence[0].quote })}` : ''}`}>
         <span style={f.review === 'rejected' ? { textDecoration: 'line-through', opacity: 0.5 } : undefined}>{fieldValue(f)}</span>
-        {f.review === 'unreviewed' && <span className="faint" style={{ fontSize: 12 }}>{confidenceLabel(f.confidence)}</span>}
         {f.review === 'corrected' && <span className="faint" style={{ fontSize: 12 }}>{t('node.corrected')}</span>}
         <span className="actions">
           {f.review === 'unreviewed' && (
@@ -297,34 +308,45 @@ function Properties({ d }: { d: NodeDetail }) {
     </span>
   );
 
-  return (
-    <div className="props">
-      <DomainRow d={d} />
-      <NodeSupertags nodeId={d.node.id} nodeType={d.node.type} />
-      {d.fields.some((f) => f.key === 'iban' && f.review !== 'rejected') && (
-        <div className="prop">
-          <div className="prop-key">
-            <QrCode /> {t('node.props.pay')}
-          </div>
-          <div className="prop-value">
-            <details className="giro">
-              <summary>
-                {t('node.props.showGiro')} <ChevronDown />
-              </summary>
-              <img src={`/api/nodes/${d.node.id}/girocode.svg`} alt="GiroCode" className="girocode" />
-            </details>
-          </div>
-        </div>
-      )}
-      <div className="prop">
-        <div className="prop-key">
-          <Clock /> {t('node.props.status')}
-        </div>
-        <div className="prop-value">
-          <StatusPill status={d.node.status} />
-          {d.node.error && <span className="faint" style={{ fontSize: 12 }}>{d.node.error}</span>}
-        </div>
+  const isNote = d.node.type === 'note';
+  const isEntityType = ['topic', 'tag', 'person', 'org', 'domain', 'task'].includes(d.node.type);
+  // A document leads with what you act on; everything else waits behind "Alle Felder".
+  const compact = !isNote && !isEntityType;
+  const keyFields = compact ? KEY_FIELDS.map((k) => d.fields.find((f) => f.key === k && f.review !== 'rejected')).filter((f): f is Field => !!f) : [];
+  const keyIds = new Set(keyFields.map((f) => f.id));
+  const rest = primary.filter((f) => !keyIds.has(f.id));
+  const hasIban = d.fields.some((f) => f.key === 'iban' && f.review !== 'rejected');
+
+  const giro = hasIban && (
+    <div className="prop">
+      <div className="prop-key">
+        <QrCode /> {t('node.props.pay')}
       </div>
+      <div className="prop-value">
+        <details className="giro">
+          <summary>
+            {t('node.props.showGiro')} <ChevronDown />
+          </summary>
+          <img src={`/api/nodes/${d.node.id}/girocode.svg`} alt="GiroCode" className="girocode" />
+        </details>
+      </div>
+    </div>
+  );
+  // "Normal" is silent: the status only shows while processing or after an error.
+  const status = d.node.status !== 'ready' && (
+    <div className="prop">
+      <div className="prop-key">
+        <Clock /> {t('node.props.status')}
+      </div>
+      <div className="prop-value">
+        <StatusPill status={d.node.status} />
+        {d.node.error && <span className="faint" style={{ fontSize: 12 }}>{d.node.error}</span>}
+      </div>
+    </div>
+  );
+  const details = (
+    <>
+      {!isNote && <NodeSupertags nodeId={d.node.id} nodeType={d.node.type} />}
       <div className="prop">
         <div className="prop-key">
           <Calendar /> {t('node.props.date')}
@@ -372,7 +394,7 @@ function Properties({ d }: { d: NodeDetail }) {
           </div>
         </div>
       )}
-      <div className="props fields-grid">{primary.map(fieldRow)}</div>
+      <div className="props fields-grid">{rest.map(fieldRow)}</div>
       {repeats.length > 0 && (
         <details className="more-fields">
           <summary>
@@ -381,6 +403,61 @@ function Properties({ d }: { d: NodeDetail }) {
           <div className="props fields-grid">{repeats.map(fieldRow)}</div>
         </details>
       )}
+    </>
+  );
+
+  return (
+    <div className="props">
+      <DomainRow d={d} />
+      {status}
+      {compact ? (
+        <>
+          {keyFields.length > 0 && <div className="props fields-grid key-fields">{keyFields.map(fieldRow)}</div>}
+          {giro}
+          <details className="more-fields all-fields">
+            <summary>
+              {t('node.allFields', { count: rest.length + repeats.length })} <ChevronDown />
+            </summary>
+            <div className="props">{details}</div>
+          </details>
+        </>
+      ) : (
+        <>
+          {giro}
+          {details}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The facts a document page leads with: what it costs, when, from whom, and where to pay. */
+const KEY_FIELDS = ['amount_gross', 'due_date', 'issuer', 'iban'];
+
+/**
+ * A note's properties folded into one line ("Privat · 02.12. · 2 Tags ▸"), so the editor sits
+ * right under the title. A click opens the full properties; processing and errors always show.
+ */
+function NoteMeta({ d }: { d: NodeDetail }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const domain = d.edges.find((e) => e.kind === 'in_domain' && e.direction === 'out' && e.review !== 'rejected');
+  const tags = d.edges.filter((e) => e.kind === 'tagged_with' && e.direction === 'out' && e.review !== 'rejected').length;
+  const date = d.node.occurred_at ? new Date(d.node.occurred_at) : null;
+  const parts = [
+    domain?.other_title,
+    date ? date.toLocaleDateString(currentLocale() === 'de' ? 'de-DE' : 'en-GB', { day: '2-digit', month: '2-digit' }) : null,
+    tags ? t('node.tagsCount', { count: tags }) : null,
+  ].filter(Boolean);
+  return (
+    <div className="note-meta">
+      <button type="button" className="note-meta-line" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {d.node.status === 'ingesting' && <span className="status ingesting">{t('node.processing')}</span>}
+        {d.node.status === 'failed' && <span className="status failed">{t('node.failed')}</span>}
+        <span>{parts.length ? parts.join(' · ') : t('node.details')}</span>
+        <ChevronRight className="chev" />
+      </button>
+      {open && <Properties d={d} />}
     </div>
   );
 }
@@ -398,10 +475,11 @@ function Content({ d }: { d: NodeDetail }) {
     ) : PAGE_TYPES.includes(d.node.type) ? (
       <PageEditor key={d.node.id} nodeId={d.node.id} mode="document" workingCopy={['text', 'html', 'office', 'email'].includes(d.node.content_kind ?? '')} />
     ) : null;
+  // The original (viewer or text) comes first; your own page on top of it follows.
   return (
     <>
-      {page && <Suspense fallback={<div className="ed-loading faint">…</div>}>{page}</Suspense>}
       {d.node.type !== 'note' && <OriginalContent d={d} />}
+      {page && <Suspense fallback={<div className="ed-loading faint">…</div>}>{page}</Suspense>}
     </>
   );
 }
@@ -497,9 +575,9 @@ function Connections({ edges, rootId }: { edges: EdgeView[]; rootId: string }) {
                   {e.other_title ?? t('common.untitled')}
                 </Link>
                 <span className={`dot ${e.review}`} title={e.review} />
-                <span className="row-meta">
+                <span className="row-meta" title={confidenceLabel(e.confidence)}>
                   {e.evidence?.[0]?.reason ? `${reasonLabel(e.evidence[0].reason)}${e.evidence[0].quote ? ` ${t('common.quote', { text: e.evidence[0].quote })}` : ''} · ` : ''}
-                  {e.origin === 'agent' ? t('node.agent', { name: e.evidence?.[0]?.agent ?? '' }) : originLabel(e.origin)} · {confidenceLabel(e.confidence)}
+                  {e.origin === 'agent' ? t('node.agent', { name: e.evidence?.[0]?.agent ?? '' }) : originLabel(e.origin)}
                 </span>
                 <ReviewButtons
                   review={e.review}
@@ -605,10 +683,13 @@ function DomainRow({ d }: { d: NodeDetail }) {
           })}
         </div>
         {current && (
-          <span className="faint" style={{ fontSize: 12 }}>
+          // One plain sentence; how sure Zia was and why is in the tooltip.
+          <span className="faint" style={{ fontSize: 12 }} title={current.origin === 'user' ? undefined : `${confidenceLabel(current.confidence)}${reason ? ` · ${reason}` : ''}`}>
             {current.origin === 'user'
               ? t('node.domain.setByYou')
-              : `${current.review === 'unreviewed' ? t('node.domain.auto') : t('node.domain.confirmed')} · ${confidenceLabel(current.confidence)}${reason ? ` · ${reason}` : ''}`}
+              : current.review === 'unreviewed'
+                ? t('node.domain.sortedBy', { domain: current.other_title ?? '' })
+                : t('node.domain.confirmed')}
           </span>
         )}
       </div>

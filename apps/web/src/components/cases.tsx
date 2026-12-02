@@ -17,17 +17,35 @@ export const CASE_STATUS_LABEL: Record<CaseStatus, MessageKey> = {
 
 /** Offen / Wartet / Erledigt, with a small "auto" mark while the machine decides. */
 /** A small link chip "Vorgang: …" for list and search rows. */
-export function CaseChip({ id, title }: { id: string; title: string | null }) {
+export function CaseChip({ id, title, inLink = false }: { id: string; title: string | null; inLink?: boolean }) {
   const t = useT();
-  return (
-    <Link
-      to={`/case/${id}`}
-      className="case-chip"
-      title={`${t('cases.partOf')}: ${title ?? t('common.untitled')}`}
-      onClick={(e) => e.stopPropagation()}
-    >
+  const navigate = useNavigate();
+  const label = `${t('cases.partOf')}: ${title ?? t('common.untitled')}`;
+  const body = (
+    <>
       <Briefcase aria-hidden="true" />
       <span>{title ?? t('common.untitled')}</span>
+    </>
+  );
+  // Inside a link (a result row) a nested <a> is invalid: the chip navigates itself.
+  if (inLink)
+    return (
+      <span
+        role="link"
+        className="case-chip"
+        title={label}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          navigate(`/case/${id}`);
+        }}
+      >
+        {body}
+      </span>
+    );
+  return (
+    <Link to={`/case/${id}`} className="case-chip" title={label} onClick={(e) => e.stopPropagation()}>
+      {body}
     </Link>
   );
 }

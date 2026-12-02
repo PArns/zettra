@@ -3,7 +3,9 @@ import type { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
-import { createNote, getPage, getPageVersion, listPageVersions, MAX_PAGE_BYTES, restorePageVersion, savePage, type SaveResult } from '../services/pages.js';
+import { domainIdForKey } from '../services/domains.js';
+import { withTenant } from '../db/db.js';
+import { createNote, recentNodes, getPage, getPageVersion, listPageVersions, MAX_PAGE_BYTES, restorePageVersion, savePage, type SaveResult } from '../services/pages.js';
 
 const uuid = z.string().uuid();
 const attrs = z.record(z.string(), z.unknown());
@@ -54,6 +56,19 @@ export function registerPageRoutes(app: Hono<any>, ctx: AppContext, actor: Actor
     c.header('ETag', `"${r.version}"`);
     return c.json({ version: r.version });
   };
+
+  const listQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).optional(), domain: z.string().max(60).optional() });
+  const domainOf = async (key: string | undefined) => (key && key !== 'all' ? withTenant(ctx.db, actor.tenantId, (tx) => domainIdForKey(tx, key)) : undefined);
+  /** The notes page: notes by last edit, pinned first. */
+  app.get('/api/notes', async (c) => {
+    const q = parse(listQuery, c.req.query());
+    return c.json(await recentNodes(ctx, actor, { types: ['note'], limit: q.limit ?? 100, domainId: await domainOf(q.domain), pinnedFirst: true }));
+  });
+  /** The dashboard's "Zuletzt bearbeitet": notes and documents by last edit. */
+  app.get('/api/recent', async (c) => {
+    const q = parse(listQuery, c.req.query());
+    return c.json(await recentNodes(ctx, actor, { types: ['note', 'document', 'transcript'], limit: q.limit ?? 6, domainId: await domainOf(q.domain) }));
+  });
 
   app.post('/api/notes', async (c) => {
     const input = parse(z.object({ title: z.string().max(300).optional(), doc: pageDoc.optional() }), await body(c));
