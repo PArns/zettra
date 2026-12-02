@@ -210,6 +210,8 @@ export interface NodeTable {
   props: JsonDefault;
   security: string | null;
   mail_class: string | null;
+  /** Parent tag of a tag/topic (migration 0033); set by the user only. */
+  parent_id: Generated<string | null>;
   created_at: DefaultTimestamp;
   updated_at: DefaultTimestamp;
   deleted_at: Timestamp | null;

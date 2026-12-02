@@ -8,6 +8,7 @@ import {
   ZIA_PROMPT_VERSION,
   extractiveAnswer,
   parseQuestion,
+  foldWord,
   parseSearchQuery,
   validateCitations,
   type AskSource,
@@ -21,6 +22,7 @@ import { newId, withTenant } from '../db/db.js';
 import { inDomainSql } from './domains.js';
 import { contracts, ledger, openTasks } from './assistant.js';
 import { search } from './search.js';
+import { filterSql, resolveTagNames, visibleTags } from './tags.js';
 import { forgetByText, listMemories, recall, remember } from './memory.js';
 import { formats, messages } from '../i18n.js';
 
@@ -136,8 +138,16 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
   }
 
   if (intent.kind === 'spending') {
-    const rows = await withTenant(ctx.db, actor, async (tx) =>
-      (
+    const rows = await withTenant(ctx.db, actor, async (tx) => {
+      // "Was habe ich 2025 für Arztrechnungen ausgegeben?": a word naming a tag is the same tag filter
+      // as in search and folders (descendants included); the sum stays SQL (invariant 12).
+      const tagRows = await visibleTags(tx, 'de');
+      const asked = parseSearchQuery(question, new Date(), { tagNames: tagRows.map((t) => t.title) }).tags ?? [];
+      const tags = resolveTagNames(tagRows, asked).filter((r) => r.ids.length);
+      const tagWords = new Set(tags.map((r) => foldWord(r.name)));
+      const terms = intent.terms.filter((t) => !tagWords.has(foldWord(t)));
+      const byTag = tags.length ? filterSql('n', { tags, types: [] }) : undefined;
+      return (
         await sql<{ id: string; title: string | null; amount: string; date: Date | null }>`
           select n.id, n.title, a.value_num as amount, coalesce(dd.value_date, n.occurred_at) as date
           from node n
@@ -146,15 +156,16 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
           left join node_field iss on iss.node_id = n.id and iss.key = 'issuer' and iss.review <> 'rejected'
           where n.deleted_at is null
             and ${intent.year ? sql<boolean>`extract(year from coalesce(dd.value_date, n.occurred_at)) = ${intent.year}` : sql<boolean>`true`}
+            and ${byTag ?? sql<boolean>`true`}
             and ${
-              intent.topicKeys.length
+              !byTag && intent.topicKeys.length
                 ? sql<boolean>`exists (select 1 from edge e join node t on t.id = e.dst where e.src = n.id and e.kind = 'about_topic' and e.review <> 'rejected' and t.props->>'key' in (${sql.join(intent.topicKeys)}))`
                 : sql<boolean>`true`
             }
             and ${
-              intent.terms.length
+              terms.length
                 ? sql<boolean>`(${sql.join(
-                    intent.terms.map((t) => sql`(n.title ilike ${'%' + t + '%'} or iss.value_text ilike ${'%' + t + '%'})`),
+                    terms.map((t) => sql`(n.title ilike ${'%' + t + '%'} or iss.value_text ilike ${'%' + t + '%'})`),
                     sql` or `,
                   )})`
                 : sql<boolean>`true`
@@ -162,8 +173,8 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
             and ${domainId ? inDomainSql('n', domainId) : sql<boolean>`true`}
           order by date desc nulls last
           limit 500`.execute(tx)
-      ).rows,
-    );
+      ).rows;
+    });
     if (rows.length === 0) return { ...base, answer: m.noAmounts(), citations: [], mode: 'facts' };
     const total = rows.reduce((s, r) => s + Number(r.amount), 0);
     const citations = rows.slice(0, 8).map((r, i) => ({ n: i + 1, nodeId: r.id, title: r.title ?? m.document() }));

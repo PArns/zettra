@@ -168,6 +168,63 @@ export interface ReviewQueue {
   counts: { edges: number; fields: number; actions?: number };
 }
 
+/** How the search read a query: the chips above the results. */
+export interface SearchFilters {
+  tags: Array<{ name: string; title: string | null; ids: string[]; bare: boolean }>;
+  types: string[];
+  range: { from: string; to: string } | null;
+}
+export interface Totals {
+  count: number;
+  sum: number | null;
+  withAmount: number;
+}
+export interface SearchResult {
+  hits: SearchHit[];
+  signals: string[];
+  tookMs: number;
+  timings: Record<string, number>;
+  filters?: SearchFilters;
+  totals?: Totals;
+}
+
+/** A tag or topic, as the overview, the `#` autocomplete and pickers list it. */
+export interface TagSummary {
+  id: string;
+  type: 'tag' | 'topic';
+  title: string;
+  parentId: string | null;
+  count: number;
+}
+
+export interface TagDetail {
+  id: string;
+  type: 'tag' | 'topic';
+  title: string;
+  description: string;
+  color: string | null;
+  parentId: string | null;
+  ancestors: Array<{ id: string; title: string }>;
+  children: Array<{ id: string; title: string }>;
+  personal: boolean;
+  suggestions: Array<{ id: string; src: string; title: string | null; type: string; origin: string; confidence: number; evidence: Array<{ reason?: string; hits?: string[]; similarity?: number }>; occurred_at: string | null }>;
+  lastScan: { current: boolean; at: string | null; output: { scanned?: number; suggested?: number } } | null;
+}
+
+export type FolderFacet =
+  | { kind: 'tag'; name: string; segment: string; title: string; ids?: string[] }
+  | { kind: 'type'; key: string; segment: string; title: string }
+  | { kind: 'period'; token: string; range: { from: string; to: string }; segment: string; title: string };
+
+export interface FolderView {
+  path: FolderFacet[];
+  totals: Totals;
+  tags: Array<{ id: string; type: string; title: string; parentId: string | null; count: number; child: boolean }>;
+  years: Array<{ year: number; count: number }>;
+  types: Array<{ key: string; count: number }>;
+  items: Array<{ id: string; type: string; title: string | null; occurredAt: string | null; review: string | null; meta: SearchMeta | null }>;
+}
+
 export interface Topic {
   id: string;
   title: string;
@@ -876,9 +933,21 @@ export const api = {
   /** A quick note; `attachments` are files uploaded beforehand that hang on it (`attachment_of`). */
   note: (text: string, attachments: string[] = [], doc?: unknown) =>
     request<{ nodeId: string; duplicate: boolean }>('/api/inbox/note', { method: 'POST', ...jsonBody({ text, ...(attachments.length ? { attachments } : {}), ...(doc ? { doc } : {}) }) }),
-  search: (q: string, type?: string, domain?: string) =>
-    request<{ hits: SearchHit[]; signals: string[]; tookMs: number; timings: Record<string, number> }>(
-      `/api/search?q=${encodeURIComponent(q)}${type ? `&type=${type}` : ''}${dq(domain) ? `&${dq(domain)}` : ''}`,
+  search: (q: string, type?: string, domain?: string, literal?: string[]) =>
+    request<SearchResult>(
+      `/api/search?q=${encodeURIComponent(q)}${type ? `&type=${type}` : ''}${dq(domain) ? `&${dq(domain)}` : ''}${literal?.length ? `&literal=${encodeURIComponent(literal.join(','))}` : ''}`,
+    ),
+  tags: (q = '', limit = 20) => request<TagSummary[]>(`/api/tags?q=${encodeURIComponent(q)}&limit=${limit}`),
+  tag: (id: string) => request<TagDetail>(`/api/tags/${id}`),
+  updateTag: (id: string, patch: { title?: string; description?: string; parentId?: string | null; color?: string | null }) =>
+    request<{ ok: true }>(`/api/tags/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
+  tagMembers: (id: string, change: { add?: string[]; remove?: string[] }) =>
+    request<{ added: number; removed: number }>(`/api/tags/${id}/members`, { method: 'POST', ...jsonBody(change) }),
+  scanTag: (id: string) => request<{ queued: boolean; current?: boolean }>(`/api/tags/${id}/scan`, { method: 'POST' }),
+  /** One folder level; `segments` are tag names or ids, years (2025), months (2025-03), `typ:key`. */
+  folder: (segments: string[], opts: { limit?: number; sort?: 'asc' | 'desc'; tag?: string } = {}) =>
+    request<FolderView>(
+      `/api/folder?path=${encodeURIComponent(segments.map(encodeURIComponent).join('/'))}${opts.limit ? `&limit=${opts.limit}` : ''}${opts.sort ? `&sort=${opts.sort}` : ''}${opts.tag ? `&tag=${opts.tag}` : ''}`,
     ),
   suggest: (q: string) => request<Suggestion[]>(`/api/suggest?q=${encodeURIComponent(q)}`),
   topics: () => request<Topic[]>('/api/topics'),

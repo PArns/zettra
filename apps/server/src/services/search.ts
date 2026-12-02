@@ -1,10 +1,11 @@
-import { parseSearchQuery, reciprocalRankFusion } from '@zettra/core';
+import { DOC_TYPE_WORDS, parseSearchQuery, reciprocalRankFusion, type DateRange, type Locale } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { vectorLiteral, withTenant } from '../db/db.js';
 import { nodeMeta, type NodeMeta } from './node-meta.js';
 import { inDomainSql } from './domains.js';
 import { findDef, loadDefs, memberSql } from './supertags.js';
+import { emptyFilter, filterSql, resolveTagNames, totals, visibleTags, type NodeFilter, type Totals } from './tags.js';
 
 export interface SearchParams {
   q: string;
@@ -19,6 +20,16 @@ export interface SearchParams {
   supertag?: string;
   /** `all` (default): every term must match, falling back to any term when nothing does. `any`: rank by how many match. */
   match?: 'all' | 'any';
+  /** Bare words that name a tag but are meant as text (the user removed that chip). */
+  literal?: string[];
+  locale?: Locale;
+}
+
+/** How the query was read: the chips the search box shows. */
+export interface SearchFilters {
+  tags: Array<{ name: string; title: string | null; ids: string[]; bare: boolean }>;
+  types: string[];
+  range: DateRange | null;
 }
 
 export interface SearchHit {
@@ -38,6 +49,10 @@ export interface SearchResult {
   tookMs: number;
   /** Milliseconds per stage, for the search debug view. */
   timings: Record<string, number>;
+  /** The filters read from the query (tags, types, period), when there are any. */
+  filters?: SearchFilters;
+  /** Count and amount total: of the whole filtered set when the query is only filters, else of the hits. */
+  totals?: Totals;
 }
 
 /**
@@ -50,11 +65,23 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
   const raw = params.q.trim();
   const limit = Math.min(params.limit ?? 20, 100);
   if (!raw) return { hits: [], signals: [], tookMs: 0, timings: {} };
-  // Everyday language: filler words go, "letzten Monat" / "November" become a date range.
-  const parsed = parseSearchQuery(raw);
+  // Everyday language: filler words go, "letzten Monat" / "2025" become a period, "#Arzt" or a bare
+  // word naming a tag becomes a tag filter, "Rechnungen" a type filter — read from typed data only.
+  const tagRows = await withTenant(ctx.db, actor, (tx) => Promise.all([visibleTags(tx, params.locale ?? 'de'), visibleTags(tx, 'de')]));
+  const literal = new Set((params.literal ?? []).map((w) => w.toLowerCase()));
+  const parsed = parseSearchQuery(raw, new Date(), {
+    tagNames: [...new Set([...tagRows[0], ...tagRows[1]].map((t) => t.title))].filter((n) => !literal.has(n.toLowerCase())),
+    typeWords: DOC_TYPE_WORDS,
+  });
+  const resolved = resolveTagNames(tagRows[0], parsed.tags ?? [], tagRows[1]);
+  const filter: NodeFilter = { tags: resolved, types: parsed.types ?? [], ...(parsed.range ? { range: parsed.range } : {}) };
+  const filters: SearchFilters | undefined = emptyFilter(filter)
+    ? undefined
+    : { tags: resolved.map((r) => ({ ...r, bare: (parsed.bareTags ?? []).includes(r.name) })), types: filter.types, range: parsed.range ?? null };
   const terms = parsed.terms;
   const q = terms.join(' ');
   const range = parsed.range;
+  const filtered = !!filters;
   const timings: Record<string, number> = {};
   let lapStart = performance.now();
   const lap = (stage: string) => {
@@ -139,13 +166,12 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
     };
     lap('vector');
     if (vector) lists.vector = vector.rows.map((r) => ({ id: r.node_id }));
-    // Only a date ("gestern", "November"): what happened then, newest first.
-    if (range && !terms.length) {
-      lists.date = (
+    // Only filters ("gestern", "#Arzt 2025"): the filtered set, newest first.
+    if (filtered && !terms.length) {
+      lists.filter = (
         await sql<{ id: string }>`
-          select n.id from node n
-          where n.deleted_at is null and n.occurred_at >= ${range.from}::date and n.occurred_at < ${range.to}::date
-          order by n.occurred_at desc limit 200`.execute(tx)
+          select n.id from node n where ${filterSql('n', filter)}
+          order by n.occurred_at desc nulls last, n.created_at desc limit 200`.execute(tx)
       ).rows;
     }
     const fused = reciprocalRankFusion(lists, { weights: { title: 1.2, fuzzy: 0.4 } });
@@ -153,9 +179,9 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
     const bestChunk = new Map<string, string>();
     for (const r of [...fts.rows, ...(vector?.rows ?? [])]) if (!bestChunk.has(r.node_id)) bestChunk.set(r.node_id, r.chunk_id);
 
-    // A date range filters afterwards, so it needs a deeper candidate list.
-    const candidateIds = fused.slice(0, limit * (range ? 10 : 3)).map((f) => f.id);
-    if (candidateIds.length === 0) return { hits: [], signals: Object.keys(lists), tookMs: Date.now() - started, timings };
+    // Filters apply afterwards, so they need a deeper candidate list.
+    const candidateIds = fused.slice(0, limit * (filtered ? 10 : 3)).map((f) => f.id);
+    if (candidateIds.length === 0) return relax({ hits: [], signals: Object.keys(lists), tookMs: Date.now() - started, timings, ...(filters ? { filters, totals: { count: 0, sum: null, withAmount: 0 } } : {}) });
 
     let nodesQuery = tx
       .selectFrom('node')
@@ -173,17 +199,15 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
     // Spam is only found when asked for (or when filtering by mail class explicitly).
     if (params.mailClass) nodesQuery = nodesQuery.where('mail_class', '=', params.mailClass);
     else if (!params.includeSpam) nodesQuery = nodesQuery.where(sql<boolean>`mail_class is distinct from 'spam'`);
-    // The date is checked on typed columns: when it happened, or a dated field (due, invoice date …).
-    const inRange = range
-      ? sql<boolean>`((node.occurred_at >= ${range.from}::date and node.occurred_at < ${range.to}::date)
-          or exists (select 1 from node_field f where f.node_id = node.id and f.review <> 'rejected'
-                     and f.value_date >= ${range.from}::date and f.value_date < ${range.to}::date))`
-      : undefined;
-    let rows = await (inRange ? nodesQuery.where(inRange) : nodesQuery).execute();
+    // The shared filter engine (tags, types, period on typed columns), as on tag pages and folders.
+    const inFilter = filtered ? filterSql('node', filter) : undefined;
+    let rows = await (inFilter ? nodesQuery.where(inFilter) : nodesQuery).execute();
     const signals = Object.keys(lists);
-    if (inRange) signals.push(rows.length || !terms.length ? 'date' : 'date-relaxed');
-    // Nothing in that period: show the best matches anyway rather than an empty list.
-    if (inRange && rows.length === 0 && terms.length) rows = await nodesQuery.execute();
+    if (range) signals.push(rows.length || !terms.length ? 'date' : 'date-relaxed');
+    // Only a period and nothing in it: show the best matches anyway rather than an empty list.
+    // (A tag or type filter is never dropped silently; a bare tag word falls back to text below.)
+    const onlyRange = !filter.tags.length && !filter.types.length;
+    if (inFilter && onlyRange && rows.length === 0 && terms.length) rows = await nodesQuery.execute();
     const nodes = new Map(rows.map((n) => [n.id, n]));
     lap('nodes');
 
@@ -213,8 +237,16 @@ export async function search(ctx: AppContext, actor: Actor, params: SearchParams
         ...(meta.has(f.id) ? { meta: meta.get(f.id)! } : {}),
       };
     });
-    return { hits, signals, tookMs: Date.now() - started, timings };
+    const sum = filters ? await totals(tx, !terms.length ? sql`select n.id from node n where ${filterSql('n', filter)}` : hits.length ? sql`select unnest(${hits.map((h) => h.node.id)}::uuid[])` : sql`select null::uuid where false`) : undefined;
+    return relax({ hits, signals, tookMs: Date.now() - started, timings, ...(filters ? { filters, totals: sum! } : {}) });
   });
+
+  /** A bare word read as a tag found nothing: search it as text instead (the chip goes, the word stays). */
+  async function relax(r: SearchResult): Promise<SearchResult> {
+    if (r.hits.length || !parsed.bareTags?.length) return r;
+    const again = await search(ctx, actor, { ...params, literal: [...(params.literal ?? []), ...parsed.bareTags] });
+    return { ...again, signals: [...again.signals, 'tag-relaxed'] };
+  }
 }
 
 /** Typeahead over titles (nodes, topics, people, tags) — trigram only, < 30 ms budget. */

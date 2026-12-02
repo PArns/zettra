@@ -17,6 +17,14 @@
     "./rank": {
       "types": "./dist/rank.d.ts",
       "default": "./dist/rank.js"
+    },
+    "./folder": {
+      "types": "./dist/folder.d.ts",
+      "default": "./dist/folder.js"
+    },
+    "./query": {
+      "types": "./dist/query.d.ts",
+      "default": "./dist/query.js"
     }
   },
   "scripts": {

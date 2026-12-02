@@ -1156,6 +1156,45 @@ a backlink panel listing the pages that mention a node (the edges exist).
   macOS; a random password shown once, never stored), after an explicit confirm and logged in
   `feedback` (`downloaded`). Blocked files keep counting against the owner's quota until deleted.
 
+## 16l. Tag pages, described tags and virtual folders (implemented)
+
+**What a "Tag" is.** The user-facing tag is a labelling node: a free tag (`node.type='tag'`, edge
+`tagged_with`) or a topic (`'topic'`, edge `about_topic`). Both get the same page (`/tag/:id`; `/n/:id`
+redirects), the same filter and the same folder. Supertags stay types-with-fields (§16i); the
+"type" facet of search and folders is the typed `doc_type` field.
+
+- **Page**: rename (live title propagation), a user-written **description** (`node.summary` of the tag),
+  optional colour, a **parent tag** (typed `node.parent_id`, migration `0033`; set only by the user via
+  the picker or by dropping a tag on a tag; cycles refused by a trigger; the seeded topic tree moved
+  from `child_of` edges into the column), members filterable by year and type and sortable by date,
+  the SQL sum of their amounts, machine suggestions with ✓/✗, related tags (co-occurrence), bulk
+  remove (= `rejected`, kept as suppression, feedback recorded) and bulk add (user, confirmed).
+- **One filter engine** (`services/tags.ts` `filterSql`): tags ANDed (a tag includes its descendants
+  via a recursive CTE over `parent_id`), doc types ORed, a period on `occurred_at`. Search chips, tag
+  pages, folders and Ask's spending sums all use it; sums take the best `amount_gross` per node
+  (user > confirmed > confidence). Everything runs under `withTenant` (RLS, personal visibility).
+- **Search syntax** (`parseSearchQuery`): `#tag`, `#"two words"`, `typ:invoice`, years `2025`, months
+  `2025-03`, quarters `Q1 2025`, plus the relative phrases. A bare word naming a tag (singular/plural
+  folded) or a type ("Rechnungen") filters only next to another filter ("Arztrechnungen 2025",
+  "Rechnungen Telekom 2024"); it is shown as a removable chip, removing it searches the word as text,
+  and a bare tag that finds nothing falls back to text. The result header shows count and sum.
+- **Folders** (`/ordner/<facet>/<facet>…`): the path is an ordered list of facets whose AND is the
+  filter, so `arzt/2025` = `2025/arzt`. Each level shows tags that still narrow the set (children of
+  a chosen tag first, counts rolled up to ancestors), years and types, with a grouped query each,
+  then the entries and the sum. Crumbs can be removed or swapped; "In Suche öffnen" and "Als Ordner
+  öffnen" convert between the two forms (`@zettra/core` `folder.ts`).
+- **Descriptions guide the classification** (invariant 14: the description is explicit user input;
+  nothing becomes a rule): the enrich prompt (`enrich-v2`) lists described tags as candidates (their
+  fingerprint is part of the step's input hash); without a model, `descriptionHints` keyword matches
+  (two distinct hits) suggest them. Both are `unreviewed` with evidence; `planMerge` keeps user
+  decisions and rejections. "Passende Einträge finden" enqueues the `tag-scan` job: newest 500 visible
+  entries, keywords or local embedding similarity ≥ 0.75, at most 100 suggestions, keyed by the
+  description hash (invariant 7); a re-run of a node's pipeline does not withdraw scan suggestions.
+
+SPEC-GAP: the embedding threshold is uncalibrated; amounts are summed as EUR regardless of
+`currency`; the model may not yet *propose* a parent tag (none is ever set by a machine); folder
+items are offset-paginated (first 100); colour has an API but no picker.
+
 ## 17. Open questions
 
 - German handwriting: which model actually works? → needs an eval set from real pages (phase 7, but

@@ -27,6 +27,8 @@ import { AdminPage } from './pages/AdminPage';
 import { MemoryPage } from './pages/MemoryPage';
 import { QuarantinePage } from './pages/QuarantinePage';
 import { NodePage } from './pages/NodePage';
+import { TagPage } from './pages/TagPage';
+import { FolderPage } from './pages/FolderPage';
 import { NotesPage } from './pages/NotesPage';
 import { MeetingPage, NewMeetingPage } from './pages/MeetingPage';
 import { Review } from './pages/Review';
@@ -105,6 +107,8 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/review" element={<Review />} />
               <Route path="/search" element={<SearchPage />} />
               <Route path="/n/:id" element={<NodePage />} />
+              <Route path="/tag/:id" element={<TagPage />} />
+              <Route path="/ordner/*" element={<FolderPage />} />
               <Route path="/debug" element={<DebugPage />} />
               <Route path="/insights" element={<Insights />} />
               <Route path="/calendar" element={<CalendarPage />} />

@@ -26,13 +26,13 @@ const TYPE_LISTS: Record<string, string[]> = {
   case: ['cases', 'case', 'dashboard'],
   person: ['people', 'case'],
   organization: ['people', 'case'],
-  topic: ['topics', 'node-counts'],
-  tag: ['topics', 'node-counts'],
+  topic: ['topics', 'node-counts', 'tags', 'tag', 'folder'],
+  tag: ['topics', 'node-counts', 'tags', 'tag', 'folder'],
   domain: ['domains'],
 };
-const DEFAULT_LISTS = ['recent', 'nodes', 'node-counts', 'dashboard', 'attention', 'review', 'search', 'quarantine', 'quarantine-count', 'supertag-instances', 'case'];
+const DEFAULT_LISTS = ['recent', 'nodes', 'node-counts', 'dashboard', 'attention', 'review', 'search', 'quarantine', 'quarantine-count', 'supertag-instances', 'case', 'folder', 'tag'];
 /** A link between two nodes changes what their pages, the review queue and cases show. */
-const EDGE_LISTS = ['review', 'case', 'cases', 'topics', 'tasks-block'];
+const EDGE_LISTS = ['review', 'case', 'cases', 'topics', 'tasks-block', 'folder', 'tag', 'tags'];
 /** Node types a board card shows (its own, its assignee's and its case's title). */
 const BOARD_TYPES = new Set(['task', 'person', 'case']);
 

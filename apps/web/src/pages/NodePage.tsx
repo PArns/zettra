@@ -62,6 +62,8 @@ export function NodePage() {
   if (!q.data) return <PageSkeleton />;
   // A case has its own page.
   if (q.data.node.type === 'case') return <Navigate to={`/case/${q.data.node.id}`} replace />;
+  // Tags and topics have their own page too.
+  if (q.data.node.type === 'tag' || q.data.node.type === 'topic') return <Navigate to={`/tag/${q.data.node.id}`} replace />;
   return <NodeView d={q.data} tab={tab} setTab={setTab} />;
 }
 
@@ -175,7 +177,7 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
   );
 }
 
-function TitleEditor({ id, title, placeholder }: { id: string; title: string; placeholder: string }) {
+export function TitleEditor({ id, title, placeholder }: { id: string; title: string; placeholder: string }) {
   const t = useT();
   const [value, setValue] = useState(title);
   const qc = useQueryClient();

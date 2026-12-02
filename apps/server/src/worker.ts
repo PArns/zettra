@@ -7,7 +7,8 @@ import { withTenant, asSystem } from './db/db.js';
 import { quotaError, roomFor } from './services/quota.js';
 import { backfillCases } from './services/cases.js';
 import { runPipeline } from './pipeline/pipeline.js';
-import { MENTIONERS_QUEUE, PIPELINE_QUEUE, type PipelineJob } from './queue.js';
+import { MENTIONERS_QUEUE, PIPELINE_QUEUE, TAG_SCAN_QUEUE, type PipelineJob, type TagScanJob } from './queue.js';
+import { scanTag } from './services/tags.js';
 import { reindexMentioners } from './services/pages.js';
 import { ingest } from './services/ingest.js';
 import { enqueueAllSyncs, SYNC_QUEUE, syncAccount, type SyncJob } from './connectors/sync.js';
@@ -21,6 +22,10 @@ export async function startWorker(ctx: AppContext, actor: Actor): Promise<() => 
   await ctx.queue.boss.work<PipelineJob>(MENTIONERS_QUEUE, { batchSize: 1 }, async ([job]) => {
     if (!job) return;
     return { pages: await reindexMentioners(ctx, job.data.tenantId, job.data.nodeId) };
+  });
+  await ctx.queue.boss.work<TagScanJob>(TAG_SCAN_QUEUE, { batchSize: 1 }, async ([job]) => {
+    if (!job) return;
+    return scanTag(ctx, { tenantId: job.data.tenantId, userId: job.data.userId, spaceId: job.data.spaceId }, job.data.tagId);
   });
   await ctx.queue.boss.work<SyncJob>(SYNC_QUEUE, { batchSize: 1 }, async ([job]) => {
     if (!job) return;

@@ -101,6 +101,8 @@ export async function seedTopics(db: Db, actor: Actor): Promise<void> {
         })
         .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doNothing())
         .execute();
+      // The tag tree reads the typed column (migration 0033); a parent the user changed stays.
+      await tx.updateTable('node').set({ parent_id: ids.get(t.parent)! }).where('id', '=', ids.get(t.key)!).where('parent_id', 'is', null).execute();
     }
   });
 }

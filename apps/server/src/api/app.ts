@@ -3,6 +3,7 @@ import { caseCandidates, dismissCandidate, suggestForCase, suggestForTitle } fro
 import { listMemories, recall, remember, setReview, updateMemory } from '../services/memory.js';
 import { assignCases, leaveCases, CASE_EDGES, createCase, getCase, listCases, rebuildCases, refreshCaseById, setCaseMember, updateCase } from '../services/cases.js';
 import { messages } from '../i18n.js';
+import { changeMembers, folderView, listTags, TagError, tagPage, updateTag } from '../services/tags.js';
 import {
   addMarks,
   addRecording,
@@ -42,7 +43,7 @@ import {
   setupRequired,
   type SessionUser,
 } from '../services/auth.js';
-import { builtinTitle, EDGE_KINDS, noteTitle, FIELD_TYPES, KEY_RE, fmtDay, guessMemoryKind, MAIL_CLASSES, RANK_RE, resolveLocale, validTimeZone, type Locale, type PageDoc } from '@zettra/core';
+import { builtinTitle, parseFolderPath, EDGE_KINDS, noteTitle, FIELD_TYPES, KEY_RE, fmtDay, guessMemoryKind, MAIL_CLASSES, RANK_RE, resolveLocale, validTimeZone, type Locale, type PageDoc } from '@zettra/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { getConnInfo } from '@hono/node-server/conninfo';
@@ -1367,6 +1368,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor, live = new LiveH
         mailClass: z.enum(MAIL_CLASSES).optional(),
         includeSpam: z.enum(['1', 'true']).optional(),
         supertag: z.string().max(60).optional(),
+        literal: z.string().max(300).optional(),
       }),
       c.req.query(),
     );
@@ -1374,6 +1376,8 @@ export function createApi(ctx: AppContext, defaultActor: Actor, live = new LiveH
     return c.json(
       await search(ctx, actor, {
         q: q.q,
+        locale: loc(c),
+        ...(q.literal ? { literal: q.literal.split(',').filter(Boolean) } : {}),
         ...(q.mailClass ? { mailClass: q.mailClass } : {}),
         ...(q.includeSpam ? { includeSpam: true } : {}),
         ...(q.supertag ? { supertag: q.supertag } : {}),
@@ -1389,6 +1393,75 @@ export function createApi(ctx: AppContext, defaultActor: Actor, live = new LiveH
   app.get('/api/topics', async (c) => {
     const l = loc(c);
     return c.json((await listTopics(ctx, actor)).map((t) => ({ ...t, title: builtinTitle(t.key, t.title, l) ?? t.title })));
+  });
+
+  // ---- Tags: pages, descriptions, folders (design §16k) ----------------------------------------
+  app.get('/api/tags', async (c) => {
+    const q = parse(z.object({ q: z.string().max(100).default(''), limit: z.coerce.number().int().min(1).max(500).default(20) }), c.req.query());
+    return c.json(await listTags(ctx, actor, q.q, loc(c), q.limit));
+  });
+  app.get('/api/tags/:id', async (c) => {
+    const t = await tagPage(ctx, actor, parse(uuid, c.req.param('id')), loc(c));
+    if (!t) throw new HttpError(404, 'tag not found');
+    return c.json(t);
+  });
+  app.patch('/api/tags/:id', async (c) => {
+    const input = parse(
+      z.object({
+        title: z.string().trim().min(1).max(120).optional(),
+        description: z.string().max(2000).optional(),
+        parentId: uuid.nullable().optional(),
+        color: z.string().regex(/^#[0-9a-f]{6}$/i).nullable().optional(),
+      }),
+      await c.req.json(),
+    );
+    const id = parse(uuid, c.req.param('id'));
+    if (input.parentId === id) throw new HttpError(400, 'parent cycle');
+    try {
+      if (!(await updateTag(ctx, actor, id, input))) throw new HttpError(404, 'tag not found');
+    } catch (err) {
+      if (err instanceof TagError) throw new HttpError(400, err.message);
+      throw err;
+    }
+    return c.json({ ok: true });
+  });
+  app.post('/api/tags/:id/members', async (c) => {
+    const input = parse(z.object({ add: z.array(uuid).max(500).optional(), remove: z.array(uuid).max(500).optional() }), await c.req.json());
+    const r = await changeMembers(ctx, actor, parse(uuid, c.req.param('id')), input);
+    if (!r) throw new HttpError(404, 'tag not found');
+    return c.json(r);
+  });
+  app.post('/api/tags/:id/scan', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const t = await tagPage(ctx, actor, id, loc(c));
+    if (!t) throw new HttpError(404, 'tag not found');
+    if (!t.description.trim()) throw new HttpError(400, 'no description');
+    if (t.lastScan?.current) return c.json({ queued: false, current: true });
+    await ctx.queue.enqueueTagScan({ tenantId: actor.tenantId, userId: actor.userId, spaceId: actor.spaceId, tagId: id });
+    return c.json({ queued: true }, 202);
+  });
+  /** One level of the virtual folders: `path` = segments joined by "/" (tag names or ids, years, typ:key). */
+  app.get('/api/folder', async (c) => {
+    const q = parse(
+      z.object({
+        path: z.string().max(1000).default(''),
+        limit: z.coerce.number().int().min(1).max(200).optional(),
+        offset: z.coerce.number().int().min(0).max(100000).optional(),
+        sort: z.enum(['asc', 'desc']).optional(),
+        tag: uuid.optional(),
+      }),
+      c.req.query(),
+    );
+    const facets = parseFolderPath(q.path.split('/').map((s) => {
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return s;
+      }
+    }).slice(0, 12));
+    return c.json(
+      await folderView(ctx, actor, facets, { locale: loc(c), ...(q.limit ? { limit: q.limit } : {}), ...(q.offset ? { offset: q.offset } : {}), ...(q.sort ? { sort: q.sort } : {}), ...(q.tag ? { tagId: q.tag } : {}) }),
+    );
   });
 
   // ---- Meetings ----------------------------------------------------------------------------

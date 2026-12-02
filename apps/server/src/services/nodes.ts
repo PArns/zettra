@@ -187,7 +187,7 @@ export async function restoreNode(ctx: AppContext, actor: Actor, id: string) {
   });
 }
 
-async function recordFeedback(
+export async function recordFeedback(
   tx: Tx,
   actor: Actor,
   targetType: string,
@@ -445,7 +445,7 @@ export async function listTopics(ctx: AppContext, actor: Actor) {
     (
       await sql<{ id: string; title: string; key: string; parent_id: string | null; count: number }>`
         select t.id, t.title, t.props->>'key' as key,
-               (select p.dst from edge p where p.src = t.id and p.kind = 'child_of' limit 1) as parent_id,
+               t.parent_id,
                (select count(*)::int from edge e join node d on d.id = e.src and d.deleted_at is null
                  where e.dst = t.id and e.kind = 'about_topic' and e.review <> 'rejected') as count
         from node t
