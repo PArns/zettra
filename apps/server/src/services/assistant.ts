@@ -6,6 +6,7 @@ import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant } from '../db/db.js';
 import { inDomainSql } from './domains.js';
 import { upcomingEvents } from '../connectors/calendar.js';
+import { importantMails } from './dashboard.js';
 
 /**
  * Zia: the proactive layer on top of the graph — what needs attention, what it costs, what
@@ -139,6 +140,57 @@ export async function updateTask(
   });
 }
 
+/**
+ * A new task, optionally for the node it is about (`due_for`). A user's task is confirmed and marked
+ * user-edited, so no pipeline run ever rewrites or removes it; an agent's is unreviewed (invariant 13).
+ * Returns undefined when `forNode` is not visible.
+ */
+export async function createTask(
+  ctx: AppContext,
+  actor: Actor,
+  input: { title: string; due?: string | undefined; forNode?: string | undefined; kind?: string | undefined; origin: 'user' | 'agent'; agent?: string | undefined },
+): Promise<string | undefined> {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    if (input.forNode) {
+      const target = await tx.selectFrom('node').select('id').where('id', '=', input.forNode).where('deleted_at', 'is', null).executeTakeFirst();
+      if (!target) return undefined;
+    }
+    const agent = input.origin === 'agent';
+    const id = newId();
+    await tx
+      .insertInto('node')
+      .values({
+        id,
+        tenant_id: actor.tenantId,
+        space_id: actor.spaceId,
+        owner_id: actor.userId || null,
+        type: 'task',
+        title: input.title,
+        occurred_at: input.due ? new Date(`${input.due}T00:00:00Z`) : null,
+        source: agent ? 'agent' : 'user',
+        source_ref: null,
+        status: 'ready',
+        props: json(
+          agent
+            ? { kind: input.kind ?? 'todo', done: false, confidence: 1, origin: 'agent', agent: input.agent ?? 'mcp-agent', review: 'unreviewed' }
+            : { kind: input.kind ?? 'todo', done: false, confidence: 1, origin: 'user', userEdited: true },
+        ),
+      })
+      .execute();
+    if (input.forNode) {
+      await tx
+        .insertInto('edge')
+        .values(
+          agent
+            ? { id: newId(), tenant_id: actor.tenantId, src: id, dst: input.forNode, kind: 'due_for', origin: 'agent', confidence: 0.9, review: 'unreviewed', evidence: json([{ agent: input.agent ?? 'mcp-agent', reason: 'task created by agent' }]), extraction_id: null }
+            : { id: newId(), tenant_id: actor.tenantId, src: id, dst: input.forNode, kind: 'due_for', origin: 'user', confidence: 1, review: 'confirmed', evidence: json([{ reason: 'Von dir verknüpft' }]), extraction_id: null },
+        )
+        .execute();
+    }
+    return id;
+  });
+}
+
 export interface LedgerItem {
   nodeId: string;
   title: string | null;
@@ -253,12 +305,13 @@ export async function recentLinks(ctx: AppContext, actor: Actor, limit = 6, doma
 
 export async function attention(ctx: AppContext, actor: Actor, domainId?: string, locale: Locale = 'de') {
   const today = localToday();
-  const [tasks, money, links, radar, events] = await Promise.all([
+  const [tasks, money, links, radar, events, mails] = await Promise.all([
     openTasks(ctx, actor, today, domainId, locale),
     ledger(ctx, actor, domainId),
     recentLinks(ctx, actor, 6, domainId),
     contracts(ctx, actor, domainId),
     upcomingEvents(ctx, actor, 7, domainId ? (a) => inDomainSql(a, domainId) : undefined),
+    importantMails(ctx, actor, domainId),
   ]);
   const counts = { overdue: 0, today: 0, week: 0, later: 0, undated: 0 } as Record<Bucket, number>;
   for (const t of tasks) counts[t.bucket]++;
@@ -267,7 +320,7 @@ export async function attention(ctx: AppContext, actor: Actor, domainId?: string
       await sql<{ n: number }>`select count(*)::int as n from node n where n.deleted_at is null and n.type in ('document','email','note') and n.created_at > now() - interval '24 hours' and ${domainId ? inDomainSql('n', domainId) : sql<boolean>`true`}`.execute(tx)
     ).rows[0]!.n,
   );
-  return { today, tasks, counts, ledger: money, links, contracts: radar.filter((c) => c.daysLeft !== null && c.daysLeft >= 0 && c.daysLeft <= 90), newToday, events };
+  return { today, tasks, counts, ledger: money, links, contracts: radar.filter((c) => c.daysLeft !== null && c.daysLeft >= 0 && c.daysLeft <= 90), newToday, events, mails };
 }
 
 /** The morning brief — plain sentences in the user's language, meant to be read aloud. */

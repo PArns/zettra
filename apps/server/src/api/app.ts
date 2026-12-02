@@ -50,7 +50,7 @@ import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
 import { sql } from 'kysely';
 import { newId, withTenant } from '../db/db.js';
-import { dashboard, recentJobs } from '../services/dashboard.js';
+import { dashboard, getLayout, importantMails, recentJobs, setLayout, setNodeState } from '../services/dashboard.js';
 import { ingest, reprocess } from '../services/ingest.js';
 import {
   addEdge,
@@ -101,7 +101,7 @@ import {
   setDomain,
   updateDomainRules,
 } from '../services/domains.js';
-import { attention, brief, cancellationDraft, contracts, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../services/assistant.js';
+import { attention, brief, cancellationDraft, contracts, createTask, giroCodeSvg, ledger, openTasks, quality, updateTask } from '../services/assistant.js';
 
 const uuid = z.string().uuid();
 
@@ -333,6 +333,14 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
 
   app.get('/api/dashboard', async (c) => c.json(await dashboard(ctx, actor)));
+  /** The person's card layout on the Zia page (null = default). */
+  const cardIds = z.array(z.string().regex(/^[a-z][a-z-]{0,39}$/)).max(40);
+  app.get('/api/dashboard/layout', async (c) => c.json({ layout: await getLayout(ctx, actor) }));
+  app.put('/api/dashboard/layout', async (c) => {
+    const input = parse(z.object({ layout: z.object({ order: cardIds, hidden: cardIds, collapsed: cardIds }).nullable() }), await c.req.json());
+    await setLayout(ctx, actor, input.layout);
+    return c.json({ layout: input.layout });
+  });
 
   // ---- Super admin (platform operator) -------------------------------------------------------
   app.route('/api/admin', createAdminApi(ctx));
@@ -350,6 +358,21 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   });
   app.get('/api/attention', async (c) => c.json(await attention(ctx, actor, await domainOf(c.req.query('domain')), loc(c))));
   app.get('/api/brief', async (c) => c.json(await brief(ctx, actor, await domainOf(c.req.query('domain')), loc(c))));
+  app.get('/api/mails/important', async (c) => c.json(await importantMails(ctx, actor, await domainOf(c.req.query('domain')))));
+  /** Per-user read / done state of a node (another user's state is never touched). */
+  app.put('/api/nodes/:id/state', async (c) => {
+    const input = parse(z.object({ seen: z.boolean().optional(), done: z.boolean().optional() }), await c.req.json());
+    const patch = { ...(input.seen !== undefined ? { seen: input.seen } : {}), ...(input.done !== undefined ? { done: input.done } : {}) };
+    if (!(await setNodeState(ctx, actor, parse(uuid, c.req.param('id')), patch))) throw new HttpError(404, 'node not found');
+    return c.json({ ok: true });
+  });
+  /** A task the user creates by hand, e.g. from a mail on the dashboard. */
+  app.post('/api/tasks', async (c) => {
+    const input = parse(z.object({ title: z.string().trim().min(1).max(300), due: z.iso.date().optional(), forNode: uuid.optional() }), await c.req.json());
+    const id = await createTask(ctx, actor, { title: input.title, due: input.due, forNode: input.forNode, origin: 'user' });
+    if (!id) throw new HttpError(404, 'node not found');
+    return c.json({ id }, 201);
+  });
   app.get('/api/tasks', async (c) => c.json(await openTasks(ctx, actor, undefined, await domainOf(c.req.query('domain')), loc(c))));
   app.patch('/api/tasks/:id', async (c) => {
     const id = parse(uuid, c.req.param('id'));
