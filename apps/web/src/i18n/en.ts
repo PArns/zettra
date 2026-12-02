@@ -151,6 +151,7 @@ export const en: Messages = {
     newNote: 'New note',
     newNoteDesc: 'Write in the editor, saves by itself',
     note: 'Quick note',
+    resizeNote: 'Resize the note',
     noteDesc: 'A thought, idea or reminder',
     openEditor: 'Open in editor',
     noteDuplicate: 'Already there',

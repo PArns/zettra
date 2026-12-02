@@ -155,6 +155,7 @@ export const de = {
     newNote: 'Neue Notiz',
     newNoteDesc: 'Im Editor schreiben, speichert von selbst',
     note: 'Schnelle Notiz',
+    resizeNote: 'Höhe der Notiz ändern',
     noteDesc: 'Gedanke, Idee, Merkzettel',
     openEditor: 'Im Editor öffnen',
     noteDuplicate: 'Gibt es schon',
