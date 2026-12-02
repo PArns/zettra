@@ -1437,6 +1437,10 @@ body[data-drag='member'] .tl-item { opacity: 0.85; }
 .ink-sheet { display: block; width: 100%; aspect-ratio: 1000 / 1400; touch-action: none; border-radius: var(--r-xl); background: var(--panel-solid); box-shadow: 0 0 0 1px var(--line), var(--shadow-1); cursor: crosshair; }
 .ink-sheet.tool-select { cursor: pointer; }
 .ink-sheet.tool-eraser { cursor: cell; }
+.ink-sheet.read-only { touch-action: auto; cursor: default; }
+/* A handwriting block in a page (InkBlock): the same sheet, lower, between the paragraphs. */
+.ed-ink { margin: var(--s-3) 0; }
+.ed-ink.ProseMirror-selectednode .ink-sheet { box-shadow: 0 0 0 2px var(--blue), var(--shadow-1); }
 .meeting-paras, .transcript { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .meeting-paras li, .transcript li { display: flex; gap: 10px; align-items: baseline; padding: 6px 8px; border-radius: var(--r-md); }
 .meeting-paras li.on, .transcript li.on { background: var(--aqua-soft); }
@@ -1875,6 +1879,38 @@ h2 svg { color: var(--ink-3); width: 18px; height: 18px; }
 .fab-results { display: flex; flex-direction: column; gap: 2px; }
 .fab-results .row { border: 0; background: none; width: 100%; text-align: left; }
 
+/* Quick note with files: drop/paste/pick/photo, each file with its upload and scan state. */
+.qn.over .fab-note { border-color: var(--blue); background: var(--blue-soft); }
+.qn-tools { display: flex; align-items: center; gap: 2px; min-width: 0; margin-right: auto; }
+.qn-tools .key-hint { margin-left: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.icon-btn.qn-camera { display: none; }
+@media (pointer: coarse) { .icon-btn.qn-camera { display: inline-flex; } }
+.qn-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 200px; overflow-y: auto; scrollbar-gutter: stable; }
+.qn-file { position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 48px; padding: 4px; border-radius: var(--r-md); background: var(--fill); overflow: hidden; }
+.qn-thumb { width: 40px; height: 40px; border-radius: var(--r-sm); overflow: hidden; display: grid; place-items: center; background: var(--fill-2); color: var(--blue); }
+.qn-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.qn-thumb svg { width: 18px; height: 18px; }
+.qn-file-text { display: flex; flex-direction: column; min-width: 0; }
+.qn-file-name { font-size: 13px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qn-file small { font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qn-file.error, .qn-file.quarantined { background: color-mix(in oklab, var(--red) 9%, transparent); }
+.qn-file.error small, .qn-file.quarantined small { color: var(--red-ink); }
+.qn-file.quarantined .qn-thumb, .qn-file.error .qn-thumb { color: var(--red-ink); background: color-mix(in oklab, var(--red) 13%, transparent); }
+.qn-file-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; overflow: hidden; }
+.qn-file-progress span { position: absolute; inset: 0; background: var(--blue); transform-origin: left; transition: transform 0.15s linear; }
+
+/* A note's attachments: thumbnail chips under the meta line. */
+.note-files { list-style: none; margin: 0 0 var(--s-3); padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.note-file { display: flex; align-items: center; gap: 2px; max-width: 280px; padding: 4px 4px 4px 4px; border-radius: var(--r-md); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-soft); backdrop-filter: var(--blur-soft); -webkit-backdrop-filter: var(--blur-soft); }
+.note-file-open { display: flex; align-items: center; gap: 10px; min-width: 0; padding-right: 4px; color: var(--ink); text-decoration: none; border-radius: var(--r-sm); }
+.note-file-open:hover .note-file-name { color: var(--blue-ink); }
+.note-file-thumb.thumb { width: 36px; height: 44px; border-radius: var(--r-xs); flex-shrink: 0; }
+.note-file-thumb .thumb-ico { width: 16px; height: 16px; }
+.note-file-text { display: flex; flex-direction: column; min-width: 0; }
+.note-file-name { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-file small { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--red-ink); }
+.note-file.quarantined { box-shadow: inset 3px 0 0 var(--red), inset 0 0 0 1px var(--line-soft); }
+
 /* Meeting slot */
 .soon-panel { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-3); padding: var(--s-6); max-width: 640px; }
 .soon-panel h2 { margin: var(--s-2) 0 0; }
@@ -1913,7 +1949,7 @@ h2 svg { color: var(--ink-3); width: 18px; height: 18px; }
 .map-node { animation: node-in 0.3s ease-out both; }
 @keyframes node-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .ed-drawer, .fab, .fab svg, .fab-sheet, .fab-item, .fab-panel, .toast, .toast.leaving, .leaving, :focus-visible, .orb, .orb.busy, .map-node, .fab-progress::after, .rec-dot { animation: none !important; transition: none !important; }
+  .ed-drawer, .fab, .fab svg, .fab-sheet, .fab-item, .fab-panel, .toast, .toast.leaving, .leaving, :focus-visible, .orb, .orb.busy, .map-node, .fab-progress::after, .qn-file-progress span, .rec-dot { animation: none !important; transition: none !important; }
   .case-card:hover, .results .result:hover { transform: none; }
 }
 .main:has(> .map-page) { padding-bottom: 0; }

@@ -39,13 +39,14 @@ export interface TaskItem {
   amount: number | null;
 }
 
-function bucketOf(due: string | null, today: string): Bucket {
+/** `soonDays`: the person's reminder horizon — due within it is "soon" (the `week` bucket). */
+export function bucketOf(due: string | null, today: string, soonDays = 7): Bucket {
   if (!due) return 'undated';
   if (due < today) return 'overdue';
   if (due === today) return 'today';
-  const week = new Date(`${today}T00:00:00Z`);
-  week.setUTCDate(week.getUTCDate() + 7);
-  return due <= week.toISOString().slice(0, 10) ? 'week' : 'later';
+  const soon = new Date(`${today}T00:00:00Z`);
+  soon.setUTCDate(soon.getUTCDate() + soonDays);
+  return due <= soon.toISOString().slice(0, 10) ? 'week' : 'later';
 }
 
 const localToday = () => {
@@ -53,7 +54,8 @@ const localToday = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-export async function openTasks(ctx: AppContext, actor: Actor, today = localToday(), domainId?: string, locale: Locale = 'de'): Promise<TaskItem[]> {
+export async function openTasks(ctx: AppContext, actor: Actor, today = localToday(), domainId?: string, locale: Locale = 'de', soonDays?: number): Promise<TaskItem[]> {
+  const horizon = soonDays ?? (await reminderPrefs(ctx, actor)).days;
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const rows = await sql<{
       id: string; title: string; occurred_at: Date | null; props: Record<string, unknown>;
@@ -79,7 +81,7 @@ export async function openTasks(ctx: AppContext, actor: Actor, today = localToda
         title: taskTitle(r.title, r.props, locale),
         kind: String(r.props.kind ?? 'todo'),
         due,
-        bucket: bucketOf(due, today),
+        bucket: bucketOf(due, today, horizon),
         docId: r.doc_id,
         docTitle: r.doc_title,
         confidence: Number(r.props.confidence ?? 1),
@@ -307,14 +309,38 @@ export async function recentLinks(ctx: AppContext, actor: Actor, limit = 6, doma
   );
 }
 
+export interface ReminderPrefs {
+  /** Days ahead that payments, deadlines and appointments count as "soon". */
+  days: number;
+  /** Whether Zia prepares the daily summary (the briefing). */
+  dailyBrief: boolean;
+}
+
+export async function reminderPrefs(ctx: AppContext, actor: Actor): Promise<ReminderPrefs> {
+  const row = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('app_user').select(['remind_days', 'daily_brief']).where('id', '=', actor.userId).executeTakeFirst());
+  return { days: row?.remind_days ?? 7, dailyBrief: row?.daily_brief ?? true };
+}
+
+export async function setReminderPrefs(ctx: AppContext, actor: Actor, patch: Partial<ReminderPrefs>): Promise<void> {
+  if (patch.days === undefined && patch.dailyBrief === undefined) return;
+  await withTenant(ctx.db, actor.tenantId, (tx) =>
+    tx
+      .updateTable('app_user')
+      .set({ ...(patch.days !== undefined ? { remind_days: patch.days } : {}), ...(patch.dailyBrief !== undefined ? { daily_brief: patch.dailyBrief } : {}) })
+      .where('id', '=', actor.userId)
+      .execute(),
+  );
+}
+
 export async function attention(ctx: AppContext, actor: Actor, domainId?: string, locale: Locale = 'de') {
   const today = localToday();
+  const reminders = await reminderPrefs(ctx, actor);
   const [tasks, money, links, radar, events, mails] = await Promise.all([
-    openTasks(ctx, actor, today, domainId, locale),
+    openTasks(ctx, actor, today, domainId, locale, reminders.days),
     ledger(ctx, actor, domainId),
     recentLinks(ctx, actor, 6, domainId),
     contracts(ctx, actor, domainId),
-    upcomingEvents(ctx, actor, 7, domainId ? (a) => inDomainSql(a, domainId) : undefined),
+    upcomingEvents(ctx, actor, reminders.days, domainId ? (a) => inDomainSql(a, domainId) : undefined),
     importantMails(ctx, actor, domainId),
   ]);
   const counts = { overdue: 0, today: 0, week: 0, later: 0, undated: 0 } as Record<Bucket, number>;
@@ -324,7 +350,7 @@ export async function attention(ctx: AppContext, actor: Actor, domainId?: string
       await sql<{ n: number }>`select count(*)::int as n from node n where n.deleted_at is null and n.type in ('document','email','note') and n.created_at > now() - interval '24 hours' and ${domainId ? inDomainSql('n', domainId) : sql<boolean>`true`}`.execute(tx)
     ).rows[0]!.n,
   );
-  return { today, tasks, counts, ledger: money, links, contracts: radar.filter((c) => c.daysLeft !== null && c.daysLeft >= 0 && c.daysLeft <= 90), newToday, events, mails };
+  return { today, reminders, tasks, counts, ledger: money, links, contracts: radar.filter((c) => c.daysLeft !== null && c.daysLeft >= 0 && c.daysLeft <= 90), newToday, events, mails };
 }
 
 /** The morning brief — plain sentences in the user's language, meant to be read aloud. */
@@ -332,6 +358,8 @@ export async function brief(ctx: AppContext, actor: Actor, domainId?: string, lo
   const m = messages(locale);
   const f = formats(locale);
   const a = await attention(ctx, actor, domainId, locale);
+  // The daily summary is switched off: nothing to read out.
+  if (!a.reminders.dailyBrief) return { text: '', lines: [] as string[] };
   const user = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('app_user').select('display_name').where('id', '=', actor.userId).executeTakeFirst());
   const lines: string[] = [`${m.hello(new Date().getHours())}${user?.display_name ? `, ${user.display_name}` : ''}. ${m.todayIs(f.longDay(a.today))}`];
   const list = (items: TaskItem[]) => items.slice(0, 3).map((t) => t.title).join('; ');

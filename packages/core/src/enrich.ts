@@ -90,10 +90,7 @@ export function heuristicEnrichment(input: { text: string; filename?: string }):
     .slice(0, 6);
   for (const extra of deterministicFacts(text)) if (!fields.some((f) => f.key === extra.key)) fields.push(extra);
 
-  const firstLine = text
-    .split('\n')
-    .map((l) => l.trim())
-    .find((l) => l.length >= 4 && l.length <= 120);
+  const firstLine = titleLine(text);
   return {
     docType: docType?.key ?? null,
     docTypeConfidence: docType?.confidence ?? 0,
@@ -148,6 +145,20 @@ export function deterministicFacts(text: string, now: Date = new Date()): FieldO
   const appointment = findAppointment(text);
   if (appointment) out.push({ key: 'appointment', valueDate: appointment, confidence: 0.6 });
   return out;
+}
+
+/** The line a text is named after: the first one of a sensible length. */
+function titleLine(text: string): string | undefined {
+  return text
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l.length >= 4 && l.length <= 120);
+}
+
+/** A note's title from its text at once (the pipeline later derives the same one). */
+export function noteTitle(text: string): string {
+  const line = titleLine(text.replace(/^#{1,6}\s+/gm, '')) ?? text.trim().replace(/\s+/g, ' ').slice(0, 80);
+  return deriveTitle(undefined, line) ?? line;
 }
 
 export function deriveTitle(filename: string | undefined, firstLine: string | undefined): string | null {

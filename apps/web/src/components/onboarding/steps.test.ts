@@ -5,7 +5,8 @@ describe('setup assistant steps', () => {
   it('resumes at the saved step, or at the start for unknown or missing steps', () => {
     expect(resumeIndex('about')).toBe(STEPS.indexOf('about'));
     expect(resumeIndex(null)).toBe(0);
-    expect(resumeIndex('reminders')).toBe(0);
+    expect(resumeIndex('reminders')).toBe(4);
+    expect(resumeIndex('gone')).toBe(0);
   });
 
   it('moves one step and stays inside the range', () => {

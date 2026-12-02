@@ -4,6 +4,7 @@ import type { TaskItem } from '../api';
 import { useDropActions } from '../components/drop';
 import { useT, type MessageKey } from '../i18n';
 import { dueForBucket } from '../lib/dnd';
+import { useSoonDays } from '../components/ReminderFields';
 
 export const BUCKET_LABEL: Record<'today' | 'week' | 'later', MessageKey> = {
   today: 'dnd.moveToday',
@@ -15,6 +16,7 @@ export const BUCKET_LABEL: Record<'today' | 'week' | 'later', MessageKey> = {
 export function RescheduleButton({ task, className = 'icon-btn', label = false }: { task: Pick<TaskItem, 'id' | 'title'>; className?: string; label?: boolean }) {
   const t = useT();
   const actions = useDropActions();
+  const soonDays = useSoonDays();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -38,7 +40,7 @@ export function RescheduleButton({ task, className = 'icon-btn', label = false }
               type="button"
               onClick={() => {
                 setOpen(false);
-                void actions.reschedule(node, dueForBucket(b), t(`zia.feed.buckets.${b}`));
+                void actions.reschedule(node, dueForBucket(b, soonDays), t(`zia.feed.buckets.${b}`));
               }}
             >
               {t(BUCKET_LABEL[b])}

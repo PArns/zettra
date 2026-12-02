@@ -21,6 +21,7 @@ import {
   List,
   ListOrdered,
   Minus,
+  PenLine,
   Pilcrow,
   Quote,
   Table,
@@ -28,6 +29,7 @@ import {
 import type { ReactNode } from 'react';
 import { api } from '../../api';
 import type { t as T } from '../../i18n';
+import { InkBlock, uuid } from './InkBlock';
 import { menuRender } from './SuggestionMenu';
 
 /** A highlighted box around blocks (Notion's callout). */
@@ -63,10 +65,10 @@ const SLASH: SlashItem[] = [
   { key: 'numbered', icon: <ListOrdered />, run: (c) => c.toggleOrderedList(), also: ['nummer', 'nummeriert', 'zahlen'] },
   { key: 'quote', icon: <Quote />, run: (c) => c.toggleBlockquote(), also: ['zitat'] },
   { key: 'callout', icon: <Info />, run: (c) => c.wrapIn('callout'), also: ['hinweis', 'box', 'info'] },
+  // A drawing sheet, then a fresh line so writing goes on below it.
+  { key: 'ink', icon: <PenLine />, run: (c) => c.insertContent([{ type: 'ink', attrs: { id: uuid() } }, { type: 'paragraph' }]), also: ['handschrift', 'zeichnen', 'skizze', 'stift', 'draw', 'pen', 'sketch'] },
   { key: 'h3', icon: <Heading3 />, run: (c) => c.setHeading({ level: 3 }), also: ['ueberschrift', 'überschrift', 'klein'], rare: true },
   { key: 'code', icon: <Code />, run: (c) => c.toggleCodeBlock(), also: ['quelltext'], rare: true },
-  // SPEC-GAP: "Handschrift" — InkCanvas stores strokes as meeting marks; embedding it as a page block
-  // needs its own node type and stroke storage per note.
 ];
 
 /** Slash items for a filter: by label, key or synonym; everything but the rare ones when empty. */
@@ -192,8 +194,11 @@ export function pasteMarkdown(editor: Editor, event: ClipboardEvent): boolean {
   return editor.commands.insertContent(text, { contentType: 'markdown' });
 }
 
-/** Everything the page editor understands — also used to render old versions read-only. */
-export function pageExtensions(t: typeof T): Extensions {
+/**
+ * Everything the page editor understands — also used to render old versions read-only.
+ * `nodeId`: the page's node, where handwriting blocks keep their strokes.
+ */
+export function pageExtensions(t: typeof T, nodeId: string | null = null): Extensions {
   return [
     StarterKit.configure({ link: { openOnClick: false, autolink: true, defaultProtocol: 'https' } }),
     TaskList,
@@ -201,6 +206,7 @@ export function pageExtensions(t: typeof T): Extensions {
     TaskItem.configure({ nested: true, a11y: { checkboxLabel: (_node, checked) => t(checked ? 'editor.todoDone' : 'editor.todoOpen') } }),
     TableKit.configure({ table: { resizable: false } }),
     Callout,
+    InkBlock.configure({ nodeId }),
     Markdown,
     Placeholder.configure({
       placeholder: ({ node }) => (node.type.name === 'heading' ? t('editor.placeholderHeading') : t('editor.placeholder')),
