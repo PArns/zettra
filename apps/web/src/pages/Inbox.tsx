@@ -110,7 +110,7 @@ export function Inbox() {
             </thead>
             <tbody>
               {(nodes.data ?? []).filter((n) => !gone.has(n.id)).map((n) => (
-                <tr key={n.id} className={`clickable ${leaving.has(n.id) ? 'leaving' : ''} ${n.mail_class === 'spam' || n.mail_class === 'bulk' ? 'dim' : ''} ${n.security === 'quarantined' ? 'quarantined' : ''}`} onClick={() => navigate(`/n/${n.id}`)} {...nodeDragProps({ id: n.id, type: n.type, title: n.title ?? n.original_name ?? null })}>
+                <tr key={n.id} className={`clickable ${leaving.has(n.id) ? 'leaving' : ''} ${n.mail_class === 'spam' || n.mail_class === 'bulk' ? 'dim' : ''} ${n.security === 'quarantined' ? 'quarantined' : ''}`} onClick={() => navigate(n.security === 'quarantined' ? `/quarantine?id=${n.id}` : `/n/${n.id}`)} {...nodeDragProps({ id: n.id, type: n.type, title: n.title ?? n.original_name ?? null })}>
                   <td>
                     <span className="cell-title">
                       <NodeIcon type={n.type} kind={n.content_kind ?? null} />

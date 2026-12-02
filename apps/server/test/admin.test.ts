@@ -155,6 +155,14 @@ describe('super admin', () => {
     expect(o.ai.models.ask).toBe('claude-opus-5-5');
   });
 
+  it("sets the tenant's default time zone; unknown zones are refused", async () => {
+    expect((await admin(`/tenants/${actor.tenantId}`, { method: 'PATCH', body: JSON.stringify({ timezone: 'America/New_York' }) })).status).toBe(200);
+    const o = (await (await admin('/overview')).json()) as { tenants: Array<{ id: string; timezone: string }> };
+    expect(o.tenants.find((t) => t.id === actor.tenantId)!.timezone).toBe('America/New_York');
+    expect((await admin(`/tenants/${actor.tenantId}`, { method: 'PATCH', body: JSON.stringify({ timezone: 'Mars/Olympus' }) })).status).toBe(400);
+    await admin(`/tenants/${actor.tenantId}`, { method: 'PATCH', body: JSON.stringify({ timezone: 'Europe/Berlin' }) });
+  });
+
   it('tests the key', async () => {
     const r = (await (await admin('/ai/test', { method: 'POST' })).json()) as { ok: boolean; reply: string };
     expect(r).toMatchObject({ ok: true, reply: 'OK' });

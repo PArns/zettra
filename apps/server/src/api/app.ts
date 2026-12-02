@@ -1,7 +1,7 @@
 import { calendarView } from '../services/calendar-view.js';
 import { caseCandidates, dismissCandidate, suggestForCase, suggestForTitle } from '../services/case-suggest.js';
 import { listMemories, recall, remember, setReview, updateMemory } from '../services/memory.js';
-import { assignCases, CASE_EDGES, createCase, getCase, listCases, rebuildCases, setCaseMember, updateCase } from '../services/cases.js';
+import { assignCases, leaveCases, CASE_EDGES, createCase, getCase, listCases, rebuildCases, setCaseMember, updateCase } from '../services/cases.js';
 import { messages } from '../i18n.js';
 import {
   addMarks,
@@ -52,6 +52,7 @@ import type { Actor, AppContext } from '../context.js';
 import { sql } from 'kysely';
 import { newId, withTenant } from '../db/db.js';
 import { accountUsage, quotaError } from '../services/quota.js';
+import { canRelease, listQuarantine, purge, quarantineCount, release, rescan, type QuarantineScope } from '../services/quarantine.js';
 import { FEATURES, FeatureDisabled, featuresOf, groupNames, requireFeature, type Feature } from '../services/groups.js';
 import { createMcpToken, listMcpTokens, revokeMcpToken } from '../services/mcp-tokens.js';
 import { dashboard, getLayout, importantMails, recentJobs, setLayout, setNodeState } from '../services/dashboard.js';
@@ -90,7 +91,7 @@ import {
 import { handleMcp } from '../mcp.js';
 import { addInk, deleteInk, listInk } from '../services/ink.js';
 import { createAdminApi } from './admin.js';
-import { accountInput, createAccount, deleteAccount, domainMode, listAccounts, updateAccount } from '../connectors/accounts.js';
+import { accountInput, createAccount, deleteAccount, domainMode, listAccounts, loadAccount, updateAccount } from '../connectors/accounts.js';
 import { upcomingEvents } from '../connectors/calendar.js';
 import { enqueueSync, reclassifyAfterAccountChange, syncAccount, testConnection } from '../connectors/sync.js';
 import { completeGoogleAuth, startGoogleAuth } from '../connectors/google.js';
@@ -116,7 +117,7 @@ const uuid = z.string().uuid();
 /** Routes behind a group feature (services/groups.ts); one table instead of a check per handler. */
 const FEATURE_GATES: Array<[RegExp, Feature]> = [
   [/^\/api\/ask(\/|$)/, 'ask'],
-  [/^\/api\/(meetings|speaker-questions|utterances|settings\/meetings)(\/|$)/, 'meetings'],
+  [/^\/api\/(meetings|speaker-questions|utterances|action-items|settings\/meetings)(\/|$)/, 'meetings'],
   [/^\/api\/people\/[^/]+\/(statements|voiceprint)$/, 'meetings'],
   [/^\/api\/(accounts|oauth\/google)(\/|$)/, 'connectors'],
   [/^\/api\/account\/mcp-tokens(\/|$)/, 'mcp'],
@@ -255,7 +256,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({
       authEnabled: authOn,
       setupRequired: authOn ? await setupRequired(ctx) : false,
-      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin, locale: user.locale, timezone: user.timezone, onboardedAt: user.onboardedAt, onboardingStep: user.onboardingStep } : null,
+      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin, locale: user.locale, timezone: user.timezone, timezoneAuto: user.timezoneAuto, onboardedAt: user.onboardedAt, onboardingStep: user.onboardingStep } : null,
     });
   });
 
@@ -301,6 +302,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
         displayName: z.string().max(80).optional(),
         locale: z.enum(['de', 'en']).nullable().optional(),
         timezone: z.string().max(64).refine(validTimeZone, 'unknown time zone').optional(),
+        timezoneAuto: z.boolean().optional(),
         onboardingStep: z.string().regex(/^[a-z]{2,20}$/).nullable().optional(),
         onboarded: z.boolean().optional(),
       }),
@@ -310,6 +312,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
       ...(input.locale !== undefined ? { locale: input.locale } : {}),
       ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+      ...(input.timezoneAuto !== undefined ? { timezoneAuto: input.timezoneAuto } : {}),
       ...(input.onboardingStep !== undefined ? { onboardingStep: input.onboardingStep } : {}),
       ...(input.onboarded !== undefined ? { onboarded: input.onboarded } : {}),
     });
@@ -488,6 +491,13 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({ letter });
   });
 
+  /** The watched folder inbox (INBOX_DIR): whether files wait for room or fail, for Verbindungen. */
+  app.get('/api/folder-watch', async (c) => {
+    const t = await ctx.db.selectFrom('tenant').select('settings').where('id', '=', actor.tenantId).executeTakeFirst();
+    const status = (t?.settings as { folderWatch?: object } | undefined)?.folderWatch ?? { blocked: null, waiting: 0, failing: 0 };
+    return c.json({ enabled: !!ctx.config.INBOX_DIR, ...status });
+  });
+
   // ---- Connections (admin): mail + calendar accounts ----------------------------------------
   app.get('/api/accounts', async (c) => c.json(await listAccounts(ctx, actor)));
   app.post('/api/accounts', async (c) => {
@@ -543,10 +553,12 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
         enabled: z.boolean().optional(),
         password: z.string().min(1).max(500).optional(),
         folders: z.array(z.string().min(1).max(200)).max(20).optional(),
+        shared: z.boolean().optional(),
       }),
       await c.req.json(),
     );
     const ok = await updateAccount(ctx, actor, id, {
+      ...(patch.shared !== undefined ? { shared: patch.shared } : {}),
       ...(patch.name ? { name: patch.name } : {}),
       ...(patch.domain !== undefined ? { domain: patch.domain } : {}),
       ...(patch.domains !== undefined ? { domains: patch.domains } : {}),
@@ -573,6 +585,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
         throw new HttpError(400, (err as Error).message);
       }
     }
+    if (!(await loadAccount(ctx, actor, id))) throw new HttpError(404, 'account not found');
     await enqueueSync(ctx, actor, id);
     return c.json({ queued: true }, 202);
   });
@@ -735,6 +748,35 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
 
   registerPageRoutes(app, ctx, actor);
 
+  // ---- Quarantine: blocked files, why, and what to do with them ------------------------------
+  const quarantineScope = (c: { get: (k: 'user') => SessionUser | undefined }): QuarantineScope => {
+    const user = c.get('user');
+    if (!authOn || !user) return { admin: true, superadmin: true }; // single user without login
+    return { admin: user.role === 'owner' || user.superadmin, superadmin: user.superadmin };
+  };
+  app.get('/api/quarantine', async (c) => {
+    const scope = quarantineScope(c);
+    return c.json({ admin: scope.admin, items: await listQuarantine(ctx, actor, scope) });
+  });
+  app.get('/api/quarantine/count', async (c) => c.json({ count: await quarantineCount(ctx, actor, quarantineScope(c)) }));
+  app.post('/api/quarantine/:id/rescan', async (c) => {
+    const r = await rescan(ctx, actor, quarantineScope(c), parse(uuid, c.req.param('id')));
+    if (!r) throw new HttpError(404, 'not in quarantine');
+    return c.json(r);
+  });
+  app.post('/api/quarantine/:id/release', async (c) => {
+    parse(z.object({ confirm: z.literal(true) }), await c.req.json());
+    const r = await release(ctx, actor, quarantineScope(c), parse(uuid, c.req.param('id')));
+    if (r === 'not_found') throw new HttpError(404, 'not in quarantine');
+    if (r === 'forbidden') throw new HttpError(403, 'only an admin (a virus signature: a super admin) can release this file');
+    return c.json({ ok: true });
+  });
+  app.delete('/api/quarantine/:id', async (c) => {
+    parse(z.object({ confirm: z.literal(true) }), await c.req.json());
+    if (!(await purge(ctx, actor, quarantineScope(c), parse(uuid, c.req.param('id'))))) throw new HttpError(404, 'not in quarantine');
+    return c.json({ ok: true });
+  });
+
   // ---- Nodes -----------------------------------------------------------------------------
   app.get('/api/nodes', async (c) => {
     const q = parse(
@@ -828,7 +870,8 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     );
     if (!node?.blob_sha256) throw new HttpError(404, 'no file');
     // Quarantined files are only handed out on explicit request, and then always as a download.
-    if (node.security === 'quarantined' && c.req.query('confirm') !== 'quarantined') throw new HttpError(403, 'file is quarantined');
+    // A blocked file is not served; only an admin may still fetch it, explicitly (forensics).
+    if (node.security === 'quarantined' && (c.req.query('confirm') !== 'quarantined' || !quarantineScope(c).admin)) throw new HttpError(403, 'file is quarantined');
     const bytes = await ctx.blobs.get(node.blob_sha256);
     const risky = node.security === 'quarantined' || node.security === 'suspicious' || node.security === 'unscanned' || node.security === 'released';
     const mime = risky ? 'application/octet-stream' : (node.mime ?? 'application/octet-stream');
@@ -880,8 +923,12 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     const id = parse(uuid, c.req.param('id'));
     const input = parse(z.object({ action: z.enum(['release', 'quarantine']) }), await c.req.json());
     const ok = await withTenant(ctx.db, actor.tenantId, async (tx) => {
-      const node = await tx.selectFrom('node').select(['security', 'blob_sha256']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
+      const node = await tx.selectFrom('node').select(['security', 'blob_sha256', 'props']).where('id', '=', id).where('deleted_at', 'is', null).executeTakeFirst();
       if (!node?.blob_sha256) return false;
+      // Releasing a blocked file is an admin decision (a scanner hit: super admin), see quarantine.ts.
+      if (input.action === 'release' && node.security === 'quarantined' && !canRelease(quarantineScope(c), (node.props as { security?: { av?: { status?: string } } }).security?.av)) {
+        throw new HttpError(403, 'only an admin can release a blocked file');
+      }
       await tx
         .updateTable('node')
         .set({
@@ -896,6 +943,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
         .insertInto('feedback')
         .values({ id: newId(), tenant_id: actor.tenantId, user_id: actor.userId || null, target_type: 'node', target_id: id, verdict: input.action === 'release' ? 'released' : 'quarantined', note: `security was ${node.security}` })
         .execute();
+      if (input.action === 'quarantine') await leaveCases(tx, actor, id);
       // Released: run the pipeline now (the stored scan is reused, the gate respects the release).
       if (input.action === 'release') await ctx.queue.enqueuePipeline(tx, { tenantId: actor.tenantId, nodeId: id });
       return true;

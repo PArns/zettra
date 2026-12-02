@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { api, ApiError, type AdminGroup, type AdminGroups, type AdminOverview, type Feature } from '../api';
 import { formatBytes, gbOf, parseGb, usageShare } from '../lib/quota';
 import { PageHeader, PageSkeleton, useToast } from '../components/ui';
+import { TimeZoneField } from '../components/TimeZoneField';
 import { lookup, useT } from '../i18n';
 import { formatDate, formatMoney, formatNumber } from '../lib/format';
 import { intlLocale } from '../i18n';
@@ -265,6 +266,12 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
                     <option value="local_only">{t('admin.tenants.localOnly')}</option>
                     <option value="cloud_allowed">{t('admin.tenants.cloudAllowed')}</option>
                   </select>
+                  {tn.timezone && (
+                    <label className="admin-tz">
+                      <span className="faint">{t('admin.tenants.timezone')}</span>
+                      <TimeZoneField id={`tz-${tn.id}`} label={t('admin.tenants.timezone')} value={tn.timezone} onChange={(z) => tenant.mutate({ id: tn.id, patch: { timezone: z } })} />
+                    </label>
+                  )}
                 </td>
               </tr>
             );
@@ -614,20 +621,20 @@ function GroupRow({
   const others = all.groups.filter((x) => x.id !== grp?.id);
   return (
     <tr className={grp ? '' : 'new-row'}>
-      <td>
+      <td className="g-name">
         <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('admin.groups.newGroup')} aria-label={t('admin.groups.name')} maxLength={60} />
         {isDefault && <div className="faint" style={{ marginTop: 4 }}>{t('admin.groups.isDefault')}</div>}
       </td>
-      <td>
+      <td data-label={t('admin.groups.storage')}>
         <span className="budget-input">
           <input className="field" value={gb} onChange={(e) => setGb(e.target.value)} placeholder="∞" inputMode="decimal" aria-label={t('admin.groups.storage')} />
           GB
         </span>
       </td>
-      <td>
+      <td data-label={t('admin.groups.documents')}>
         <input className="field groups-docs" value={docs} onChange={(e) => setDocs(e.target.value)} placeholder="∞" inputMode="numeric" aria-label={t('admin.groups.documents')} />
       </td>
-      <td>
+      <td className="g-features" data-label={t('admin.groups.features')}>
         <div className="feature-toggles">
           {all.features.map((f) => (
             <label key={f} className="toggle">
@@ -636,8 +643,8 @@ function GroupRow({
           ))}
         </div>
       </td>
-      <td className="tabular">{grp ? formatNumber(grp.members) : ''}</td>
-      <td>
+      <td className="tabular g-members" data-label={t('admin.groups.members')}>{grp ? formatNumber(grp.members) : ''}</td>
+      <td className="g-actions">
         <div className="group-actions">
           <button className="btn sm primary" disabled={!valid} onClick={() => valid && onSave({ name: name.trim(), maxBytes: bytes, maxDocs: docCount, features })}>
             {grp ? t('common.save') : t('admin.groups.create')}

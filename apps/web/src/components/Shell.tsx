@@ -19,6 +19,7 @@ import {
   Search,
   Settings2,
   ShieldCheck,
+  ShieldOff,
   Sparkles,
   WandSparkles,
   TrendingUp,
@@ -182,7 +183,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const isOperator = !auth.data?.authEnabled || !!auth.data?.user?.superadmin || new URLSearchParams(location.search).has('debug');
   const settingsActive = ['/connections', '/debug', '/admin'].includes(location.pathname);
   const [settingsOpen, setSettingsOpen] = useState(settingsActive);
-  const moreActive = ['/types', '/map', '/memory', '/insights'].some((p) => location.pathname === p || location.pathname.startsWith(`${p}/`));
+  const quarantined = useQuery({ queryKey: ['quarantine-count'], queryFn: api.quarantineCount, staleTime: 60_000, refetchInterval: 120_000 }).data?.count ?? 0;
+  const moreActive = ['/types', '/map', '/memory', '/insights', '/quarantine'].some((p) => location.pathname === p || location.pathname.startsWith(`${p}/`));
   const [moreOpen, setMoreOpen] = useState(moreActive);
   useEffect(() => {
     if (moreActive) setMoreOpen(true);
@@ -270,6 +272,11 @@ export function Shell({ children }: { children: ReactNode }) {
             {/* Rarely used places fold away under "Mehr". */}
             <button type="button" className={`nav-item ${moreActive ? 'active' : ''}`} aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
               <Ellipsis /> <span className="label">{t('nav.moreSection')}</span>
+              {!moreOpen && quarantined > 0 && (
+                <span className="count warn" title={t('nav.quarantineCount', { count: quarantined })}>
+                  {quarantined > 999 ? '999+' : quarantined}
+                </span>
+              )}
               <ChevronDown className="chev" />
             </button>
             {moreOpen && (
@@ -287,6 +294,14 @@ export function Shell({ children }: { children: ReactNode }) {
                     <Brain /> <span className="label">{t('nav.memory')}</span>
                   </NavLink>
                 )}
+                <NavLink to="/quarantine" className={navClass}>
+                  <ShieldOff /> <span className="label">{t('nav.quarantine')}</span>
+                  {quarantined > 0 && (
+                    <span className="count warn" title={t('nav.quarantineCount', { count: quarantined })}>
+                      {quarantined > 999 ? '999+' : quarantined}
+                    </span>
+                  )}
+                </NavLink>
                 {isOperator && (
                   <NavLink to="/insights" className={navClass}>
                     <TrendingUp /> <span className="label">{t('nav.insights')}</span>

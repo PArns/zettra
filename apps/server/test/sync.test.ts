@@ -10,6 +10,7 @@ import { syncCalendar } from '../src/connectors/calendar.js';
 import { syncImap } from '../src/connectors/imap.js';
 import { testConnection } from '../src/connectors/sync.js';
 import type { Actor, AppContext } from '../src/context.js';
+import { sql } from 'kysely';
 import { withTenant } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { chooseDomains, reclassifyAll } from '../src/services/domains.js';
@@ -295,6 +296,42 @@ describe('calendar sync and meeting notes', () => {
     const events = await withTenant(ctx.db, other.tenantId, (tx) => tx.selectFrom('node').select(['space_id', 'owner_id']).where('type', '=', 'event').execute());
     expect(events.length).toBeGreaterThan(0);
     expect(events.every((e) => e.space_id === other.spaceId && e.owner_id === other.userId)).toBe(true);
+  });
+
+  it('accounts have an owner: personal ones are invisible to others and sync as the owner; shared ones as before', async () => {
+    const { syncAccount } = await import('../src/connectors/sync.js');
+    const { newId } = await import('../src/db/db.js');
+    const { FEATURES, saveGroup } = await import('../src/services/groups.js');
+    const bea = newId();
+    await withTenant(ctx.db, actor.tenantId, (tx) => tx.insertInto('app_user').values({ id: bea, tenant_id: actor.tenantId, email: 'bea@example.org' }).execute());
+    const asBea: Actor = { ...actor, userId: bea };
+    const acc = await createAccount(ctx, asBea, { kind: 'ics', name: 'Beas Kalender', config: { url: `${icsUrl}?bea` } });
+    expect(acc.shared).toBe(false);
+    expect((await listAccounts(ctx, actor)).some((a) => a.id === acc.id)).toBe(false);
+    const asA = createApi(ctx, actor);
+    const json = (method: string, body: unknown) => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    expect((await asA.request(`/api/accounts/${acc.id}`, json('PATCH', { name: 'meins' }))).status).toBe(404);
+    expect((await asA.request(`/api/accounts/${acc.id}/sync`, { method: 'POST' })).status).toBe(404);
+    expect((await asA.request(`/api/accounts/${acc.id}`, { method: 'DELETE' })).status).toBe(404);
+
+    // The worker's system actor syncs it as Bea: the events are hers.
+    icsBody = calendar([{ uid: 'bea-1@example.org', title: 'Beas Zahnarzt', start: minutes(60 * 24), end: minutes(60 * 25) }]);
+    await syncAccount(ctx, { tenantId: actor.tenantId, userId: '', spaceId: '' }, acc.id);
+    const owners = await withTenant(ctx.db, actor.tenantId, (tx) =>
+      tx.selectFrom('node').select('owner_id').where('type', '=', 'event').where(sql<boolean>`props->>'accountId' = ${acc.id}`).execute(),
+    );
+    expect(owners.length).toBeGreaterThan(0);
+    expect(owners.every((o) => o.owner_id === bea)).toBe(true);
+
+    // Shared by Bea: everyone sees it.
+    expect((await createApi(ctx, asBea).request(`/api/accounts/${acc.id}`, json('PATCH', { shared: true }))).status).toBe(200);
+    expect((await listAccounts(ctx, actor)).find((a) => a.id === acc.id)?.shared).toBe(true);
+
+    // Without the connectors feature a personal account does not sync.
+    const g = (await saveGroup(ctx, actor.tenantId, { name: 'Ohne Konten', maxBytes: null, maxDocs: null, features: FEATURES.filter((f) => f !== 'connectors') })) as string;
+    await withTenant(ctx.db, actor.tenantId, (tx) => tx.updateTable('app_user').set({ group_id: g }).where('id', '=', bea).execute());
+    const own = await createAccount(ctx, asBea, { kind: 'ics', name: 'Noch einer', config: { url: `${icsUrl}?bea2` } });
+    expect(await syncAccount(ctx, { tenantId: actor.tenantId, userId: '', spaceId: '' }, own.id)).toEqual({ kind: 'ics', skipped: 'feature_disabled' });
   });
 
   it('an account can belong to several domains: "always" then means one of them', async () => {

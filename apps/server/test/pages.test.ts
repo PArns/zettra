@@ -186,6 +186,28 @@ describe('pages (§16j)', () => {
     expect(await open()).toEqual(['Reifen bestellen']);
   });
 
+  it('finishing a note to-do on the dashboard ticks its box in the note, without touching the rest', async () => {
+    const todo = (text: string, checked: boolean) => ({ type: 'taskList', content: [{ type: 'taskItem', attrs: { checked }, content: [para(text)] }] });
+    const id = await newNote('Umzug', doc(para('Vorher'), todo('Kartons kaufen', false), todo('Strom ummelden', false)));
+    const tasks = ((await (await req('/api/tasks')).json()) as Array<{ id: string; title: string; docId: string | null }>).filter((t) => t.docId === id);
+    const boxes = async () => {
+      const page = (await (await req(`/api/nodes/${id}/page`)).json()) as { version: number; doc: { content: Array<{ type: string; content?: Array<{ attrs?: { checked?: boolean } }> }> } };
+      return { version: page.version, checked: page.doc.content.filter((b) => b.type === 'taskList').map((b) => b.content![0]!.attrs!.checked), first: page.doc.content[0] };
+    };
+    const kartons = tasks.find((t) => t.title === 'Kartons kaufen')!;
+    expect((await req(`/api/tasks/${kartons.id}`, 'PATCH', { done: true })).status).toBe(200);
+    let b = await boxes();
+    expect([b.version, b.checked, b.first]).toEqual([2, [true, false], para('Vorher')]);
+    // The note's own resync agrees: still done, and an editor on the old version gets a conflict.
+    expect(((await (await req('/api/tasks')).json()) as Array<{ id: string }>).some((t) => t.id === kartons.id)).toBe(false);
+    expect((await put(id, doc(para('Vorher, geändert'), todo('Kartons kaufen', false), todo('Strom ummelden', false)), 1)).status).toBe(409);
+    // Reopened on the dashboard: unticked again.
+    expect((await req(`/api/tasks/${kartons.id}`, 'PATCH', { done: false })).status).toBe(200);
+    b = await boxes();
+    expect([b.version, b.checked]).toEqual([3, [false, false]]);
+    expect(((await (await req('/api/tasks')).json()) as Array<{ id: string }>).some((t) => t.id === kartons.id)).toBe(true);
+  });
+
   it('lists notes by last edit with pinned ones first; recent mixes notes and documents', async () => {
     const a = await newNote('Alte Notiz', doc(para('eins')));
     const b = await newNote('Neue Notiz', doc(para('zwei')));

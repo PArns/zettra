@@ -1,8 +1,9 @@
 import { mkdir, readdir, readFile, rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Actor, AppContext } from './context.js';
+import { sql } from 'kysely';
 import { withTenant } from './db/db.js';
-import { tenantActor } from './bootstrap.js';
+import { quotaError } from './services/quota.js';
 import { backfillCases } from './services/cases.js';
 import { runPipeline } from './pipeline/pipeline.js';
 import { PIPELINE_QUEUE, type PipelineJob } from './queue.js';
@@ -17,10 +18,9 @@ export async function startWorker(ctx: AppContext, actor: Actor): Promise<() => 
   });
   await ctx.queue.boss.work<SyncJob>(SYNC_QUEUE, { batchSize: 1 }, async ([job]) => {
     if (!job) return;
-    // The job's own tenant: its mails and events belong to that tenant's user and space.
-    const jobActor = await tenantActor(ctx.db, job.data.tenantId);
-    if (!jobActor) throw new Error(`tenant ${job.data.tenantId} has no user or space`);
-    return syncAccount(ctx, jobActor, job.data.accountId);
+    // A system actor of the job's tenant: syncAccount runs as the account's owner (or, shared, as
+    // the tenant's first person).
+    return syncAccount(ctx, { tenantId: job.data.tenantId, userId: '', spaceId: '' }, job.data.accountId);
   });
   // Mail + calendar: periodic sync of all enabled accounts (pg-boss singleton per account).
   const minutes = ctx.config.SYNC_INTERVAL_MIN;
@@ -63,29 +63,91 @@ export async function enqueueUnscanned(ctx: AppContext, perTenant = 2000): Promi
   return total;
 }
 
+/** Why a file in the watched folder waits. */
+export type WatchState = 'quota_bytes' | 'quota_docs' | 'error';
+export interface WatchEntry {
+  state: WatchState;
+  attempts: number;
+  nextAt: number;
+}
+
+/**
+ * The next try for a file that could not be ingested: exponential back-off (5 s, 10 s, 20 s …,
+ * capped at 15 min) per file, restarting when the reason changes. `log` is true only when the
+ * file's state changed, so a full quota writes one line per file, not one every 5 seconds.
+ */
+export function nextRetry(prev: WatchEntry | undefined, state: WatchState, now: number, baseMs = 5000, capMs = 15 * 60_000): { entry: WatchEntry; log: boolean } {
+  const attempts = prev?.state === state ? prev.attempts + 1 : 1;
+  return { entry: { state, attempts, nextAt: now + Math.min(capMs, baseMs * 2 ** (attempts - 1)) }, log: prev?.state !== state };
+}
+
+/** The folder inbox's warning as the Verbindungen page shows it (like a connector's quota block). */
+export interface FolderWatchStatus {
+  blocked: 'bytes' | 'docs' | null;
+  /** Files waiting for room (quota) or failing (error). */
+  waiting: number;
+  failing: number;
+}
+
+export function watchStatus(entries: Iterable<WatchEntry>): FolderWatchStatus {
+  const list = [...entries];
+  const quota = list.filter((e) => e.state !== 'error');
+  return {
+    blocked: quota.some((e) => e.state === 'quota_bytes') ? 'bytes' : quota.length ? 'docs' : null,
+    waiting: quota.length,
+    failing: list.length - quota.length,
+  };
+}
+
 /**
  * Watched drop-box folder (scanner scan-to-folder, synced folders). Files are ingested once they
- * stopped changing and are then moved to `.processed/YYYY-MM-DD/`.
+ * stopped changing and are then moved to `.processed/YYYY-MM-DD/`. A file that cannot be stored
+ * (quota, error) stays and is retried with back-off; the reason is kept in the tenant settings
+ * (`folderWatch`) for the Verbindungen page, written only when it changes.
  */
 export function startFolderWatcher(ctx: AppContext, actor: Actor, dir: string, intervalMs = 5000): () => void {
   let running = false;
+  const pending = new Map<string, WatchEntry>();
+  let published = '';
+  const publish = async () => {
+    const status = JSON.stringify(watchStatus(pending.values()));
+    if (status === published) return;
+    published = status;
+    await ctx.db
+      .updateTable('tenant')
+      .set({ settings: sql`settings || jsonb_build_object('folderWatch', ${status}::jsonb)` })
+      .where('id', '=', actor.tenantId)
+      .execute();
+  };
   const tick = async () => {
     if (running) return;
     running = true;
     try {
       await mkdir(dir, { recursive: true });
-      for (const name of await readdir(dir)) {
+      const names = await readdir(dir);
+      for (const name of pending.keys()) if (!names.includes(name)) pending.delete(name); // removed by hand
+      for (const name of names) {
         if (name.startsWith('.') || name.endsWith('.tmp') || name.endsWith('.part')) continue;
+        if ((pending.get(name)?.nextAt ?? 0) > Date.now()) continue;
         const path = join(dir, name);
         const info = await stat(path).catch(() => undefined);
         if (!info?.isFile() || Date.now() - info.mtimeMs < 3000) continue;
-        const bytes = new Uint8Array(await readFile(path));
-        await ingest(ctx, actor, { bytes, filename: name, source: 'folder', sourceRef: undefined });
-        const target = join(dir, '.processed', new Date().toISOString().slice(0, 10));
-        await mkdir(target, { recursive: true });
-        await rename(path, join(target, `${Date.now()}-${name}`));
-        console.log(`[watcher] ingested ${name}`);
+        try {
+          const bytes = new Uint8Array(await readFile(path));
+          await ingest(ctx, actor, { bytes, filename: name, source: 'folder', sourceRef: undefined });
+          const target = join(dir, '.processed', new Date().toISOString().slice(0, 10));
+          await mkdir(target, { recursive: true });
+          await rename(path, join(target, `${Date.now()}-${name}`));
+          pending.delete(name);
+          console.log(`[watcher] ingested ${name}`);
+        } catch (err) {
+          const q = quotaError(err);
+          const { entry, log } = nextRetry(pending.get(name), q ? (q.limit === 'bytes' ? 'quota_bytes' : 'quota_docs') : 'error', Date.now(), intervalMs);
+          pending.set(name, entry);
+          if (log) console.warn(`[watcher] ${name} waits (${entry.state}${q ? '' : `: ${(err as Error).message}`}); retrying with back-off`);
+        }
       }
+      await publish();
     } catch (err) {
       console.error('[watcher]', err);
     } finally {

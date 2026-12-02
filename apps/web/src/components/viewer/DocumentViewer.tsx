@@ -152,7 +152,13 @@ function Body({ d, kind, hl, name }: { d: NodeDetail; kind: Kind; hl: string | n
     case 'blocked':
       return (
         <div className="download-only">
-          <DownloadLink id={d.node.id} quarantined={d.node.security === 'quarantined'} />
+          {d.node.security === 'quarantined' ? (
+            <Link className="btn" to={`/quarantine?id=${d.node.id}`}>
+              {t('security.openQuarantine')}
+            </Link>
+          ) : (
+            <DownloadLink id={d.node.id} quarantined={false} />
+          )}
           <span className="faint">{t('security.noPreview')}</span>
         </div>
       );

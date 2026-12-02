@@ -51,14 +51,30 @@ export function pageMentions(doc: PageNode): string[] {
   return [...ids];
 }
 
+/** A to-do item's own text (without nested items), whitespace-normalised. */
+const todoText = (n: PageNode) => pageText({ type: 'doc', content: (n.content ?? []).filter((c) => c.type !== 'taskList') }).replace(/\s+/g, ' ').trim();
+
+/**
+ * The page with the to-do `key` (its text, lower-cased — the key a task keeps of it) ticked or
+ * unticked; nothing else changes. Undefined when the page has no such item or it is already so.
+ */
+export function setPageTodo(doc: PageDoc, key: string, checked: boolean): PageDoc | undefined {
+  const copy = structuredClone(doc);
+  const find = (n: PageNode): PageNode | undefined =>
+    n.type === 'taskItem' && todoText(n).slice(0, 300).toLowerCase() === key ? n : (n.content ?? []).reduce<PageNode | undefined>((hit, c) => hit ?? find(c), undefined);
+  const item = find(copy);
+  if (!item || (item.attrs?.checked === true) === checked) return undefined;
+  item.attrs = { ...item.attrs, checked };
+  return copy;
+}
+
 /** The to-do items of a page (`taskItem`), with their text and checkbox, unique by text. */
 export function pageTodos(doc: PageNode): Array<{ text: string; checked: boolean }> {
   const out = new Map<string, { text: string; checked: boolean }>();
   const walk = (n: PageNode): void => {
     if (n.type === 'taskItem') {
       // Only the item's own line; nested items are their own to-dos.
-      const own = { type: 'doc', content: (n.content ?? []).filter((c) => c.type !== 'taskList') };
-      const text = pageText(own).replace(/\s+/g, ' ').trim();
+      const text = todoText(n);
       if (text && !out.has(text.toLowerCase())) out.set(text.toLowerCase(), { text, checked: n.attrs?.checked === true });
     }
     for (const c of n.content ?? []) walk(c);

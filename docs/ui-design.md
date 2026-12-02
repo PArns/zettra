@@ -111,8 +111,8 @@ a fixed corner. It is one shared rule at the end of `styles.css` ("Surface glow"
   | Sheet | the "+" sheet | bottom right (where it grows from) | 40 % | 48 % |
   | Card | panels, `.glass` cards, case cards and banner, summary box, security banner | top right | `--glow-card` 30 % | 12 % |
   | Chrome | sidebar | bottom left | 30 % | 12 % |
-  | Pop | menus, map popovers, toasts | top left, small | `--glow-pop` 16 % | 16 % |
-  | None | table rows and list rows, search results, timeline items, the inbox table, document text, preview, calendar grid, the peek panel, tooltips, fields | | | |
+  | Pop | menus, map popovers, toasts, a note's file chips | top left, small | `--glow-pop` 16 % | 16 % |
+  | None | table rows and list rows, search results, timeline items, tables in a `.table-wrap` (inbox, admin tenants and groups), document text, preview, the handwriting sheet, calendar grid, the peek panel, tooltips, fields | | | |
 
 - **Contrast:** the strengths are capped so that `--ink-3` keeps WCAG AA (≥ 4.5:1) on the
   brightest spot. Measured with Playwright on the brightest 6 × 6 px spot (light / dark):

@@ -20,6 +20,7 @@ import { sql } from 'kysely';
 import type { ModelCallReport, PrivacyPolicy } from '../ai/model-router.js';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
+import { can } from '../services/groups.js';
 
 export const MEETING_ACTIONS_VERSION = ACTION_ITEMS_PROMPT_VERSION;
 
@@ -122,9 +123,10 @@ export async function meetingActionsStep(
   }));
   const text = lines.map((l) => `${l.speaker ?? ''}: ${l.text}`).join('\n');
 
-  // Privacy before routing (invariant 8): local-only topics never reach a cloud model.
+  // Privacy before routing (invariant 8): local-only topics never reach a cloud model, nor does
+  // anything of a person whose group may not use cloud models (feature `cloud_ai`).
   const sensitive = matchHints(text, DEFAULT_TOPICS).some((m) => ctx.config.LOCAL_ONLY_TOPICS.includes(m.key));
-  const policy: PrivacyPolicy = sensitive ? 'local_only' : ctx.platform.policyFor(tenantId);
+  const policy: PrivacyPolicy = sensitive || !(await can(ctx, actor, 'cloud_ai')) ? 'local_only' : ctx.platform.policyFor(tenantId);
   const useLlm = ctx.router.llmAvailable(policy);
   const llmHash = hash(text, ctx.router.describeLlm().model ?? '');
   const heurHash = hash(text, 'heuristic');

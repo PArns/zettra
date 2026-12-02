@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
+import { sql } from 'kysely';
 import { json, newId, withTenant } from '../db/db.js';
 
 /**
@@ -59,7 +60,15 @@ export interface AccountView {
   lastSyncAt: Date | null;
   lastError: string | null;
   stats: Record<string, unknown>;
+  /** Tenant-shared (no owner): everyone in the tenant sees and syncs into it. */
+  shared: boolean;
 }
+
+/**
+ * Accounts a person may see and manage: their own and the tenant-shared ones (owner null). A
+ * system actor (no user) sees all. Personal accounts of others are invisible, also by id.
+ */
+const visibleTo = (actor: Actor) => sql<boolean>`(owner_id is null or ${actor.userId || null}::uuid is null or owner_id = ${actor.userId || null}::uuid)`;
 
 export interface AccountRow {
   id: string;
@@ -68,9 +77,10 @@ export interface AccountRow {
   config: Record<string, unknown>;
   secret_ref: string | null;
   cursor: Record<string, unknown>;
+  owner_id: string | null;
 }
 
-function view(r: { id: string; kind: string; name: string; config: unknown; secret_ref: string | null; last_sync_at: Date | null; last_error: string | null; cursor: unknown }): AccountView {
+function view(r: { id: string; kind: string; name: string; config: unknown; secret_ref: string | null; last_sync_at: Date | null; last_error: string | null; cursor: unknown; owner_id: string | null }): AccountView {
   const config = { ...(r.config as Record<string, unknown>) };
   const domains = accountDomains(config);
   const meta = { domain: domains[0] ?? null, domains, domainMode: (config.domainMode as string | undefined) ?? 'mostly', enabled: config.enabled !== false };
@@ -88,12 +98,13 @@ function view(r: { id: string; kind: string; name: string; config: unknown; secr
     lastSyncAt: r.last_sync_at,
     lastError: r.last_error,
     stats: ((r.cursor as Record<string, unknown>)?.stats as Record<string, unknown>) ?? {},
+    shared: r.owner_id === null,
   };
 }
 
 export async function listAccounts(ctx: AppContext, actor: Actor): Promise<AccountView[]> {
   return withTenant(ctx.db, actor.tenantId, async (tx) =>
-    (await tx.selectFrom('account').select(['id', 'kind', 'name', 'config', 'secret_ref', 'last_sync_at', 'last_error', 'cursor']).orderBy('created_at').execute()).map(view),
+    (await tx.selectFrom('account').select(['id', 'kind', 'name', 'config', 'secret_ref', 'last_sync_at', 'last_error', 'cursor', 'owner_id']).where(visibleTo(actor)).orderBy('created_at').execute()).map(view),
   );
 }
 
@@ -111,8 +122,9 @@ export async function createAccount(ctx: AppContext, actor: Actor, input: Accoun
         config: json({ ...input.config, domains: input.domains ?? (input.domain ? [input.domain] : []), domainMode: input.domainMode, enabled: true }),
         secret_ref: secret,
         privacy: 'local_only',
+        owner_id: actor.userId || null,
       })
-      .returning(['id', 'kind', 'name', 'config', 'secret_ref', 'last_sync_at', 'last_error', 'cursor'])
+      .returning(['id', 'kind', 'name', 'config', 'secret_ref', 'last_sync_at', 'last_error', 'cursor', 'owner_id'])
       .executeTakeFirstOrThrow();
     return view(row);
   });
@@ -122,11 +134,14 @@ export async function updateAccount(
   ctx: AppContext,
   actor: Actor,
   id: string,
-  patch: { name?: string; domain?: string | null; domains?: string[]; domainMode?: z.infer<typeof domainMode>; enabled?: boolean; password?: string; config?: Record<string, unknown> },
+  patch: { name?: string; domain?: string | null; domains?: string[]; domainMode?: z.infer<typeof domainMode>; enabled?: boolean; password?: string; config?: Record<string, unknown>; shared?: boolean },
 ) {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
-    const row = await tx.selectFrom('account').select(['config']).where('id', '=', id).executeTakeFirst();
+    const row = await tx.selectFrom('account').select(['config', 'owner_id']).where('id', '=', id).where(visibleTo(actor)).executeTakeFirst();
     if (!row) return false;
+    // Sharing is the owner's decision; a shared account becomes personal again only for the person
+    // who takes it over (shortcut: anyone who sees it may; restrict to admins if tenants need that).
+    const owner = patch.shared === true && row.owner_id === actor.userId ? null : patch.shared === false && row.owner_id === null ? actor.userId || null : row.owner_id;
     const config = { ...(row.config as Record<string, unknown>) };
     if (patch.domains !== undefined || patch.domain !== undefined) {
       config.domains = patch.domains ?? (patch.domain ? [patch.domain] : []);
@@ -141,6 +156,7 @@ export async function updateAccount(
         config: json(config),
         ...(patch.name ? { name: patch.name } : {}),
         ...(patch.password ? { secret_ref: ctx.secrets.encrypt(patch.password) } : {}),
+        owner_id: owner,
       })
       .where('id', '=', id)
       .execute();
@@ -150,12 +166,13 @@ export async function updateAccount(
 
 export async function deleteAccount(ctx: AppContext, actor: Actor, id: string) {
   // Synced items stay (they are the user's documents); only the connection goes away.
-  return withTenant(ctx.db, actor.tenantId, async (tx) => Number((await tx.deleteFrom('account').where('id', '=', id).executeTakeFirst()).numDeletedRows) > 0);
+  return withTenant(ctx.db, actor.tenantId, async (tx) => Number((await tx.deleteFrom('account').where('id', '=', id).where(visibleTo(actor)).executeTakeFirst()).numDeletedRows) > 0);
 }
 
+/** An account the actor may see (background jobs run as a system actor and see all). */
 export async function loadAccount(ctx: AppContext, actor: Actor, id: string): Promise<AccountRow | undefined> {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
-    const r = await tx.selectFrom('account').select(['id', 'kind', 'name', 'config', 'secret_ref', 'cursor']).where('id', '=', id).executeTakeFirst();
+    const r = await tx.selectFrom('account').select(['id', 'kind', 'name', 'config', 'secret_ref', 'cursor', 'owner_id']).where('id', '=', id).where(visibleTo(actor)).executeTakeFirst();
     return r ? { ...r, config: r.config as Record<string, unknown>, cursor: (r.cursor ?? {}) as Record<string, unknown> } : undefined;
   });
 }

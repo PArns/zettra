@@ -3,10 +3,12 @@ import type { Actor, AppContext } from '../context.js';
 import { compareImportantMails, mailImportance, relativeDeadline, type MailReason } from '@zettra/core';
 import { json, withTenant } from '../db/db.js';
 import { inDomainSql } from './domains.js';
+import { can } from './groups.js';
 import { reviewCounts } from './nodes.js';
 
 /** Everything the Zia start page needs in one round trip. */
 export async function dashboard(ctx: AppContext, actor: Actor) {
+  const withActions = await can(ctx, actor, 'meetings');
   const data = await withTenant(ctx.db, actor.tenantId, async (tx) => {
     const user = await tx.selectFrom('app_user').select(['display_name']).where('id', '=', actor.userId).executeTakeFirst();
 
@@ -15,7 +17,7 @@ export async function dashboard(ctx: AppContext, actor: Actor) {
     const status = await sql<{ status: string; count: number }>`
       select status, count(*)::int as count from node
       where deleted_at is null and type not in ('topic','tag','person') group by status`.execute(tx);
-    const review = await reviewCounts(tx);
+    const review = await reviewCounts(tx, withActions);
 
     const recent = await tx
       .selectFrom('node')

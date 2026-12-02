@@ -1060,6 +1060,47 @@ SPEC-GAP: real-time multi-user collaboration (Y.js) and a three-way merge on con
 unreviewed); reuse of embeddings for unchanged chunks on re-index; image/file blocks inside pages;
 a backlink panel listing the pages that mention a node (the edges exist).
 
+## 16k. Follow-ups after groups and meetings (implemented)
+
+- **Group features everywhere.** Meeting action items (`/api/action-items`, the Prüfen entries and
+  badge, the `meeting_actions` pipeline step) belong to the `meetings` feature; the step routes
+  `local_only` without `cloud_ai`. Notes, handwriting, reminders and quick-note files are core
+  (no feature); files count against the uploader's quota through the `node` trigger.
+- **Accounts have owners** (migration 0023, `account.owner_id`). Personal accounts are visible to
+  and managed by their owner only (others get 404 by id), sync as the owner (their quota, their
+  group's `connectors` feature — without it the sync is skipped). `owner_id null` is a
+  tenant-shared account: everybody sees it and it syncs as the tenant's first person, exactly as
+  before. Existing accounts were backfilled to the tenant's first super admin (else first person);
+  the owner shares an account from Verbindungen. A person's accounts are deleted with them, never
+  silently shared.
+- **Setup assistant for never-set-up instances** (migration 0024): the 0016 backfill marked
+  everybody onboarded. The tenant's first person gets the assistant again if their `onboarded_at`
+  is exactly the backfill value (= 0016's `applied_at`), no assistant step was saved, they own no
+  document/mail/note/transcript and the tenant never chose its life domains.
+- **Time zone** (migration 0025): `app_user.timezone_auto` (default) follows the browser, a zone
+  chosen in Konto stays fixed; super admins set each tenant's default zone.
+- **Note to-dos two-way.** Finishing or reopening a note's to-do elsewhere writes a new page
+  version with only that `taskItem` changed (found by the text key the task keeps in
+  `source_ref`), under the page lock; meeting notes change only that line's box. An editor open on
+  the older version gets the normal conflict.
+- **Prüfen and deleted nodes.** Deleting a node also trashes its meeting recording
+  (`transcript_of`); suggestions on parts that are kept (done to-dos, kept attachments) leave the
+  queue and the badge with the parent (one shared SQL definition).
+- **Cases ignore blocked files** (assembly, naming, rebuild, candidates, suggestions); a file
+  quarantined later leaves its machine cases, which are re-evaluated.
+- **Folder inbox over quota:** per-file exponential back-off (5 s doubling, cap 15 min), one log
+  line per file and state change, and a warning card on Verbindungen.
+- **Quarantine page** (`/quarantine`): every blocked file the viewer may see — admins (role owner,
+  super admin, or the single user without login) the tenant's, others their own — with source,
+  size, type, scanner and signature version, scan time, SHA-256 and each finding explained with
+  what to do. Actions: check again (today's signatures/rules; clean → processed normally), delete
+  for good (node, derivations and the tenant's blob record; frees quota; bytes stay in the shared
+  content-addressed store until a GC sweep — SPEC-GAP), and release despite warning (admins only;
+  a virus-scanner hit only by a super admin; logged in `feedback` with user and time; reversible by
+  quarantining the file again). Blocked files are never previewed; downloading one is limited to
+  admins with an explicit confirm (no password-ZIP export). Blocked files keep counting against
+  the owner's quota until deleted.
+
 ## 17. Open questions
 
 - German handwriting: which model actually works? → needs an eval set from real pages (phase 7, but

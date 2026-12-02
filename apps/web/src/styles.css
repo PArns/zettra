@@ -1430,9 +1430,13 @@ body[data-drag='member'] .tl-item { opacity: 0.85; }
 @media (max-width: 1100px) { .meeting-grid { grid-template-columns: 1fr; } }
 .meeting-grid h2:first-child { margin-top: 8px; }
 .ink-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
-.ink-swatches { display: inline-flex; gap: 6px; }
+.ink-swatches { display: inline-flex; gap: 12px; }
 .ink-swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--glass-hi); box-shadow: 0 0 0 1px var(--line); cursor: pointer; }
 .ink-swatch.on { box-shadow: 0 0 0 2px var(--blue); }
+/* Small visuals, 36 px touch targets: the hit area reaches past the drawn dot / pill. */
+.ink-swatch, .meeting-time { position: relative; }
+.ink-swatch::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; }
+.meeting-time::after { content: ''; position: absolute; inset: -8px -2px; }
 .ink-dot { display: inline-block; border-radius: 50%; background: var(--ink); vertical-align: middle; }
 .ink-sheet { display: block; width: 100%; aspect-ratio: 1000 / 1400; touch-action: none; border-radius: var(--r-xl); background: var(--panel-solid); box-shadow: 0 0 0 1px var(--line), var(--shadow-1); cursor: crosshair; }
 .ink-sheet.tool-select { cursor: pointer; }
@@ -2130,6 +2134,14 @@ table.grid tbody tr.leaving td { animation: leave 0.22s ease-in forwards; }
 .acct-label { font-size: 13px; font-weight: 560; color: var(--ink-2); }
 .acct-control { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
 .acct-control .field { flex: 1; min-width: 0; }
+.acct-control.acct-stack { flex-direction: column; align-items: stretch; gap: 4px; }
+/* A segmented control in an account row never runs past the dialog: it shrinks, labels stay whole. */
+.acct-control .segmented { max-width: 100%; }
+.acct-control .segmented button { padding: 0 8px; min-width: 0; }
+.acct-control.acct-stack .field { flex: none; }
+.acct-hint { font-size: 12px; }
+.admin-tz { display: flex; flex-direction: column; gap: 4px; margin-top: var(--s-2); font-size: 12px; }
+.admin-tz .field { min-width: 200px; }
 @media (max-width: 640px) { .acct-row { grid-template-columns: 1fr; gap: 6px; } }
 .account-dialog .auth-form .btn { justify-self: start; }
 .people-list .people-name > span:first-child { font-weight: 560; }
@@ -2889,7 +2901,56 @@ textarea.title-input { min-height: max(36px, 1.15em); }
 @media (max-width: 640px) {
   .feature-toggles { min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .quota-meter .quota-text { flex: 0 0 auto; }
+  /* A group is a stacked card: name, the two limits side by side, features, members, actions. */
+  .table-wrap.panel table.groups-table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding: 16px 14px; }
+  .table-wrap.panel table.groups-table td { min-width: 0; }
+  .groups-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; font-size: 12px; font-weight: 560; color: var(--ink-3); }
+  .groups-table td.g-name, .groups-table td.g-features, .groups-table td.g-members, .groups-table td.g-actions { grid-column: 1 / -1; }
+  .table-wrap.panel table.groups-table td.g-members { display: flex; align-items: baseline; gap: 6px; }
+  .groups-table td.g-members::before { display: inline; margin: 0; }
+  .table-wrap.panel table.groups-table td.g-members:empty { display: none; }
+  .groups-table td:first-child .field, .groups-table .groups-docs, .groups-table .budget-input { width: 100%; }
+  .groups-table .budget-input .field { flex: 1; min-width: 0; }
+  .group-actions { min-width: 0; }
 }
+/* ===================================================================== Quarantine */
+.q-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s-3); margin: 0 0 var(--s-4); }
+.q-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 560; color: var(--ink-3); min-width: 0; }
+.q-filters .field { min-width: 180px; }
+.q-count { margin-left: auto; font-size: 13px; min-height: 36px; display: flex; align-items: center; }
+.q-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.q-item { padding: 0; overflow: hidden; }
+.q-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 12px 16px; border: 0; background: none; color: var(--ink); text-align: left; cursor: pointer; border-radius: inherit; }
+.q-row:hover { background: var(--hover); }
+.q-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.q-ico { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; border-radius: var(--r-md); background: color-mix(in oklab, var(--red) 12%, transparent); color: var(--red-ink); }
+.q-ico svg { width: 18px; height: 18px; }
+.q-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.q-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12.5px; color: var(--ink-3); }
+.q-row .chev { width: 16px; height: 16px; color: var(--ink-3); flex-shrink: 0; transition: transform 0.2s; }
+.q-row[aria-expanded='true'] .chev { transform: rotate(180deg); }
+.q-detail { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: var(--s-4) var(--s-5); padding: 4px 16px 16px 64px; }
+.q-findings h3 { margin: 0 0 var(--s-2); font-size: 13px; color: var(--ink-2); }
+.q-reason { padding: 10px 12px; border-radius: var(--r-md); background: color-mix(in oklab, var(--red) 6%, transparent); box-shadow: inset 3px 0 0 var(--red); margin-bottom: var(--s-2); }
+.q-reason p { margin: 4px 0 0; font-size: 13.5px; color: var(--ink-2); }
+.q-todo span { font-weight: 600; color: var(--ink); }
+.q-raw { margin: 6px 0 0; padding-left: 18px; font-size: 12px; }
+.q-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 13px; align-content: start; }
+.q-facts dt { color: var(--ink-3); font-weight: 560; }
+.q-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.q-sha { word-break: break-all; }
+.q-note { grid-column: 1 / -1; margin: 0; font-size: 12.5px; }
+.q-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.q-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 48px 16px; text-align: center; }
+.q-empty svg { width: 32px; height: 32px; color: var(--green-ink); }
+@media (max-width: 760px) {
+  .q-detail { grid-template-columns: minmax(0, 1fr); padding: 4px 14px 14px; }
+  .q-filters label { flex: 1 1 140px; }
+  .q-filters .field { min-width: 0; width: 100%; }
+  .q-count { margin-left: 0; flex-basis: 100%; min-height: 0; }
+}
+
 /* ===================================================================== Surface glow
    Boxes and dialogs are not plain: one soft radial light sits in a fixed corner of each surface,
    stacked over the fill under the grain. Pure background-image: no DOM, no layout, no animation;
@@ -2900,7 +2961,7 @@ textarea.title-input { min-height: max(36px, 1.15em); }
    semantic colour (case status --st, review group type --tc). See docs/ui-design.md. */
 .panel, .glass, .case-card, .case-banner, .sec-banner, .summary-box, .sidebar,
 .palette, .onboarding, .modal, .confirm-dialog, .fab-sheet, .ed-drawer, .setup,
-.menu, .map-pop, .toast {
+.menu, .map-pop, .toast, .note-file {
   --glow-hue: var(--glow-color); --glow-at: 100% 0%; --glow-size: 440px 280px; --glow-a: var(--glow-card);
   background-image: radial-gradient(var(--glow-size) at var(--glow-at), color-mix(in oklab, var(--glow-hue) var(--glow-a), transparent), transparent), var(--grain);
 }
@@ -2908,7 +2969,7 @@ textarea.title-input { min-height: max(36px, 1.15em); }
 .palette, .onboarding, .modal, .confirm-dialog, .ed-drawer, .setup { --glow-at: 0% 0%; --glow-size: 620px 400px; --glow-a: var(--glow-dialog); }
 /* The "+" sheet lights up where it grows from. */
 .fab-sheet { --glow-at: 100% 100%; --glow-size: 420px 320px; --glow-a: var(--glow-dialog); }
-.menu, .map-pop, .toast { --glow-at: 0% 0%; --glow-size: 260px 160px; --glow-a: var(--glow-pop); }
+.menu, .map-pop, .toast, .note-file { --glow-at: 0% 0%; --glow-size: 260px 160px; --glow-a: var(--glow-pop); }
 .case-card { --glow-hue: var(--st); }
 .review-group { --glow-hue: var(--tc, var(--glow-color)); }
 /* ===== end surface glow ================================================================== */

@@ -1,5 +1,6 @@
 import { isSingleValuedSlot } from '@zettra/core';
 import { NOT_CONNECTIONS } from './node-meta.js';
+import { can } from './groups.js';
 import { actionSuggestions, reviewActionWhere } from '../pipeline/meeting-actions.js';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
@@ -146,6 +147,9 @@ export async function updateNode(
  * and the open to-dos of a note or meeting (written in it, or accepted from its recording). Tasks the
  * user created elsewhere and only linked to it stay. Everything gets the same `deleted_at`, so `restoreNode` brings back exactly this batch.
  */
+/** Parts that go to the trash with their node: attachments and a meeting note's recording. */
+const PART_EDGES = ['attachment_of', 'transcript_of'];
+
 export async function deleteNode(ctx: AppContext, actor: Actor, id: string) {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const at = new Date();
@@ -155,9 +159,9 @@ export async function deleteNode(ctx: AppContext, actor: Actor, id: string) {
     await tx.deleteFrom('voiceprint').where('person_id', '=', id).execute();
     await sql`
       with recursive parts as (
-        select e.src as id, 1 as depth from edge e where e.dst = ${id} and e.kind = 'attachment_of'
+        select e.src as id, 1 as depth from edge e where e.dst = ${id} and e.kind = any(${PART_EDGES}::text[])
         union
-        select e.src, p.depth + 1 from edge e join parts p on e.dst = p.id where e.kind = 'attachment_of' and p.depth < 5
+        select e.src, p.depth + 1 from edge e join parts p on e.dst = p.id where e.kind = any(${PART_EDGES}::text[]) and p.depth < 5
       )
       update node set deleted_at = ${at} where deleted_at is null and (
         id in (select id from parts)
@@ -363,21 +367,31 @@ export async function tagNode(ctx: AppContext, actor: Actor, nodeId: string, nam
  * Expects the aliases e/s/d (edge, source, target) and f/n (field, node), all live.
  */
 const NOTE_QUIET_EDGES = ['about_topic', 'tagged_with', 'in_domain', 'has_supertag'];
+/**
+ * A node whose parent is in the trash (a done to-do of a deleted note, an attachment or recording
+ * that was kept) has nothing left to review either: its suggestions leave the queue with the parent.
+ */
+const ofDeleted = (alias: 's' | 'd' | 'n') =>
+  sql<boolean>`exists (select 1 from edge pe join node pn on pn.id = pe.dst and pn.deleted_at is not null
+    where pe.src = ${sql.ref(`${alias}.id`)} and pe.kind in ('due_for', 'attachment_of', 'transcript_of'))`;
 export const reviewEdgeWhere = sql<boolean>`e.review = 'unreviewed' and e.origin in ('model', 'heuristic')
-  and (not (s.type = 'note' or (s.type = 'task' and s.source = 'note')) or e.kind <> all(${NOTE_QUIET_EDGES}::text[]))`;
-export const reviewFieldWhere = sql<boolean>`f.review = 'unreviewed' and (n.type <> 'note' or f.value_num is not null or f.value_date is not null)`;
+  and (not (s.type = 'note' or (s.type = 'task' and s.source = 'note')) or e.kind <> all(${NOTE_QUIET_EDGES}::text[]))
+  and not ${ofDeleted('s')} and not ${ofDeleted('d')}`;
+export const reviewFieldWhere = sql<boolean>`f.review = 'unreviewed' and (n.type <> 'note' or f.value_num is not null or f.value_date is not null)
+  and not ${ofDeleted('n')}`;
 
-/** Number of decisions waiting in the Prüfen queue (the badge). */
-export async function reviewCounts(tx: Tx): Promise<{ edges: number; fields: number; actions: number }> {
+/** Number of decisions waiting in the Prüfen queue (the badge); action items only with the `meetings` feature. */
+export async function reviewCounts(tx: Tx, withActions = true): Promise<{ edges: number; fields: number; actions: number }> {
   const r = await sql<{ edges: number; fields: number; actions: number }>`
     select (select count(*)::int from edge e join node s on s.id = e.src and s.deleted_at is null join node d on d.id = e.dst and d.deleted_at is null
               where ${reviewEdgeWhere}) as edges,
            (select count(*)::int from node_field f join node n on n.id = f.node_id and n.deleted_at is null where ${reviewFieldWhere}) as fields,
-           (select count(*)::int from action_item a where ${reviewActionWhere}) as actions`.execute(tx);
+           (select count(*)::int from action_item a where ${reviewActionWhere} and ${withActions}) as actions`.execute(tx);
   return r.rows[0]!;
 }
 
 export async function reviewQueue(ctx: AppContext, actor: Actor, limit = 50) {
+  const withActions = await can(ctx, actor, 'meetings');
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const edges = await sql<{
       id: string; kind: string; origin: string; confidence: number; created_at: Date;
@@ -403,7 +417,7 @@ export async function reviewQueue(ctx: AppContext, actor: Actor, limit = 50) {
       where ${reviewFieldWhere}
       order by f.confidence asc, f.created_at desc
       limit ${limit}`.execute(tx);
-    return { edges: edges.rows, fields: fields.rows, actions: await actionSuggestions(tx, { limit }), counts: await reviewCounts(tx) };
+    return { edges: edges.rows, fields: fields.rows, actions: withActions ? await actionSuggestions(tx, { limit }) : [], counts: await reviewCounts(tx, withActions) };
   });
 }
 

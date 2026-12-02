@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { withTenant } from '../db/db.js';
-import { CASE_MEMBER_TYPES } from './cases.js';
+import { CASE_MEMBER_TYPES, caseMemberSql } from './cases.js';
 import { search } from './search.js';
 
 /**
@@ -36,7 +36,8 @@ export async function suggestForTitle(ctx: AppContext, actor: Actor, title: stri
   const q = title.trim();
   if (q.length < 2) return [];
   const r = await search(ctx, actor, { q, limit, types: CASE_MEMBER_TYPES });
-  return r.hits.map((h) => ({
+  // A security-blocked file is never offered as a member (its status stays 'quarantined').
+  return r.hits.filter((h) => h.node.status !== 'quarantined').map((h) => ({
     id: h.node.id,
     type: h.node.type,
     title: h.node.title,
@@ -75,7 +76,7 @@ export async function suggestForCase(ctx: AppContext, actor: Actor, caseId: stri
         left join parties pa on pa.id = pe.dst
         left join edge te on te.src = n.id and te.kind = 'about_topic' and te.review <> 'rejected'
         left join topics tp on tp.id = te.dst
-        where n.deleted_at is null and n.type = any(${CASE_MEMBER_TYPES}::text[]) and n.mail_class is distinct from 'spam'
+        where ${caseMemberSql('n')}
           and coalesce((n.props->>'bulk')::boolean, false) = false
           and n.id not in (select id from members)
           and not exists (select 1 from edge x where x.src = n.id and x.dst = ${caseId} and x.kind = 'in_case')
@@ -141,7 +142,7 @@ export async function caseCandidates(ctx: AppContext, actor: Actor, limit = 8): 
       join node o on o.id = se.dst and o.type = 'org' and o.deleted_at is null
       join edge te on te.src = n.id and te.kind = 'about_topic' and te.review <> 'rejected'
       join node t on t.id = te.dst and t.type = 'topic'
-      where n.deleted_at is null and n.type = any(${CASE_MEMBER_TYPES}::text[]) and n.mail_class is distinct from 'spam'
+      where ${caseMemberSql('n')}
         and coalesce((n.props->>'bulk')::boolean, false) = false
         and not exists (select 1 from edge c where c.src = n.id and c.kind = 'in_case' and c.review <> 'rejected')
       order by o.id, t.id, n.occurred_at nulls last`.execute(tx);

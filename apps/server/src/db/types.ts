@@ -66,6 +66,8 @@ export interface AppUserTable {
   last_login_at: Timestamp | null;
   locale: string | null;
   timezone: string | null;
+  /** Follow the browser's zone (migration 0025). */
+  timezone_auto: Generated<boolean>;
   dashboard: JsonNullable;
   onboarded_at: Timestamp | null;
   onboarding_step: string | null;
@@ -306,6 +308,8 @@ export interface AccountTable {
   last_sync_at: Timestamp | null;
   last_error: string | null;
   created_at: DefaultTimestamp;
+  /** null = tenant-shared account (migration 0023). */
+  owner_id: string | null;
 }
 
 export interface UtteranceTable {

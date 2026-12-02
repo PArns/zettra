@@ -21,6 +21,14 @@ export const CASE_EDGES = ['reply_to', 'attachment_of', 'related', 'invoice_for'
 const STRONG_EDGES = new Set(['related', 'invoice_for', 'follows_up', 'part_of']);
 export const CASE_MEMBER_TYPES = ['document', 'email', 'note', 'event', 'transcript'];
 const MAX_COMPONENT = 300;
+
+/**
+ * A node that can be part of a case: live content that is neither spam nor a security-blocked
+ * (quarantined) file. One definition for assembly, naming, rebuild and the suggestions.
+ */
+export const caseMemberSql = (alias: string) =>
+  sql<boolean>`${sql.ref(`${alias}.deleted_at`)} is null and ${sql.ref(`${alias}.type`)} = any(${CASE_MEMBER_TYPES}::text[])
+    and ${sql.ref(`${alias}.mail_class`)} is distinct from 'spam' and ${sql.ref(`${alias}.security`)} is distinct from 'quarantined'`;
 const REFERENCE_KEYS = ['contract_no', 'policy_no', 'file_ref', 'customer_no', 'claim_no'];
 
 export type CaseStatus = 'open' | 'waiting' | 'closed';
@@ -45,8 +53,8 @@ async function component(tx: Tx, seed: string): Promise<{ members: Set<string>; 
     const rows = await sql<{ a: string; b: string; kind: string; origin: string }>`
       select e.src as a, e.dst as b, e.kind, e.origin
       from edge e
-      join node s on s.id = e.src and s.deleted_at is null and s.type = any(${CASE_MEMBER_TYPES}::text[]) and s.mail_class is distinct from 'spam'
-      join node d on d.id = e.dst and d.deleted_at is null and d.type = any(${CASE_MEMBER_TYPES}::text[]) and d.mail_class is distinct from 'spam'
+      join node s on s.id = e.src and ${caseMemberSql('s')}
+      join node d on d.id = e.dst and ${caseMemberSql('d')}
       where e.kind = any(${[...CASE_EDGES]}::text[]) and e.review <> 'rejected'
         and (e.src = any(${frontier}::uuid[]) or e.dst = any(${frontier}::uuid[]))`.execute(tx);
     const next: string[] = [];
@@ -88,8 +96,8 @@ async function caseTitle(tx: Tx, members: string[]): Promise<string> {
   if (org && topic) return `${org} · ${topic}`;
   const first = (
     await sql<{ title: string | null; type: string }>`
-      select title, type from node where id = any(${members}::uuid[]) and title is not null
-      order by (type = 'email') desc, occurred_at asc nulls last limit 1`.execute(tx)
+      select n.title, n.type from node n where n.id = any(${members}::uuid[]) and n.title is not null and ${caseMemberSql('n')}
+      order by (n.type = 'email') desc, n.occurred_at asc nulls last limit 1`.execute(tx)
   ).rows[0];
   const subject = (first?.title ?? '').replace(/^\s*((re|aw|wg|fw|fwd|antw)\s*:\s*)+/i, '').trim();
   if (org && subject) return `${org} · ${subject}`;
@@ -101,8 +109,8 @@ async function caseTitle(tx: Tx, members: string[]): Promise<string> {
  * dissolves machine cases; never touches user decisions. Idempotent.
  */
 export async function assignCases(tx: Tx, actor: Actor, nodeId: string): Promise<string | undefined> {
-  const node = await tx.selectFrom('node').select(['type', 'mail_class']).where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst();
-  if (!node || !CASE_MEMBER_TYPES.includes(node.type) || node.mail_class === 'spam') return undefined;
+  const node = await tx.selectFrom('node').select(['type', 'mail_class', 'security']).where('id', '=', nodeId).where('deleted_at', 'is', null).executeTakeFirst();
+  if (!node || !CASE_MEMBER_TYPES.includes(node.type) || node.mail_class === 'spam' || node.security === 'quarantined') return undefined;
   const { members, strong } = await component(tx, nodeId);
   const ids = [...members];
   const qualifies = ids.length >= 3 || (ids.length === 2 && strong);
@@ -192,6 +200,18 @@ export async function assignCases(tx: Tx, actor: Actor, nodeId: string): Promise
   return caseId;
 }
 
+/**
+ * A file that turned out to be blocked leaves its machine cases; what is left of each case is
+ * re-evaluated (it dissolves when too small, else its title is recomputed without the file).
+ */
+export async function leaveCases(tx: Tx, actor: Actor, nodeId: string): Promise<void> {
+  const left = await tx.deleteFrom('edge').where('src', '=', nodeId).where('kind', '=', 'in_case').where('origin', '<>', 'user').where('review', '=', 'unreviewed').returning('dst').execute();
+  for (const { dst } of left) {
+    const rest = await tx.selectFrom('edge').select('src').where('dst', '=', dst).where('kind', '=', 'in_case').where('review', '<>', 'rejected').executeTakeFirst();
+    if (rest) await assignCases(tx, actor, rest.src);
+  }
+}
+
 /** Recomputes a case's cached facts (dates, member count) and its machine title. */
 export async function refreshCase(tx: Tx, caseId: string): Promise<void> {
   const c = await tx.selectFrom('node').select(['props']).where('id', '=', caseId).executeTakeFirst();
@@ -200,7 +220,7 @@ export async function refreshCase(tx: Tx, caseId: string): Promise<void> {
   const stats = (
     await sql<{ n: number; first: Date | null; last: Date | null; ids: string[] }>`
       select count(*)::int as n, min(m.occurred_at) as first, max(m.occurred_at) as last, array_agg(m.id) as ids
-      from edge e join node m on m.id = e.src and m.deleted_at is null
+      from edge e join node m on m.id = e.src and ${caseMemberSql('m')}
       where e.dst = ${caseId} and e.kind = 'in_case' and e.review <> 'rejected'`.execute(tx)
   ).rows[0]!;
   const title = props.titleSource === 'user' || !stats.ids?.length ? undefined : await caseTitle(tx, stats.ids);
@@ -222,7 +242,7 @@ export async function rebuildCases(ctx: AppContext, actor: Actor): Promise<numbe
     (
       await sql<{ id: string }>`
         select n.id from node n
-        where n.deleted_at is null and n.type = any(${CASE_MEMBER_TYPES}::text[]) and n.mail_class is distinct from 'spam'
+        where ${caseMemberSql('n')}
           and not exists (select 1 from edge e where e.src = n.id and e.kind = 'in_case')
           and exists (select 1 from edge e where (e.src = n.id or e.dst = n.id) and e.kind = any(${[...CASE_EDGES]}::text[]) and e.review <> 'rejected')
         order by n.created_at`.execute(tx)

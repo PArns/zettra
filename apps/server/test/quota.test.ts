@@ -4,7 +4,7 @@
  */
 import { deflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createApi } from '../src/api/app.js';
+import { createApi, featureFor } from '../src/api/app.js';
 import { createTenant } from '../src/bootstrap.js';
 import type { Actor, AppContext } from '../src/context.js';
 import { newId, withTenant } from '../src/db/db.js';
@@ -205,6 +205,45 @@ describe('limits', () => {
   });
 });
 
+describe('folder inbox over the limit', () => {
+  it('a file that does not fit waits with back-off and shows as a warning; it is ingested once there is room', async () => {
+    const { mkdtemp, writeFile, utimes, readdir } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { startFolderWatcher } = await import('../src/worker.js');
+    const { actor: a, groupId } = await person({ maxDocs: 0 });
+    const dir = await mkdtemp(join(tmpdir(), 'zettra-inbox-'));
+    const file = join(dir, 'scan.txt');
+    await writeFile(file, 'Gescannter Brief vom Finanzamt');
+    await utimes(file, new Date(Date.now() - 10_000), new Date(Date.now() - 10_000)); // settled
+    const status = async () => ((await ctx.db.selectFrom('tenant').select('settings').where('id', '=', a.tenantId).executeTakeFirstOrThrow()).settings as { folderWatch?: unknown }).folderWatch;
+    const until = async (ok: () => Promise<boolean>) => {
+      for (let i = 0; i < 100 && !(await ok()); i++) await new Promise((r) => setTimeout(r, 30));
+    };
+    const warn = console.warn;
+    const lines: string[] = [];
+    console.warn = (...m: unknown[]) => void lines.push(m.join(' '));
+    const stop = startFolderWatcher(ctx, a, dir, 20);
+    try {
+      await until(async () => JSON.stringify(await status()) === JSON.stringify({ blocked: 'docs', waiting: 1, failing: 0 }));
+      expect(await status()).toEqual({ blocked: 'docs', waiting: 1, failing: 0 });
+      await new Promise((r) => setTimeout(r, 200)); // several ticks: backed off, logged once
+      expect(lines.filter((l) => l.includes('scan.txt'))).toHaveLength(1);
+      expect(await readdir(dir)).toContain('scan.txt');
+      const res = await createApi(ctx, a).request('/api/folder-watch');
+      expect(await res.json()).toMatchObject({ blocked: 'docs', waiting: 1 });
+
+      await saveGroup(ctx, a.tenantId, { name: `room-${newId().slice(-6)}`, maxBytes: null, maxDocs: null, features: [...FEATURES] }, groupId);
+      await until(async () => !(await readdir(dir)).includes('scan.txt'));
+      await until(async () => (await status() as { blocked: unknown }).blocked === null);
+      expect(await status()).toEqual({ blocked: null, waiting: 0, failing: 0 });
+    } finally {
+      stop();
+      console.warn = warn;
+    }
+  });
+});
+
 describe('features', () => {
   it('a disabled feature answers 403 feature_disabled and is missing from /api/account/me', async () => {
     const { actor: a } = await person({}, FEATURES.filter((f) => f !== 'cases' && f !== 'memory'));
@@ -217,6 +256,16 @@ describe('features', () => {
     const me = (await (await api.request('/api/account/me')).json()) as { features: string[] };
     expect(me.features).not.toContain('cases');
     expect(me.features).toContain('ask');
+  });
+
+  it('meeting action items (review route, Prüfen queue) belong to the meetings feature', async () => {
+    expect(featureFor(`/api/action-items/${newId()}/review`)).toBe('meetings');
+    const { actor: a } = await person({}, FEATURES.filter((f) => f !== 'meetings'));
+    const api = createApi(ctx, a);
+    const res = await api.request(`/api/action-items/${newId()}/review`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ accept: false }) });
+    expect(res.status).toBe(403);
+    const q = (await (await api.request('/api/review')).json()) as { actions: unknown[]; counts: { actions: number } };
+    expect([q.actions, q.counts.actions]).toEqual([[], 0]);
   });
 });
 

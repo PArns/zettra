@@ -81,7 +81,7 @@ export async function securityStep(
       .execute();
     // A user's explicit release is never overwritten by a later run (invariant 5).
     const keepRelease = node.security === 'released';
-    const summary = { verdict, flags: assessment.flags, reasons, av: { status: av.status, ...(av.signature ? { signature: av.signature } : {}) }, scannedAt: new Date().toISOString() };
+    const summary = { verdict, flags: assessment.flags, reasons, av: { status: av.status, ...(av.signature ? { signature: av.signature } : {}), ...(av.engine ? { engine: av.engine } : {}), ...(av.version ? { version: av.version } : {}) }, scannedAt: new Date().toISOString() };
     await tx
       .updateTable('node')
       .set({

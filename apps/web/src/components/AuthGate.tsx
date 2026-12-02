@@ -11,6 +11,8 @@ import { browserLocale, intlLocale, useI18n, useT } from '../i18n';
 import { openSetupAssistant } from './onboarding/SetupAssistant';
 import { reopenMode } from './onboarding/steps';
 import { ReminderFields } from './ReminderFields';
+import { TimeZoneField } from './TimeZoneField';
+import { browserZone } from '../lib/timezone';
 import { Ambient, Brand, LanguageSwitch, Portal, Track, useDialog, useToast } from './ui';
 
 /**
@@ -34,11 +36,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   // "bis Freitag" counts in the person's zone: tell the server once where the browser is.
   const signedIn = !!status.data?.user;
+  // "Automatisch": follow the browser wherever it is; a zone the person fixed stays.
   const zone = status.data?.user?.timezone;
+  const autoZone = status.data?.user?.timezoneAuto !== false;
   useEffect(() => {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (signedIn && !zone && tz) void api.updateProfile({ timezone: tz }).catch(() => undefined);
-  }, [signedIn, zone]);
+    const tz = browserZone();
+    if (signedIn && autoZone && tz && tz !== zone) void api.updateProfile({ timezone: tz }).catch(() => undefined);
+  }, [signedIn, zone, autoZone]);
 
   useEffect(() => {
     const onUnauthorized = () => void qc.invalidateQueries({ queryKey: ['auth'] });
@@ -489,7 +493,7 @@ function AccountDialog({ user, onClose }: { user: NonNullable<AuthStatus['user']
     setCurrent('');
     setNext('');
   }, 'password');
-  const saveProfile = async (patch: { displayName?: string; locale?: 'de' | 'en' | null }) => {
+  const saveProfile = async (patch: { displayName?: string; locale?: 'de' | 'en' | null; timezone?: string; timezoneAuto?: boolean }) => {
     try {
       await api.updateProfile(patch);
       toast(t('auth.profileSaved'));
@@ -551,6 +555,22 @@ function AccountDialog({ user, onClose }: { user: NonNullable<AuthStatus['user']
                     English
                   </button>
                 </Track>
+              </div>
+            </div>
+            <div className="acct-row">
+              <label className="acct-label" htmlFor="acct-tz">
+                {t('auth.timezone')}
+              </label>
+              <div className="acct-control acct-stack">
+                <TimeZoneField
+                  id="acct-tz"
+                  label={t('auth.timezone')}
+                  value={user.timezone ?? null}
+                  auto={user.timezoneAuto !== false}
+                  autoLabel={`${t('auth.timezoneAuto')}${browserZone() ? ` · ${browserZone()}` : ''}`}
+                  onChange={(z) => void saveProfile(z === 'auto' ? { timezoneAuto: true, ...(browserZone() ? { timezone: browserZone()! } : {}) } : { timezone: z, timezoneAuto: false })}
+                />
+                <span className="faint acct-hint">{t('auth.timezoneHint')}</span>
               </div>
             </div>
             <div className="acct-row">

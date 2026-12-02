@@ -30,7 +30,7 @@ export function LageChips({ a, d }: { a: Attention | undefined; d: Dashboard | u
   const system = !admin
     ? null
     : quarantined
-      ? { to: '/inbox', label: t('dash.lage.blocked', { count: quarantined }), icon: ShieldAlert }
+      ? { to: '/quarantine', label: t('dash.lage.blocked', { count: quarantined }), icon: ShieldAlert }
       : offline
         ? { to: '/admin', label: t('dash.lage.systemOffline'), icon: Cpu }
         : failed
