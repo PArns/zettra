@@ -332,5 +332,16 @@ pnpm bench -- 20000
 
 `pnpm test` needs a reachable Postgres (`TEST_DATABASE_URL`, default
 `postgres://postgres@localhost:5432/postgres`); each test file creates its own database.
+
+Two opt-in tests run against real servers (skipped otherwise):
+
+```bash
+# Mail sync against a real IMAP server: starts a GreenMail container on a free port (needs
+# Docker), syncs mails with an attachment as the account owner, hits a document limit, resumes.
+IMAP_LIVE_TEST=1 pnpm -C apps/server exec vitest run test/imap-live.test.ts
+# Virus scan against a real clamd (e.g. a port forwarded to the stack's clamav container).
+CLAMAV_TEST_HOST=127.0.0.1:3310 pnpm -C apps/server exec vitest run test/clamav-live.test.ts
+```
+
 `pnpm bench` seeds a synthetic graph into its own tenant and checks the latency budgets of
 design doc §7.5 (add `--vectors` for the HNSW path).
