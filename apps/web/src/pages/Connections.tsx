@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, Check, Mail, Plug, Plus, RefreshCw, Trash, X } from 'lucide-react';
+import { CalendarDays, Check, FolderInput, Mail, Plug, Plus, RefreshCw, Trash, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, type Account, type ConnectionTest, type DomainMode } from '../api';
 import { domainStyle, useDomain } from '../components/domain';
@@ -364,6 +364,35 @@ export function GoogleConnect() {
   );
 }
 
+/** The watched folder inbox, shown only while files wait (quota) or fail — like a connector's warning. */
+function FolderWatch() {
+  const t = useT();
+  const q = useQuery({ queryKey: ['folder-watch'], queryFn: api.folderWatch, refetchInterval: 30_000 });
+  const s = q.data;
+  if (!s?.enabled || (!s.blocked && !s.failing)) return null;
+  return (
+    <div className="conn-card panel" style={{ marginTop: 16 }}>
+      <div className="conn-head">
+        <span className="conn-ico">
+          <FolderInput />
+        </span>
+        <div className="who" style={{ minWidth: 0 }}>
+          <b>{t('connections.folder.title')}</b>
+          <div className="faint conn-sub">{t('connections.folder.subtitle')}</div>
+        </div>
+      </div>
+      <div className="conn-status">
+        {s.blocked && (
+          <span className="status block quota-warn" title={t('connections.folder.hint')}>
+            {t(s.blocked === 'bytes' ? 'connections.folder.blocked.bytes' : 'connections.folder.blocked.docs', { count: s.waiting })}
+          </span>
+        )}
+        {s.failing > 0 && <span className="status failed block">{t('connections.folder.failing', { count: s.failing })}</span>}
+      </div>
+    </div>
+  );
+}
+
 export function Connections() {
   const t = useT();
   const accounts = useQuery({
@@ -381,6 +410,7 @@ export function Connections() {
       {googleResult === 'connected' && <div className="notice" style={{ margin: '8px 0 14px' }}>{t('connections.googleConnected')}</div>}
       {googleResult === 'error' && <div className="error-box" style={{ margin: '8px 0 14px' }}>{t('connections.googleError', { message: params.get('message') ?? '' })}</div>}
       <GoogleConnect />
+      <FolderWatch />
       {!adding && (
         <button className="btn primary" style={{ margin: '16px 0 20px' }} onClick={() => setAdding(true)}>
           <Plus /> {t('connections.connect')}

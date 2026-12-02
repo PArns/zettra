@@ -753,6 +753,13 @@ export const de = {
     },
   },
   connections: {
+    folder: {
+      title: 'Ordner-Eingang',
+      subtitle: 'Dateien aus dem überwachten Ordner (Scanner, Sync-Ordner)',
+      blocked: { bytes: 'Speicher voll – {count} Datei(en) warten im Ordner, bis wieder Platz ist', docs: 'Dokumentlimit erreicht – {count} Datei(en) warten im Ordner, bis wieder Platz ist' },
+      failing: '{count} Datei(en) ließen sich nicht einlesen – Zettra versucht es in größeren Abständen erneut',
+      hint: 'Nichts geht verloren: Die Dateien bleiben im Ordner und werden eingelesen, sobald es geht.',
+    },
     domainOptional: 'Optional – ohne Bereich landet alles unter „Alle“.',
     title: 'Konten & Kalender',
     lead: 'Postfächer und Kalender, die Zia automatisch einliest. Jedes Konto kann einem oder mehreren Bereichen zugeordnet werden.',

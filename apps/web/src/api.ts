@@ -637,6 +637,7 @@ const dq = (domain?: string) => (domain && domain !== 'all' ? `domain=${encodeUR
 export const api = {
   accounts: () => request<Account[]>('/api/accounts'),
   createAccount: (input: Record<string, unknown>) => request<Account>('/api/accounts', { method: 'POST', ...jsonBody(input) }),
+  folderWatch: () => request<{ enabled: boolean; blocked: 'bytes' | 'docs' | null; waiting: number; failing: number }>('/api/folder-watch'),
   googleStatus: () => request<{ configured: boolean }>('/api/oauth/google/status'),
   googleStart: (input: { mail: boolean; calendar: boolean; domains?: string[]; domainMode?: DomainMode; name?: string }) =>
     request<{ url: string }>('/api/oauth/google/start', { method: 'POST', ...jsonBody(input) }),

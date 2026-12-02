@@ -488,6 +488,13 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({ letter });
   });
 
+  /** The watched folder inbox (INBOX_DIR): whether files wait for room or fail, for Verbindungen. */
+  app.get('/api/folder-watch', async (c) => {
+    const t = await ctx.db.selectFrom('tenant').select('settings').where('id', '=', actor.tenantId).executeTakeFirst();
+    const status = (t?.settings as { folderWatch?: object } | undefined)?.folderWatch ?? { blocked: null, waiting: 0, failing: 0 };
+    return c.json({ enabled: !!ctx.config.INBOX_DIR, ...status });
+  });
+
   // ---- Connections (admin): mail + calendar accounts ----------------------------------------
   app.get('/api/accounts', async (c) => c.json(await listAccounts(ctx, actor)));
   app.post('/api/accounts', async (c) => {

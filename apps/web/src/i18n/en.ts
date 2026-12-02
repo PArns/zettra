@@ -749,6 +749,13 @@ export const en: Messages = {
     },
   },
   connections: {
+    folder: {
+      title: 'Folder inbox',
+      subtitle: 'Files from the watched folder (scanner, synced folders)',
+      blocked: { bytes: 'Storage full – {count} file(s) wait in the folder until there is room', docs: 'Document limit reached – {count} file(s) wait in the folder until there is room' },
+      failing: '{count} file(s) could not be read – Zettra retries at growing intervals',
+      hint: 'Nothing is lost: the files stay in the folder and are read as soon as possible.',
+    },
     domainOptional: 'Optional – without a domain, everything lands under “All”.',
     title: 'Accounts & calendars',
     lead: 'Mailboxes and calendars that Zia reads automatically. Each account can be assigned to one or more domains.',
