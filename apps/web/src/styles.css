@@ -2961,7 +2961,7 @@ textarea.title-input { min-height: max(36px, 1.15em); }
    semantic colour (case status --st, review group type --tc). See docs/ui-design.md. */
 .panel, .glass, .case-card, .case-banner, .sec-banner, .summary-box, .sidebar,
 .palette, .onboarding, .modal, .confirm-dialog, .fab-sheet, .ed-drawer, .setup,
-.menu, .map-pop, .toast, .note-file {
+.menu, .map-pop, .toast, .note-file, .ed-embed, .ed-live-box, .ed-menu, .ed-table-bar, .ed-bubble {
   --glow-hue: var(--glow-color); --glow-at: 100% 0%; --glow-size: 440px 280px; --glow-a: var(--glow-card);
   background-image: radial-gradient(var(--glow-size) at var(--glow-at), color-mix(in oklab, var(--glow-hue) var(--glow-a), transparent), transparent), var(--grain);
 }
@@ -2969,7 +2969,7 @@ textarea.title-input { min-height: max(36px, 1.15em); }
 .palette, .onboarding, .modal, .confirm-dialog, .ed-drawer, .setup { --glow-at: 0% 0%; --glow-size: 620px 400px; --glow-a: var(--glow-dialog); }
 /* The "+" sheet lights up where it grows from. */
 .fab-sheet { --glow-at: 100% 100%; --glow-size: 420px 320px; --glow-a: var(--glow-dialog); }
-.menu, .map-pop, .toast, .note-file { --glow-at: 0% 0%; --glow-size: 260px 160px; --glow-a: var(--glow-pop); }
+.menu, .map-pop, .toast, .note-file, .ed-menu, .ed-table-bar, .ed-bubble { --glow-at: 0% 0%; --glow-size: 260px 160px; --glow-a: var(--glow-pop); }
 .case-card { --glow-hue: var(--st); }
 .review-group { --glow-hue: var(--tc, var(--glow-color)); }
 /* ===== end surface glow ================================================================== */

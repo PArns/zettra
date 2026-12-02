@@ -1,5 +1,5 @@
 import type { JSONContent } from '@tiptap/core';
-import { ApiError } from '../../api';
+import { ApiError, request, type SearchMeta, type TaskItem } from '../../api';
 import { currentLocale } from '../../i18n';
 
 /** Client for the page endpoints (design doc §16j). Kept apart from api.ts: a 409 carries data. */
@@ -56,4 +56,24 @@ export const pageApi = {
     call<{ version: number }>(`/api/nodes/${id}/page/restore`, { method: 'POST', body: JSON.stringify({ version, baseVersion }) }),
   createNote: (title?: string, doc?: JSONContent, attachments: string[] = []) =>
     call<{ nodeId: string }>('/api/notes', { method: 'POST', body: JSON.stringify({ ...(title ? { title } : {}), ...(doc ? { doc } : {}), ...(attachments.length ? { attachments } : {}) }) }),
+};
+
+/** The live card of an embedded node (`GET /api/nodes/:id/card`). */
+export interface NodeCard {
+  id: string;
+  type: string;
+  title: string | null;
+  status: string;
+  occurredAt: string | null;
+  excerpt: string | null;
+  done?: boolean;
+  meta: SearchMeta | null;
+}
+
+export type TaskScope = 'note' | 'linked' | 'all';
+
+export const blockApi = {
+  card: (id: string) => request<NodeCard>(`/api/nodes/${id}/card`),
+  /** Open tasks for the "Offene Aufgaben" block: this note's, also its links', or all. */
+  tasks: (nodeId: string, scope: TaskScope) => request<TaskItem[]>(scope === 'all' ? '/api/tasks' : `/api/tasks?for=${nodeId}&scope=${scope}`),
 };
