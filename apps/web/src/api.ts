@@ -1,5 +1,6 @@
 import { currentLocale } from './i18n';
 import type { ActionSuggestion, StrokePayload } from './lib/meeting';
+import type { Theme } from './lib/theme';
 /** Thin typed client for the Zettra REST API. */
 
 export interface NodeSummary {
@@ -460,6 +461,8 @@ export interface AuthStatus {
     timezone?: string | null;
     /** The zone follows the browser (default); false = fixed in the account dialog. */
     timezoneAuto?: boolean;
+    /** The saved look; null = never chosen (this browser's choice stays). */
+    theme?: Theme | null;
     /** Set once the person finished or put aside the setup assistant. */
     onboardedAt?: string | null;
     /** The assistant step to resume at. */
@@ -756,7 +759,7 @@ export const api = {
   setup: (input: { code: string; email: string; password: string; displayName?: string }) => request<{ ok: true }>('/api/auth/setup', { method: 'POST', ...jsonBody(input) }),
   login: (email: string, password: string) => request<{ ok: true }>('/api/auth/login', { method: 'POST', ...jsonBody({ email, password }) }),
   logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST', ...jsonBody({}) }),
-  updateProfile: (patch: { displayName?: string; locale?: 'de' | 'en' | null; timezone?: string; timezoneAuto?: boolean; onboardingStep?: string | null; onboarded?: boolean }) =>
+  updateProfile: (patch: { displayName?: string; locale?: 'de' | 'en' | null; timezone?: string; timezoneAuto?: boolean; theme?: Theme; onboardingStep?: string | null; onboarded?: boolean }) =>
     request<{ ok: true }>('/api/account/profile', { method: 'PATCH', ...jsonBody(patch) }),
   reminders: () => request<ReminderPrefs>('/api/account/reminders'),
   setReminders: (patch: Partial<ReminderPrefs>) => request<ReminderPrefs>('/api/account/reminders', { method: 'PUT', ...jsonBody(patch) }),

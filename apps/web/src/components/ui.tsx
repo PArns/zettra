@@ -19,6 +19,7 @@ import { Ellipsis } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useI18n, useT, LOCALES, type Locale } from '../i18n';
 import { statusLabel } from '../lib/format';
+import { setTheme, THEMES, useTheme, type Theme } from '../lib/theme';
 import { roveFocus } from '../lib/keys';
 import { isTopLayer, popLayer, pushLayer } from '../lib/layers';
 
@@ -197,6 +198,32 @@ export function Track({ className = '', children, ...rest }: HTMLAttributes<HTML
 
 function segments(el: HTMLElement): HTMLElement[] {
   return [...el.querySelectorAll<HTMLElement>(':scope > button:not([disabled]), :scope > a[href]')];
+}
+
+const THEME_LABEL = { dark: 'common.themeDark', light: 'common.themeLight', system: 'common.themeSystem' } as const;
+
+/** Dunkel · Hell · System; switches at once and remembers it in this browser. `onPick` also saves it to the account. */
+export function ThemeSwitch({ onPick }: { onPick?: (theme: Theme) => void }) {
+  const t = useT();
+  const { theme } = useTheme();
+  return (
+    <Track className="segmented" role="group" aria-label={t('common.theme')}>
+      {THEMES.map((x) => (
+        <button
+          key={x}
+          type="button"
+          className={x === theme ? 'on' : ''}
+          aria-pressed={x === theme}
+          onClick={() => {
+            setTheme(x);
+            onPick?.(x);
+          }}
+        >
+          {t(THEME_LABEL[x])}
+        </button>
+      ))}
+    </Track>
+  );
 }
 
 /** DE | EN segmented switch; the choice is persisted by the i18n provider. */

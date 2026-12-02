@@ -10,6 +10,7 @@ import {
   Link2,
   ListChecks,
   Mic,
+  Moon,
   Network,
   NotebookPen,
   Plug,
@@ -18,6 +19,8 @@ import {
   ShieldOff,
   Sparkles,
   StickyNote,
+  Sun,
+  SunMoon,
   Upload,
   UserRound,
   WandSparkles,
@@ -36,7 +39,7 @@ import { Thumb } from './Thumb';
 import { commandScore } from '../lib/keys';
 import { openQuick } from './Fab';
 import { openShortcuts } from './Hotkeys';
-import { openAccount } from './AuthGate';
+import { chooseTheme, openAccount } from './AuthGate';
 import { openSetupAssistant } from './onboarding/SetupAssistant';
 import { useFeature } from './useMe';
 
@@ -100,6 +103,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       hasMeetings && { key: 'meeting', label: t('palette.cmd.meeting'), icon: Mic, syn: ['aufnehmen', 'meeting', 'besprechung', 'record'], run: go('/meeting/new') },
       { key: 'shortcuts', label: t('palette.cmd.shortcuts'), icon: Keyboard, syn: ['tastenkurzel', 'shortcuts', 'hilfe', 'help', 'keys'], run: openShortcuts, kbd: '?' },
       { key: 'account', label: t('palette.cmd.account'), icon: UserRound, syn: ['konto', 'profil', 'account', 'passwort', 'password', 'sprache'], run: () => void openAccount() },
+      { key: 'themeDark', label: t('palette.cmd.themeDark'), icon: Moon, syn: ['dunkel', 'dark', 'design', 'darstellung', 'theme', 'nacht'], run: () => chooseTheme('dark') },
+      { key: 'themeLight', label: t('palette.cmd.themeLight'), icon: Sun, syn: ['hell', 'light', 'design', 'darstellung', 'theme'], run: () => chooseTheme('light') },
+      { key: 'themeSystem', label: t('palette.cmd.themeSystem'), icon: SunMoon, syn: ['system', 'automatisch', 'design', 'darstellung', 'theme'], run: () => chooseTheme('system') },
       { key: 'setup', label: t('palette.cmd.setup'), icon: WandSparkles, syn: ['einrichtung', 'setup', 'assistent'], run: openSetupAssistant },
       { key: 'p-start', label: t('nav.zia'), icon: Sparkles, syn: ['start', 'zia', 'home', 'dashboard'], run: go('/'), page: true },
       { key: 'p-inbox', label: t('nav.inbox'), icon: Inbox, syn: ['inbox', 'briefkasten', 'posteingang'], run: go('/inbox'), page: true },

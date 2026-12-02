@@ -53,6 +53,14 @@ describe('setup assistant', () => {
     expect(await tz()).toMatchObject({ timezone: 'Europe/Berlin', timezoneAuto: true });
   });
 
+  it('the theme is saved with the account (null until chosen)', async () => {
+    const theme = async () => ((await (await api().request('/api/auth/status', { headers: { cookie: owner } })).json()) as { user: { theme: string | null } }).user.theme;
+    expect(await theme()).toBeNull();
+    expect((await api().request('/api/account/profile', send('PATCH', { theme: 'light' }, owner))).status).toBe(200);
+    expect(await theme()).toBe('light');
+    expect((await api().request('/api/account/profile', send('PATCH', { theme: 'sepia' }, owner))).status).toBe(400);
+  });
+
   it('everyone sees the AI status; only a super admin changes the policy or loads demo data', async () => {
     // The person who set up the instance operates it; take that away to see a plain owner.
     await setSuperadmin(ctx, 'ana@example.org', false);

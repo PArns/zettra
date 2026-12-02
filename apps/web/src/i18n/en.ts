@@ -91,6 +91,10 @@ export const en: Messages = {
     ok: 'OK',
     error: 'Error: {message}',
     language: 'Language',
+    theme: 'Appearance',
+    themeDark: 'Dark',
+    themeLight: 'Light',
+    themeSystem: 'System',
     quote: '“{text}”',
   },
   brand: {
@@ -347,6 +351,9 @@ export const en: Messages = {
       shortcuts: 'Keyboard shortcuts',
       setup: 'Setup assistant',
       account: 'Account & profile',
+      themeDark: 'Appearance: dark',
+      themeLight: 'Appearance: light',
+      themeSystem: 'Appearance: like the system',
     },
   },
   zia: {

@@ -13,7 +13,14 @@ import { reopenMode } from './onboarding/steps';
 import { ReminderFields } from './ReminderFields';
 import { TimeZoneField } from './TimeZoneField';
 import { browserZone } from '../lib/timezone';
-import { Ambient, Brand, LanguageSwitch, Portal, Track, useDialog, useToast } from './ui';
+import { Ambient, Brand, LanguageSwitch, Portal, ThemeSwitch, Track, useDialog, useToast } from './ui';
+import { currentTheme, setTheme, type Theme } from '../lib/theme';
+
+/** Switches the theme and saves it with the account (without login the server says 404: ignored). */
+export function chooseTheme(theme: Theme) {
+  setTheme(theme);
+  void api.updateProfile({ theme }).catch(() => undefined);
+}
 
 /**
  * Shows first-run setup or the sign-in screen until there is a session; renders the app after.
@@ -33,6 +40,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (saved && saved !== locale) setLocale(saved);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved]);
+
+  // This browser's theme paints first; the account's saved one takes over once signed in.
+  const savedTheme = status.data?.user?.theme;
+  useEffect(() => {
+    if (savedTheme && savedTheme !== currentTheme()) setTheme(savedTheme);
+  }, [savedTheme]);
 
   // "bis Freitag" counts in the person's zone: tell the server once where the browser is.
   const signedIn = !!status.data?.user;
@@ -506,7 +519,7 @@ function AccountDialog({ user, onClose }: { user: NonNullable<AuthStatus['user']
     setCurrent('');
     setNext('');
   }, 'password');
-  const saveProfile = async (patch: { displayName?: string; locale?: 'de' | 'en' | null; timezone?: string; timezoneAuto?: boolean }) => {
+  const saveProfile = async (patch: { displayName?: string; locale?: 'de' | 'en' | null; timezone?: string; timezoneAuto?: boolean; theme?: Theme }) => {
     try {
       await api.updateProfile(patch);
       toast(t('auth.profileSaved'));
@@ -568,6 +581,12 @@ function AccountDialog({ user, onClose }: { user: NonNullable<AuthStatus['user']
                     English
                   </button>
                 </Track>
+              </div>
+            </div>
+            <div className="acct-row">
+              <span className="acct-label">{t('common.theme')}</span>
+              <div className="acct-control">
+                <ThemeSwitch onPick={(theme) => void saveProfile({ theme })} />
               </div>
             </div>
             <div className="acct-row">

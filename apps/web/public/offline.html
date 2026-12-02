@@ -3,13 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#eef6fb" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0b1424" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#0b1424" />
     <title>Offline – Zettra</title>
-    <!-- Served by the service worker when the server cannot be reached: self-contained, no requests. -->
+    <!-- Served by the service worker when the server cannot be reached: self-contained, no requests.
+         Always dark (the app's default theme): without a script it cannot read the person's choice. -->
     <style>
-      :root { color-scheme: light dark; --bg: oklch(0.972 0.01 235); --ink: oklch(0.24 0.035 252); --ink-2: oklch(0.42 0.03 250); --blue: oklch(0.56 0.19 256); --card: oklch(1 0 0 / 0.7); }
-      @media (prefers-color-scheme: dark) { :root { --bg: oklch(0.15 0.022 255); --ink: oklch(0.96 0.008 230); --ink-2: oklch(0.78 0.02 235); --blue: oklch(0.66 0.16 252); --card: oklch(0.22 0.03 255 / 0.7); } }
+      :root { color-scheme: dark; --bg: oklch(0.15 0.022 255); --ink: oklch(0.96 0.008 230); --ink-2: oklch(0.78 0.02 235); --blue: oklch(0.66 0.16 252); --card: oklch(0.22 0.03 255 / 0.7); }
       body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: max(24px, env(safe-area-inset-top)) 24px; box-sizing: border-box; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif; }
       main { max-width: 420px; text-align: center; padding: 32px 28px; border-radius: 24px; background: var(--card); box-shadow: 0 0 0 1px oklch(0.5 0.05 250 / 0.12), 0 24px 60px -30px oklch(0.3 0.1 250 / 0.5); }
       svg { width: 56px; height: 56px; }

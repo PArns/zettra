@@ -264,7 +264,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({
       authEnabled: authOn,
       setupRequired: authOn ? await setupRequired(ctx) : false,
-      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin, locale: user.locale, timezone: user.timezone, timezoneAuto: user.timezoneAuto, onboardedAt: user.onboardedAt, onboardingStep: user.onboardingStep } : null,
+      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin, locale: user.locale, timezone: user.timezone, timezoneAuto: user.timezoneAuto, theme: user.theme, onboardedAt: user.onboardedAt, onboardingStep: user.onboardingStep } : null,
     });
   });
 
@@ -311,6 +311,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
         locale: z.enum(['de', 'en']).nullable().optional(),
         timezone: z.string().max(64).refine(validTimeZone, 'unknown time zone').optional(),
         timezoneAuto: z.boolean().optional(),
+        theme: z.enum(['dark', 'light', 'system']).optional(),
         onboardingStep: z.string().regex(/^[a-z]{2,20}$/).nullable().optional(),
         onboarded: z.boolean().optional(),
       }),
@@ -321,6 +322,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
       ...(input.locale !== undefined ? { locale: input.locale } : {}),
       ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
       ...(input.timezoneAuto !== undefined ? { timezoneAuto: input.timezoneAuto } : {}),
+      ...(input.theme !== undefined ? { theme: input.theme } : {}),
       ...(input.onboardingStep !== undefined ? { onboardingStep: input.onboardingStep } : {}),
       ...(input.onboarded !== undefined ? { onboarded: input.onboarded } : {}),
     });
