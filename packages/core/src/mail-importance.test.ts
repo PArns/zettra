@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareImportantMails, mailImportance, type MailSignals } from './mail-importance.js';
+import { compareImportantMails, mailImportance, relativeDeadline, type MailSignals } from './mail-importance.js';
 
 const plain: MailSignals = { dueInDays: null, hasAmount: false, openTasks: 0, inCase: false, knownSender: false, ageHours: 48 };
 
@@ -36,5 +36,16 @@ describe('mail importance', () => {
       { id: 'unread-high', unread: true, score: 5, date: '2026-11-20' },
     ];
     expect(rows.sort(compareImportantMails).map((r) => r.id)).toEqual(['unread-high', 'unread-low-new', 'unread-low-old', 'read-high']);
+  });
+
+  it('reads relative deadlines against the day the mail was sent', () => {
+    const monday = new Date(2026, 10, 30, 22, 24); // Mon 30.11.2026
+    const ymd = (d: Date | null) => d && `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+    expect(ymd(relativeDeadline('Bitte gib mir bis Freitag Rückmeldung.', monday))).toBe('2026-12-4');
+    expect(ymd(relativeDeadline('Angebot – bitte bis spätestens Montag prüfen', monday))).toBe('2026-11-30');
+    expect(ymd(relativeDeadline('Please reply by Wednesday', monday))).toBe('2026-12-2');
+    expect(ymd(relativeDeadline('bis morgen', monday))).toBe('2026-12-1');
+    expect(relativeDeadline('bis bald, Jana', monday)).toBeNull();
+    expect(relativeDeadline('Schönes Wochenende', monday)).toBeNull();
   });
 });

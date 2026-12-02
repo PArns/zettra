@@ -179,6 +179,8 @@ export interface TaskItem {
   docTitle: string | null;
   confidence: number;
   canPay: boolean;
+  /** Gross amount of the document the task is for (older servers omit it). */
+  amount?: number | null;
 }
 
 export interface LinkSuggestion {

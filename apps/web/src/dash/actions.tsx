@@ -20,8 +20,11 @@ export interface ActionNode {
 }
 
 interface DashActions {
-  /** Opens the side panel (preview) for a node instead of navigating away. */
-  peek: (node: ActionNode) => void;
+  /**
+   * Opens the side panel (preview) for a node instead of navigating away. `list` is the card's
+   * rows, so j/k (↑/↓) in the panel step to the previous/next one.
+   */
+  peek: (node: ActionNode, list?: ActionNode[]) => void;
   createTask: (node: ActionNode) => void;
   assignCase: (node: ActionNode) => void;
   eventNote: (node: ActionNode) => void;
@@ -44,7 +47,7 @@ export function DashActionsProvider({ children }: { children: ReactNode }) {
   const toast = useToast();
   const t = useT();
   const { domain } = useDomain();
-  const [peeked, setPeeked] = useState<ActionNode | null>(null);
+  const [peeked, setPeeked] = useState<{ node: ActionNode; list: ActionNode[] } | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const state = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: { seen?: boolean; done?: boolean } }) => api.setNodeState(id, patch),
@@ -60,7 +63,7 @@ export function DashActionsProvider({ children }: { children: ReactNode }) {
   });
   const value = useMemo<DashActions>(
     () => ({
-      peek: setPeeked,
+      peek: (node, list) => setPeeked({ node, list: list ?? [node] }),
       createTask: (node) => setDialog({ kind: 'task', node }),
       assignCase: (node) => setDialog({ kind: 'case', node }),
       eventNote: (node) => setDialog({ kind: 'note', node }),
@@ -73,7 +76,7 @@ export function DashActionsProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={value}>
       {children}
-      {peeked && <Peek node={peeked} onClose={() => setPeeked(null)} />}
+      {peeked && <Peek node={peeked.node} list={peeked.list} onStep={(node) => setPeeked({ ...peeked, node })} onClose={() => setPeeked(null)} />}
       {dialog?.kind === 'task' && <TaskDialog node={dialog.node} onClose={close} />}
       {dialog?.kind === 'case' && <CaseDialog node={dialog.node} onClose={close} />}
       {dialog?.kind === 'note' && <NoteDialog node={dialog.node} onClose={close} />}

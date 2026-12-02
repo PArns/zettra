@@ -107,6 +107,15 @@ describe('important mails', () => {
     expect((await call('/api/tasks', 'POST', { title: 'x', forNode: newId() })).status).toBe(404);
     expect((await call('/api/tasks', 'POST', { title: '  ' })).status).toBe(400);
   });
+
+  it('"bis Freitag" in the text ranks a mail as having a deadline; tasks carry their document\'s amount', async () => {
+    const id = await mail({ subject: 'Angebot prüfen', body: 'Hallo, bitte gib mir bis Freitag Rückmeldung zum Angebot.', from: 'Jana <jana@bau.example>' });
+    const m = (await importantMails(ctx, actor)).items.find((i) => i.id === id)!;
+    expect(m.reasons).toContain('deadline');
+    expect(m.due).toBeNull();
+    const pay = (await openTasks(ctx, actor)).find((t) => t.docId === invoice && t.kind === 'pay');
+    expect(pay?.amount).toBe(120);
+  });
 });
 
 describe('dashboard layout', () => {

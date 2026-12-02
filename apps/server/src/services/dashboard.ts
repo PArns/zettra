@@ -1,6 +1,6 @@
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
-import { compareImportantMails, mailImportance, type MailReason } from '@zettra/core';
+import { compareImportantMails, mailImportance, relativeDeadline, type MailReason } from '@zettra/core';
 import { json, withTenant } from '../db/db.js';
 import { inDomainSql } from './domains.js';
 
@@ -124,12 +124,13 @@ export async function importantMails(ctx: AppContext, actor: Actor, domainId?: s
   const rows = await withTenant(ctx.db, actor.tenantId, async (tx) =>
     (
       await sql<{
-        id: string; title: string | null; at: Date; seen_at: Date | null;
+        id: string; title: string | null; at: Date; seen_at: Date | null; body: string;
         from_id: string | null; from_type: string | null; from_title: string | null; known: boolean;
         amount: string | null; field_due: Date | null; task_due: Date | null; open_tasks: number;
         case_id: string | null; case_title: string | null;
       }>`
         select n.id, n.title, coalesce(n.occurred_at, n.created_at) as at, s.seen_at,
+               left(coalesce(n.summary, (select c.text from chunk c where c.node_id = n.id order by c.ord limit 1), ''), 1500) as body,
                snd.id as from_id, snd.type as from_type, snd.title as from_title,
                coalesce(snd.known, false) as known,
                (select f.value_num from node_field f where f.node_id = n.id and f.key = 'amount_gross' and f.review <> 'rejected' order by f.confidence desc limit 1) as amount,
@@ -172,8 +173,10 @@ export async function importantMails(ctx: AppContext, actor: Actor, domainId?: s
   const items = rows.map((r) => {
     const dues = [iso(r.field_due), iso(r.task_due)].filter((x): x is string => !!x).sort();
     const due = dues[0] ?? null;
+    // Without a typed deadline, "bis Freitag" in the text still ranks the mail (not shown as a date).
+    const said = due ? null : relativeDeadline(`${r.title ?? ''}\n${r.body}`, r.at);
     const { score, reasons } = mailImportance({
-      dueInDays: due ? Math.round((Date.parse(`${due}T00:00:00`) - today) / 86_400_000) : null,
+      dueInDays: due ? Math.round((Date.parse(`${due}T00:00:00`) - today) / 86_400_000) : said ? Math.round((said.getTime() - today) / 86_400_000) : null,
       hasAmount: r.amount !== null,
       openTasks: r.open_tasks,
       inCase: !!r.case_id,

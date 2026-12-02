@@ -368,42 +368,57 @@ favicon in `index.html` is the same drawing). The wordmark is "Zettra" in Geist 
 
 ## Zia: the start page
 
-One compact head, then the day, then the cards. At 1440 × 900 the "Heute" strip and the first row
-of cards sit above the fold; on a 390 px phone the first card does.
+Answer "what needs me today and this week" at a glance, then let every row be handled in place.
+At 1440 × 900 the head, the ask bar, the day bar and the first row of cards take about 250 px; on a
+390 px phone the first card starts above the fold.
 
-- **Head:** a small orb (44 px, 36 px on phones), a 26 px greeting and the briefing on one line
-  (click to unfold it), "Vorlesen" as an icon button and "Anpassen". No kicker, no big hero.
-- **Ask bar:** full width, 48 px. The three suggestions float under it only while it has focus
-  and is empty; an answer floats under it as a panel (Esc or × closes it). Neither pushes the page.
-- **"Heute" strip:** a glass band. Its head counts what needs you (überfällig, fällig, Termine,
-  ungelesen, and, when there are any, Entscheidungen to review and files in processing, both as
-  links). Its track lays out today in time order: overdue tasks, all-day and timed appointments,
-  important unread mail that came in today, then tasks due today, with a "now" line between past
-  and future. Each tile opens the side panel. Empty, it says the day is clear.
-- **Cards** (`DashCard`, `src/dash/layout.tsx`): icon, title, a quiet count that stays visible
-  when folded ("3 ungelesen", "keine"), an optional link and a fold chevron. Every card is always
-  there and says what is fine when it is empty. Two columns on wide screens (reminders,
-  cancellation windows, fixed costs | important mail, appointments, two weeks, active cases), then
-  new links and system at full width. Below 1100 px the columns dissolve into one list in the
-  person's order.
-- **Important mail:** new `normal` mail of the last 14 days (never spam, newsletters or
-  quarantined files), ranked by `mailImportance()` in core: deadline (nearer counts more), open
-  task, amount, case, known sender, freshness. No model call. Unread rows carry a blue dot (the
-  weight never changes); read ones stay a day, then leave; "Erledigt" removes them at once with
-  "Rückgängig" in the toast. Read/done are per person (`node_user_state`).
-- **Appointments:** the next seven days grouped Heute / Morgen / weekday; today's times in blue.
-- **Row actions** sit in a reserved slot and show on hover or focus (always on touch): mail —
-  gelesen/ungelesen, Aufgabe erstellen (`POST /api/tasks`, the user's own, confirmed), einem
-  Vorgang zuordnen (`PUT /api/cases/:id/members/:nodeId`), erledigt; appointment — Notiz
-  (`POST /api/events/:id/note`), Meeting starten (`/meeting/new?event=`).
-- **Side panel (`Peek`):** clicking a mail, appointment, task or document row opens a drawer on the
-  right (a bottom sheet on phones) instead of navigating: type, title, meta (von, Datum, Betrag,
-  Fällig, Ort, Vorgang), the same actions, a real summary, the text (or the first page image) and
-  "Öffnen". It is a dialog (`useDialog`, portal, `::before` scrim); opening a mail marks it read.
-- **Anpassen:** cards get a dashed outline, a drag handle (drop on another card of the same
-  column), ↑ ↓ and "Ausblenden". A bar lists hidden cards to bring back and "Zurücksetzen".
-  Folding works any time and animates the body's grid rows. The layout is saved per person
-  (`GET/PUT /api/dashboard/layout`, `app_user.dashboard`).
+- **"Lage" head (one row):** a small orb, the greeting, then risk chips, each a button to its card
+  or page; zero counts are not shown: überfällig (with the € total), Fristen in 14 T., ungelesene
+  wichtige Mails, prüfen, in Quarantäne. Then **"Zia arbeitet"**, always present: ready / files in
+  processing / errors / "KI nicht verbunden" (no LLM or OCR), with a popover holding what the System
+  card used to show. "Vorlesen" (the briefing, read aloud; it is no longer printed) and "Anpassen"
+  sit at the right. The grid keeps the tools in place when the chips wrap.
+- **Ask bar:** full width. Suggestions float under it while it has focus and is empty; an answer
+  floats under it as a panel (Esc or × closes it). Neither pushes the page.
+- **Day bar:** today and tomorrow as pills in time order — overdue tasks (with amount), appointments,
+  tasks due, cancellation deadlines, today's important unread mail — with a "now" line. Each pill
+  opens the side panel. Empty, it is one quiet line. On phones it is the "Jetzt wichtig" list: five
+  rows, then "+ N weitere".
+- **One date language:** "seit 3 T." · "heute" · "morgen" · "in 8 T." · "Do., 24.12."
+  (`dash/due.tsx`), coloured by kind and days left (`lib/due.ts`): a cancellation window of 14 days
+  or less and anything overdue is red; payments within 3 days and other things within 2 are amber.
+- **Cards** (`DashCard`, `src/dash/layout.tsx`): icon, title, a quiet count that stays visible when
+  folded, an optional link, a fold chevron. A card with nothing to list is one line that says so
+  ("Neue Verknüpfungen · keine neuen"). Two columns on wide screens (reminders, cancellation
+  windows | important mail, appointments, active cases, fixed costs), new links full width. The
+  System card is hidden by default (the head's "Zia arbeitet" replaces it) and can be shown via
+  Anpassen. Below 1100 px the columns dissolve into one list in the person's order, mail and
+  appointments first.
+- **Rows:** the whole title area is one button that opens the side panel. Secondary actions float
+  over the end of the title on hover or focus, so the date stays visible; ✓ keeps its own column.
+  On touch screens they sit in a second line, always visible. Each list is one tab stop (↑ ↓ Home
+  End move inside, Enter opens); the row's actions are all in the side panel for the keyboard.
+- **Reminders:** within each bucket the urgent money and deadline items lead (cancellation, payment,
+  then date); long buckets show "+ N weitere".
+- **Important mail:** new `normal` mail of the last 14 days (never spam, newsletters or quarantined
+  files), ranked by `mailImportance()` in core: deadline (also "bis Freitag" in the text, resolved
+  against the sent date), open task, amount, case, known sender, freshness. No model call. When
+  nothing scores, the card is titled "Neueste Mails". Unread rows carry a blue dot; read ones stay a
+  day, then leave; "Erledigt" removes them at once with "Rückgängig". Per person
+  (`node_user_state`).
+- **Appointments:** the two-week grid with the week's agenda under it (Heute / Morgen / weekday),
+  note and meeting on each row; another day shows everything on that day.
+- **Side panel (`Peek`), built for triage:** a drawer on the right (bottom sheet on phones) with a
+  light scrim, so the page stays readable. Type and "2 von 7", title, meta, every action of the row,
+  extracted fields with their review state (unreviewed ones marked "ungeprüft"), a real summary and
+  the text (mail headers stripped) or the first page image. A task shows its document. j/k or ↑/↓
+  step through the card's rows; e erledigt, s morgen, p GiroCode (inline), c Kündigung (inline
+  draft). Opening an unread mail marks it read. Head and foot stay put; only the body scrolls.
+- **Anpassen:** cards get a dashed outline, the icon becomes a drag handle (same size), and ↑ ↓ and
+  "Ausblenden" replace the link — sorting is within a column. A floating bar at the bottom lists
+  hidden cards, "Zurücksetzen" and "Fertig", so no card moves when the mode starts. Folding works any
+  time, answers the click at once and animates the body's grid rows. Saved per person
+  (`GET/PUT /api/dashboard/layout`).
 
 ## Drag & drop
 

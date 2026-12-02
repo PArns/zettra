@@ -23,11 +23,13 @@ import {
 } from 'lucide-react';
 import { Eye, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { DashActionsProvider, useDashActions } from '../dash/actions';
-import { EventsCard } from '../dash/events';
-import { CARD_TITLE, CardsProvider, DashCard, useCards, type CardId } from '../dash/layout';
+import { DashActionsProvider, useDashActions, type ActionNode } from '../dash/actions';
+import { DueChip } from '../dash/due';
+import { CARD_TITLE, CardsProvider, DashCard, roving, useCards, type CardId } from '../dash/layout';
 import { MailsCard } from '../dash/mails';
-import { TodayStrip } from '../dash/today';
+import { BUCKET_LABEL, RescheduleButton } from '../dash/reschedule';
+import { LageChips, Timeline } from '../dash/today';
+import { dueKind, urgency } from '../lib/due';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, type AskResult, type Attention, type Dashboard as DashboardData, type TaskItem } from '../api';
 import { useDomain } from '../components/domain';
@@ -89,33 +91,29 @@ export function Dashboard() {
 }
 
 function DashboardView() {
-  const { domain, domains } = useDomain();
+  const { domain } = useDomain();
   const dash = useQuery({ queryKey: ['dashboard'], queryFn: api.dashboard, refetchInterval: 5000 });
   const att = useQuery({ queryKey: ['attention', domain], queryFn: () => api.attention(domain), refetchInterval: 5000 });
   const brief = useQuery({ queryKey: ['brief', domain], queryFn: () => api.brief(domain), refetchInterval: 30_000 });
+  // Loaded with the rest, so the cases card never renders at a placeholder height first.
+  const cases = useQuery({ queryKey: ['cases', 'open', domain], queryFn: () => api.cases('open', domain), refetchInterval: 30_000 });
   const speech = useSpeech();
   const cards = useCards();
-  const domainTitle = domains.find((d) => d.key === domain)?.title;
   const t = useT();
-  const [briefOpen, setBriefOpen] = useState(false);
-
-  const sub = brief.data ? brief.data.lines.slice(1).join(' ') : t('zia.moment');
+  const ready = att.data && dash.data && !cases.isPending;
   return (
     <div className="zia">
       <div className="zia-inner">
         <header className="dash-head">
           <div className={`orb sm ${dash.data?.status.ingesting || speech.speaking ? 'busy' : ''}`} aria-hidden="true" />
-          <div className="dash-hello">
-            <h1>{dash.data?.userName ? t('zia.greetingName', { greeting: greeting(), name: dash.data.userName }) : t('zia.greetingPlain', { greeting: greeting() })}</h1>
-            <button type="button" className={`dash-brief ${briefOpen ? 'open' : ''}`} aria-expanded={briefOpen} onClick={() => setBriefOpen((o) => !o)} title={briefOpen ? undefined : t('dash.briefMore')}>
-              {domainTitle && <span className="domain-badge">{domainTitle}</span>} {sub}
-            </button>
-          </div>
+          <h1>{dash.data?.userName ? t('zia.greetingName', { greeting: greeting(), name: dash.data.userName }) : t('zia.greetingPlain', { greeting: greeting() })}</h1>
+          <LageChips a={att.data} d={dash.data} />
           <div className="dash-head-tools">
-            {speech.supported && brief.data && (
+            {speech.supported && (
               <button
                 type="button"
                 className="icon-btn"
+                disabled={!brief.data}
                 onClick={() => (speech.speaking ? speech.stop() : speech.speak(brief.data!.text))}
                 title={speech.speaking ? t('zia.stop') : t('zia.readAloudTitle')}
                 aria-label={speech.speaking ? t('zia.stop') : t('zia.readAloudTitle')}
@@ -124,16 +122,16 @@ function DashboardView() {
                 {speech.speaking ? <Square /> : <Volume2 />}
               </button>
             )}
-            <button type="button" className={`btn sm ${cards.editing ? 'primary' : 'ghost'}`} aria-pressed={cards.editing} title={t('dash.layout.customise')} onClick={() => cards.setEditing(!cards.editing)}>
+            <button type="button" className={`btn sm dash-custom ${cards.editing ? 'primary' : 'ghost'}`} aria-pressed={cards.editing} title={t('dash.layout.customise')} onClick={() => cards.setEditing(!cards.editing)}>
               {cards.editing ? <Check /> : <SlidersHorizontal />} <span className="dash-tool-label">{cards.editing ? t('dash.layout.done') : t('dash.layout.customise')}</span>
             </button>
           </div>
         </header>
         <AskBox />
-        <TodayStrip a={att.data} d={dash.data} />
+        <Timeline a={att.data} />
         {cards.editing && <CustomiseBar />}
-        {att.data && dash.data ? (
-          <Bento a={att.data} d={dash.data} />
+        {ready ? (
+          <Bento a={att.data!} d={dash.data!} />
         ) : att.isError || dash.isError ? (
           <div className="glass card feed-empty dash-error" role="alert">
             {t('common.error', { message: ((att.error ?? dash.error) as Error).message })}
@@ -141,7 +139,6 @@ function DashboardView() {
         ) : (
           <div className="bento" aria-hidden="true">
             <div className="span-7 col">
-              <div className="glass card card-skeleton" />
               <div className="glass card card-skeleton" />
             </div>
             <div className="span-5 col">
@@ -162,8 +159,7 @@ function Bento({ a, d }: { a: Attention; d: DashboardData }) {
       feed: <FeedCard a={a} />,
       mails: <MailsCard a={a} />,
       contracts: <ContractsCard a={a} />,
-      events: <EventsCard a={a} />,
-      calendar: <MiniCalendar />,
+      calendar: <MiniCalendar events={a.events} />,
       cases: <ActiveCasesCard />,
       ledger: <LedgerCard a={a} />,
       links: <LinksCard a={a} />,
@@ -191,7 +187,7 @@ function CustomiseBar() {
   const t = useT();
   const cards = useCards();
   return (
-    <div className="glass card customise" role="region" aria-label={t('dash.layout.customise')}>
+    <div className="customise" role="region" aria-label={t('dash.layout.customise')}>
       <span className="customise-hint">{t('dash.layout.hint')}</span>
       <span className="customise-hidden">
         {cards.hidden.length === 0 ? (
@@ -204,8 +200,11 @@ function CustomiseBar() {
           ))
         )}
       </span>
-      <button type="button" className="btn sm ghost" disabled={cards.isDefault} onClick={cards.reset}>
+      <button type="button" className="btn ghost" disabled={cards.isDefault} onClick={cards.reset}>
         <RotateCcw /> {t('dash.layout.reset')}
+      </button>
+      <button type="button" className="btn primary" onClick={() => cards.setEditing(false)}>
+        <Check /> {t('dash.layout.done')}
       </button>
     </div>
   );
@@ -404,14 +403,15 @@ function AnswerMemory({ r }: { r: AskResult }) {
   );
 }
 
-function dueLabel(task: TaskItem, t: ReturnType<typeof useT>): { text: string; cls: string } {
-  if (!task.due) return { text: t('zia.feed.due.open'), cls: '' };
-  const d = daysUntil(task.due);
-  if (d < 0) return { text: t('zia.feed.due.overdue', { count: -d }), cls: 'today' };
-  if (d === 0) return { text: t('zia.feed.due.today'), cls: 'today' };
-  if (d === 1) return { text: t('zia.feed.due.tomorrow'), cls: 'soon' };
-  return { text: d <= 7 ? t('zia.feed.due.inDays', { count: d }) : formatDate(task.due), cls: d <= 7 ? 'soon' : '' };
-}
+/** Within a bucket the money and deadline matters lead: cancellation and payment first, then by date. */
+const KIND_RANK: Record<string, number> = { cancel_review: 0, pay: 1, price_change: 2, respond: 3, sign: 3 };
+const rankTasks = (xs: TaskItem[]) =>
+  [...xs].sort((x, y) => {
+    const ux = x.due ? urgency(dueKind(x.kind), daysUntil(x.due)) : '';
+    const uy = y.due ? urgency(dueKind(y.kind), daysUntil(y.due)) : '';
+    const level = (u: string) => (u === 'today' ? 0 : u === 'soon' ? 1 : 2);
+    return level(ux) - level(uy) || (KIND_RANK[x.kind] ?? 9) - (KIND_RANK[y.kind] ?? 9) || (x.due ?? '9').localeCompare(y.due ?? '9');
+  });
 
 function FeedCard({ a }: { a: Attention }) {
   const t = useT();
@@ -442,11 +442,17 @@ function FeedCard({ a }: { a: Attention }) {
   const actions = useDashActions();
   const tasks = a.tasks.filter((x) => !gone.has(x.id));
   const total = tasks.length;
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const cap = (key: TaskItem['bucket']) => (key === 'later' || key === 'undated' ? 3 : 6);
+  const byBucket = (key: TaskItem['bucket']) => rankTasks(tasks.filter((x) => x.bucket === key));
+  // The panel steps through the rows in the order they are shown.
+  const list: ActionNode[] = BUCKETS.flatMap(({ key }) => byBucket(key)).map((x) => ({ id: x.id, type: 'task', title: x.title }));
+  const firstId = list[0]?.id;
   return (
-    <DashCard id="feed" icon={Bell} className="feed" count={total === 0 ? t('zia.feed.nothingOpen') : t('zia.feed.open', { count: total })}>
-      {total === 0 && <div className="feed-empty">{t('zia.feed.empty')}</div>}
+    <DashCard id="feed" icon={Bell} className="feed" count={t('zia.feed.open', { count: total })} empty={total === 0 && drag.mode !== 'task' ? t('dash.feed.empty') : undefined}>
+      <div className="feed-list" onKeyDown={roving}>
       {BUCKETS.map(({ key, label }) => {
-        const items = tasks.filter((t) => t.bucket === key);
+        const items = byBucket(key);
         const movable = key === 'today' || key === 'week' || key === 'later';
         if (!items.length && !(movable && drag.mode === 'task')) return null;
         return (
@@ -454,55 +460,58 @@ function FeedCard({ a }: { a: Attention }) {
             <div className="feed-label">
               {t(label)} <b>{items.length}</b>
             </div>
-            {items.slice(0, key === 'later' || key === 'undated' ? 4 : 8).map((task) => {
+            {(open.has(key) ? items : items.slice(0, cap(key))).map((task) => {
               const Icon = KIND_ICON[task.kind as keyof typeof KIND_ICON] ?? Bell;
-              const due = dueLabel(task, t);
+              const node = list.find((n) => n.id === task.id)!;
               return (
                 <TaskRowShell key={task.id} task={task} leaving={leaving.has(task.id)}>
                   <div className="ico-tile">
                     <Icon size={16} />
                   </div>
-                  <div className="t">
-                    <button type="button" className="task-title" draggable={false} onClick={() => actions.peek(task.docId ? { id: task.docId, type: 'document', title: task.docTitle } : { id: task.id, type: 'task', title: task.title })}>
-                      {task.title}
-                    </button>
-                    {task.docId && (
-                      <button type="button" className="m task-doc" onClick={() => actions.peek({ id: task.docId!, type: 'document', title: task.docTitle })}>
-                        {task.docTitle ?? t('common.document')} →
-                      </button>
+                  <button type="button" className="dash-row-main" data-rove tabIndex={task.id === firstId ? 0 : -1} draggable={false} onClick={() => actions.peek(node, list)} title={task.title}>
+                    <span className="t">{task.title}</span>
+                    {(task.docTitle || task.amount) && (
+                      <span className="m">
+                        {task.amount ? <span className="reason money">{eur(task.amount)}</span> : null}
+                        {task.docTitle && <span className="m-text">{task.docTitle}</span>}
+                      </span>
                     )}
-                  </div>
-                  <span className={`due ${due.cls}`} title={task.due ? t('zia.feed.dueOn', { date: formatDate(task.due) }) : undefined}>
-                    {due.text}
-                  </span>
-                  <div className="task-actions">
+                  </button>
+                  {task.due ? <DueChip iso={task.due} kind={dueKind(task.kind)} /> : <span className="due quiet">{t('zia.feed.due.open')}</span>}
+                  <span className="row-hover">
                     <RescheduleButton task={task} />
                     {task.canPay && (
-                      <button className="icon-btn" title={t('zia.feed.giro')} aria-label={t('zia.feed.giro')} onClick={() => setGiro(task)}>
+                      <button className="icon-btn" tabIndex={-1} title={t('zia.feed.giro')} aria-label={t('zia.feed.giro')} onClick={() => setGiro(task)}>
                         <QrCode />
                       </button>
                     )}
                     {task.kind === 'cancel_review' && (
-                      <button className="icon-btn" title={t('zia.feed.draftCancel')} aria-label={t('zia.feed.draftCancel')} onClick={() => void openLetter(task)}>
+                      <button className="icon-btn" tabIndex={-1} title={t('zia.feed.draftCancel')} aria-label={t('zia.feed.draftCancel')} onClick={() => void openLetter(task)}>
                         <FileSignature />
                       </button>
                     )}
-                    <button className="icon-btn" title={t('zia.feed.snooze')} aria-label={t('zia.feed.snooze')} onClick={() => update.mutate({ id: task.id, patch: { snoozeDays: 1 } })}>
+                    <button className="icon-btn" tabIndex={-1} title={t('zia.feed.snooze')} aria-label={t('zia.feed.snooze')} onClick={() => update.mutate({ id: task.id, patch: { snoozeDays: 1 } })}>
                       <AlarmClock />
                     </button>
-                    <button className="icon-btn no" title={t('zia.feed.dismiss')} aria-label={t('zia.feed.dismiss')} onClick={() => update.mutate({ id: task.id, patch: { dismissed: true } })}>
+                    <button className="icon-btn no" tabIndex={-1} title={t('zia.feed.dismiss')} aria-label={t('zia.feed.dismiss')} onClick={() => update.mutate({ id: task.id, patch: { dismissed: true } })}>
                       <X />
                     </button>
-                    <button className="icon-btn ok" title={t('zia.feed.done')} aria-label={t('zia.feed.done')} onClick={() => update.mutate({ id: task.id, patch: { done: true } })}>
-                      <Check />
-                    </button>
-                  </div>
+                  </span>
+                  <button className="icon-btn row-ok" tabIndex={-1} title={t('zia.feed.done')} aria-label={t('zia.feed.done')} onClick={() => update.mutate({ id: task.id, patch: { done: true } })}>
+                    <Check />
+                  </button>
                 </TaskRowShell>
               );
             })}
+            {!open.has(key) && items.length > cap(key) && (
+              <button type="button" className="cal-more more-btn" onClick={() => setOpen((o) => new Set(o).add(key))}>
+                {t('dash.mails.more', { count: items.length - cap(key) })}
+              </button>
+            )}
           </FeedGroup>
         );
       })}
+      </div>
       {drag.mode === 'task' && <DoneZone />}
       {giro && (
         <Modal onClose={() => setGiro(null)} title={giro.title}>
@@ -558,26 +567,23 @@ function LedgerCard({ a }: { a: Attention }) {
   const actions = useDashActions();
   const t = useT();
   const l = a.ledger;
+  const list: ActionNode[] = l.items.slice(0, 5).map((i) => ({ id: i.nodeId, type: 'document', title: i.title }));
   return (
-    <DashCard id="ledger" icon={Wallet} count={l.items.length ? t('dash.ledger.count', { amount: eur(l.monthlyTotal) }) : undefined}>
-      {l.items.length === 0 ? (
-        <div className="feed-empty">{t('zia.ledger.empty')}</div>
-      ) : (
-        <>
-          <div className="stat">
-            <span className="value gradient-text"><CountUp value={l.monthlyTotal} format={eur} /></span>
-            <span className="label">{t('zia.ledger.perMonth', { yearly: eur(l.yearlyTotal) })}</span>
-          </div>
-          <div className="glass-list">
-            {l.items.slice(0, 5).map((i) => (
-              <button key={i.nodeId} type="button" className="glass-row" onClick={() => actions.peek({ id: i.nodeId, type: 'document', title: i.title })} {...nodeDragProps({ id: i.nodeId, type: 'document', title: i.issuer ?? i.title })}>
-                <span className="t">{i.issuer ?? i.title}</span>
-                <span className="m">{eur(i.monthly)}</span>
-              </button>
-            ))}
-          </div>
-        </>
-      )}
+    <DashCard id="ledger" icon={Wallet} count={t('dash.ledger.count', { count: l.items.length, yearly: eur(l.yearlyTotal) })} empty={l.items.length === 0 ? t('dash.ledger.empty') : undefined}>
+      <div className="stat">
+        <span className="value gradient-text">
+          <CountUp value={l.monthlyTotal} format={eur} />
+        </span>
+        <span className="label">{t('dash.ledger.perMonth')}</span>
+      </div>
+      <div className="glass-list" onKeyDown={roving}>
+        {l.items.slice(0, 5).map((i, n) => (
+          <button key={i.nodeId} type="button" className="glass-row" data-rove tabIndex={n === 0 ? 0 : -1} onClick={() => actions.peek({ id: i.nodeId, type: 'document', title: i.title }, list)} {...nodeDragProps({ id: i.nodeId, type: 'document', title: i.issuer ?? i.title })}>
+            <span className="t">{i.issuer ?? i.title}</span>
+            <span className="m">{eur(i.monthly)}</span>
+          </button>
+        ))}
+      </div>
     </DashCard>
   );
 }
@@ -585,24 +591,28 @@ function LedgerCard({ a }: { a: Attention }) {
 function ContractsCard({ a }: { a: Attention }) {
   const actions = useDashActions();
   const t = useT();
-  const soon = a.contracts.filter((c) => (c.daysLeft ?? 99) <= 30).length;
+  const soon = a.contracts.filter((c) => (c.daysLeft ?? 99) <= 14).length;
+  const shown = a.contracts.slice(0, 4);
+  const list: ActionNode[] = shown.map((c) => ({ id: c.nodeId, type: 'document', title: c.title }));
   return (
-    <DashCard id="contracts" icon={FileSignature} count={a.contracts.length === 0 ? t('dash.contracts.none') : soon ? t('dash.contracts.soon', { count: soon }) : t('dash.contracts.count', { count: a.contracts.length })}>
-      {a.contracts.length === 0 && <div className="feed-empty">{t('dash.contracts.empty')}</div>}
-      <div className="glass-list">
-        {a.contracts.slice(0, 4).map((c) => (
-          <button key={c.nodeId} type="button" className="glass-row" onClick={() => actions.peek({ id: c.nodeId, type: 'document', title: c.title })} {...nodeDragProps({ id: c.nodeId, type: 'document', title: c.issuer ?? c.title })}>
-            <span className="t">
-              {c.issuer ?? c.title}
-              <div className="m">
+    <DashCard
+      id="contracts"
+      icon={FileSignature}
+      count={soon ? t('dash.contracts.soon', { count: soon }) : t('dash.contracts.count', { count: a.contracts.length })}
+      empty={a.contracts.length === 0 ? t('dash.contracts.empty') : undefined}
+    >
+      <div className="glass-list" onKeyDown={roving}>
+        {shown.map((c, n) => (
+          <div key={c.nodeId} className="dash-row plain-row" {...nodeDragProps({ id: c.nodeId, type: 'document', title: c.issuer ?? c.title })}>
+            <button type="button" className="dash-row-main" data-rove tabIndex={n === 0 ? 0 : -1} onClick={() => actions.peek(list[n]!, list)} title={c.title ?? undefined}>
+              <span className="t">{c.issuer ?? c.title}</span>
+              <span className="m">
                 {t('zia.contracts.cancelBy', { date: formatDate(c.cancelBy) })}
                 {c.monthly ? ` · ${t('zia.contracts.perMonth', { amount: eur(c.monthly) })}` : ''}
-              </div>
-            </span>
-            <span className={`due ${c.daysLeft !== null && c.daysLeft <= 14 ? 'today' : c.daysLeft !== null && c.daysLeft <= 30 ? 'soon' : ''}`}>
-              {t('zia.contracts.daysLeft', { count: c.daysLeft ?? '–' })}
-            </span>
-          </button>
+              </span>
+            </button>
+            {c.cancelBy && <DueChip iso={c.cancelBy} kind="cancel" />}
+          </div>
         ))}
       </div>
     </DashCard>
@@ -630,14 +640,14 @@ function LinksCard({ a }: { a: Attention }) {
     <DashCard
       id="links"
       icon={LinkIcon}
-      count={a.links.length ? t('dash.links.count', { count: a.links.length }) : undefined}
+      count={t('dash.links.count', { count: a.links.length })}
+      empty={a.links.length === 0 ? t('dash.links.empty') : undefined}
       more={
         <Link to="/review" className="more">
           {t('zia.links.reviewAll')} <ArrowRight size={12} />
         </Link>
       }
     >
-      {a.links.length === 0 && <div className="feed-empty">{t('zia.links.empty')}</div>}
       <div className="glass-list">
         {a.links.map((l) => (
           <div key={l.id} className="link-row">
@@ -681,11 +691,12 @@ function SystemCard({ d }: { d: DashboardData }) {
   const connected = roles.filter(([role]) => d.models[role].configured);
   const ingesting = d.status.ingesting ?? 0;
   const failed = d.status.failed ?? 0;
+  const quarantined = d.status.quarantined ?? 0;
   return (
     <DashCard
       id="system"
       icon={Cpu}
-      count={ingesting ? t('dash.system.ingesting', { count: ingesting }) : failed ? t('dash.system.failed', { count: failed }) : t('dash.system.ready')}
+      count={ingesting ? t('dash.system.ingesting', { count: ingesting }) : failed ? t('dash.system.failed', { count: failed }) : quarantined ? t('dash.system.quarantined', { count: quarantined }) : t('dash.system.ready')}
       more={
         <button type="button" className="more" onClick={() => navigate('/insights')}>
           {t('zia.system.insightsLink')} <ArrowRight size={12} />
@@ -722,11 +733,6 @@ function SystemCard({ d }: { d: DashboardData }) {
   );
 }
 
-const BUCKET_LABEL: Record<'today' | 'week' | 'later', MessageKey> = {
-  today: 'dnd.moveToday',
-  week: 'dnd.moveWeek',
-  later: 'dnd.moveLater',
-};
 
 /** A feed bucket; a task dropped on "today", "this week" or "later" gets that due date. */
 function FeedGroup({ bucket, children }: { bucket: TaskItem['bucket']; children: React.ReactNode }) {
@@ -776,45 +782,6 @@ function DoneZone() {
   );
 }
 
-/** The click alternative to dragging a task between buckets. */
-function RescheduleButton({ task }: { task: TaskItem }) {
-  const t = useT();
-  const actions = useDropActions();
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
-  }, [open]);
-  const node = { id: task.id, type: 'task', title: task.title };
-  return (
-    <div className="menu-wrap" ref={ref}>
-      <button className="icon-btn" title={t('dnd.reschedule')} aria-label={t('dnd.reschedule')} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <CalendarClock />
-      </button>
-      {open && (
-        <div className="menu" role="menu">
-          {(['today', 'week', 'later'] as const).map((b) => (
-            <button
-              key={b}
-              role="menuitem"
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                void actions.reschedule(node, dueForBucket(b), t(`zia.feed.buckets.${b}`));
-              }}
-            >
-              {t(BUCKET_LABEL[b])}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** The three busiest open cases (with open tasks), only when there are any. */
 function ActiveCasesCard() {
   const t = useT();
@@ -825,25 +792,19 @@ function ActiveCasesCard() {
     <DashCard
       id="cases"
       icon={Briefcase}
-      count={q.data ? t('dash.cases.count', { count: q.data.length }) : undefined}
+      count={t('dash.cases.count', { count: q.data?.length ?? 0 })}
+      empty={q.data && top.length === 0 ? t('dash.cases.empty') : undefined}
       more={
         <Link to="/cases" className="more">
           {t('cases.all')} <ArrowRight size={12} />
         </Link>
       }
     >
-      {/* Hold the rows' place while cases load, so the cards below do not jump. */}
-      {q.isPending ? (
-        <div className="skeleton dash-rows-skel" aria-hidden="true" />
-      ) : top.length === 0 ? (
-        <div className="feed-empty">{t('dash.cases.empty')}</div>
-      ) : (
-        <div className="glass-list">
-          {top.map((c) => (
-            <ActiveCaseRow key={c.id} c={c} />
-          ))}
-        </div>
-      )}
+      <div className="glass-list">
+        {top.map((c) => (
+          <ActiveCaseRow key={c.id} c={c} />
+        ))}
+      </div>
     </DashCard>
   );
 }

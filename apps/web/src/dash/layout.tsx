@@ -1,14 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, EyeOff, GripVertical, type LucideIcon } from 'lucide-react';
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, type DashboardLayout } from '../api';
 import { useToast } from '../components/ui';
 import { useT, type MessageKey } from '../i18n';
 
-/** The cards, grouped by the column they live in. Order and visibility are the person's choice. */
+/** The cards, grouped by the column they live in on wide screens. Order and visibility are the person's choice. */
 export const COLUMNS = {
-  main: ['feed', 'contracts', 'ledger'],
-  side: ['mails', 'events', 'calendar', 'cases'],
+  main: ['feed', 'contracts'],
+  side: ['mails', 'calendar', 'cases', 'ledger'],
   full: ['links', 'system'],
 } as const;
 export type CardId = (typeof COLUMNS)[keyof typeof COLUMNS][number];
@@ -18,17 +18,20 @@ export const CARD_TITLE: Record<CardId, MessageKey> = {
   feed: 'zia.feed.title',
   mails: 'dash.mails.title',
   contracts: 'zia.contracts.title',
-  events: 'zia.events.title',
-  calendar: 'calendar.twoWeeks',
+  calendar: 'dash.calendar.title',
   cases: 'cases.active',
   ledger: 'zia.ledger.title',
   links: 'zia.links.title',
   system: 'zia.system.title',
 };
 
-/** The default sequence. Narrow screens show the cards in one column in this (or the person's) order. */
-const ALL: CardId[] = ['feed', 'mails', 'events', 'calendar', 'cases', 'contracts', 'ledger', 'links', 'system'];
-const DEFAULT: DashboardLayout = { order: ALL, hidden: [], collapsed: [] };
+/**
+ * The default sequence. Below 1100 px the cards form one list in this (or the person's) order:
+ * mail and appointments first, so they are not buried under a long reminder list.
+ */
+const ALL: CardId[] = ['mails', 'calendar', 'feed', 'cases', 'contracts', 'ledger', 'links', 'system'];
+/** The system card lives in the head's "Zia arbeitet" chip; it can be brought back via Anpassen. */
+const DEFAULT: DashboardLayout = { order: ALL, hidden: ['system'], collapsed: [] };
 const CARD_MIME = 'application/x-zettra-card';
 
 interface CardsApi {
@@ -39,8 +42,9 @@ interface CardsApi {
   /** Position in the single-column (narrow screen) order. */
   rank: (id: CardId) => number;
   hidden: CardId[];
+  isHidden: (id: CardId) => boolean;
   isCollapsed: (id: CardId) => boolean;
-  toggleCollapsed: (id: CardId) => void;
+  setCollapsed: (id: CardId, v: boolean) => void;
   move: (id: CardId, dir: -1 | 1) => void;
   moveBefore: (id: CardId, before: CardId) => void;
   setHidden: (id: CardId, hidden: boolean) => void;
@@ -57,10 +61,6 @@ const columnOf = (id: CardId): Column => (Object.keys(COLUMNS) as Column[]).find
 export function flatOrder(layout: DashboardLayout): CardId[] {
   const known = layout.order.filter((id): id is CardId => (ALL as string[]).includes(id));
   return [...new Set([...known, ...ALL])];
-}
-
-export function orderedColumn(layout: DashboardLayout, c: Column): CardId[] {
-  return flatOrder(layout).filter((id) => columnOf(id) === c);
 }
 
 export function CardsProvider({ children }: { children: ReactNode }) {
@@ -83,7 +83,7 @@ export function CardsProvider({ children }: { children: ReactNode }) {
     },
   });
   const value = useMemo<CardsApi>(() => {
-    const full = (c: Column) => orderedColumn(layout, c);
+    const full = (c: Column) => flatOrder(layout).filter((id) => columnOf(id) === c);
     const commit = (patch: Partial<DashboardLayout>) => save.mutate({ ...layout, ...patch });
     const reorder = (c: Column, ids: CardId[]) => {
       // This column's cards swap among their own slots, so the other cards keep their places.
@@ -98,8 +98,9 @@ export function CardsProvider({ children }: { children: ReactNode }) {
       column: (c) => full(c).filter((id) => !layout.hidden.includes(id)),
       rank: (id) => flatOrder(layout).indexOf(id),
       hidden: ALL.filter((id) => layout.hidden.includes(id)),
+      isHidden: (id) => layout.hidden.includes(id),
       isCollapsed: (id) => layout.collapsed.includes(id),
-      toggleCollapsed: (id) => commit({ collapsed: layout.collapsed.includes(id) ? layout.collapsed.filter((x) => x !== id) : [...layout.collapsed, id] }),
+      setCollapsed: (id, v) => commit({ collapsed: v ? [...new Set([...layout.collapsed, id])] : layout.collapsed.filter((x) => x !== id) }),
       move: (id, dir) => {
         const c = columnOf(id);
         const visible = full(c).filter((x) => !layout.hidden.includes(x));
@@ -129,34 +130,45 @@ export function CardsProvider({ children }: { children: ReactNode }) {
 }
 
 /**
- * The frame of every dashboard card: icon, title, a count, an optional link, and a collapse
- * toggle. In "Anpassen" mode it also carries a drag handle, ↑/↓ and "Ausblenden". The body folds
- * with a grid-rows transition, so neighbours move smoothly instead of jumping.
+ * The frame of every dashboard card: icon, title, a count, an optional link and a fold toggle.
+ * A card with nothing to show (`empty`) is one quiet line that says so. In "Anpassen" mode the icon
+ * becomes a drag handle (same size, so nothing moves) and ↑ ↓ and "Ausblenden" replace the link.
+ * The body folds with a grid-rows transition, so neighbours move smoothly instead of jumping.
  */
 export function DashCard({
   id,
   icon: Icon,
+  title: titleOverride,
   count,
   more,
+  empty,
   className = '',
   children,
 }: {
   id: CardId;
   icon: LucideIcon;
+  title?: string;
   /** A short status after the title ("3 offen"); stays visible when the card is folded. */
   count?: ReactNode;
   more?: ReactNode;
+  /** Shown instead of the count when there is nothing to list; the card is then a single line. */
+  empty?: ReactNode;
   className?: string;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const t = useT();
   const cards = useCards();
-  const collapsed = cards.isCollapsed(id);
+  // The fold answers the click at once; the saved layout catches up.
+  const saved = cards.isCollapsed(id);
+  const [local, setLocal] = useState<boolean | null>(null);
+  useEffect(() => setLocal(null), [saved]);
+  const collapsed = local ?? saved;
   const [animating, setAnimating] = useState(false);
   const [over, setOver] = useState(false);
-  const title = t(CARD_TITLE[id]);
+  const title = titleOverride ?? t(CARD_TITLE[id]);
   const col = cards.column(columnOf(id));
   const pos = col.indexOf(id);
+  const isEmpty = empty !== undefined && empty !== null && empty !== false;
   const drag = cards.editing
     ? {
         onDragOver: (e: React.DragEvent) => {
@@ -177,16 +189,17 @@ export function DashCard({
     : {};
   return (
     <section
-      className={`glass card dcard ${collapsed ? 'collapsed' : ''} ${collapsed || animating ? 'clip' : ''} ${cards.editing ? 'editing' : ''} ${over ? 'card-over' : ''} ${className}`}
+      className={`glass card dcard ${isEmpty ? 'is-empty' : ''} ${collapsed ? 'collapsed' : ''} ${collapsed || animating ? 'clip' : ''} ${cards.editing ? 'editing' : ''} ${over ? 'card-over' : ''} ${className}`}
       aria-label={title}
       data-card={id}
+      tabIndex={-1}
       style={{ '--o': cards.rank(id) } as React.CSSProperties}
       {...drag}
     >
       <div className="card-head">
-        {cards.editing && (
+        {cards.editing ? (
           <span
-            className="card-grip"
+            className="ico card-grip"
             draggable
             title={t('dash.layout.drag')}
             aria-hidden="true"
@@ -197,12 +210,13 @@ export function DashCard({
           >
             <GripVertical />
           </span>
+        ) : (
+          <span className="ico">
+            <Icon />
+          </span>
         )}
-        <span className="ico">
-          <Icon />
-        </span>
         <span className="card-title">{title}</span>
-        {count !== undefined && <span className="card-count">{count}</span>}
+        {isEmpty ? <span className="card-count">{empty}</span> : count !== undefined && <span className="card-count">{count}</span>}
         {cards.editing ? (
           <span className="card-tools">
             <button type="button" className="icon-btn" disabled={pos <= 0} onClick={() => cards.move(id, -1)} title={t('dash.layout.up')} aria-label={t('dash.layout.upNamed', { title })}>
@@ -218,29 +232,67 @@ export function DashCard({
         ) : (
           <span className="card-tools">
             {more}
-            <button
-              type="button"
-              className="icon-btn card-fold"
-              aria-expanded={!collapsed}
-              title={collapsed ? t('dash.layout.expand') : t('dash.layout.collapse')}
-              aria-label={collapsed ? t('dash.layout.expandNamed', { title }) : t('dash.layout.collapseNamed', { title })}
-              onClick={() => {
-                // Clip only while folding/unfolding, so menus inside an open card are never cut off.
-                setAnimating(true);
-                setTimeout(() => setAnimating(false), 350);
-                cards.toggleCollapsed(id);
-              }}
-            >
-              <ChevronDown />
-            </button>
+            {!isEmpty && (
+              <button
+                type="button"
+                className="icon-btn card-fold"
+                aria-expanded={!collapsed}
+                title={collapsed ? t('dash.layout.expand') : t('dash.layout.collapse')}
+                aria-label={collapsed ? t('dash.layout.expandNamed', { title }) : t('dash.layout.collapseNamed', { title })}
+                onClick={() => {
+                  // Clip only while folding/unfolding, so menus inside an open card are never cut off.
+                  setAnimating(true);
+                  setTimeout(() => setAnimating(false), 350);
+                  setLocal(!collapsed);
+                  cards.setCollapsed(id, !collapsed);
+                }}
+              >
+                <ChevronDown />
+              </button>
+            )}
           </span>
         )}
       </div>
-      <div className="card-body">
-        <div className="card-body-in" inert={collapsed}>
-          {children}
+      {!isEmpty && (
+        <div className="card-body">
+          <div className="card-body-in" inert={collapsed}>
+            {children}
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
+}
+
+/** Scrolls to a card (unfolding it) and gives it focus — the target of the head's chips. */
+export function useShowCard() {
+  const cards = useCards();
+  return (id: CardId) => {
+    if (cards.isHidden(id)) cards.setHidden(id, false);
+    else if (cards.isCollapsed(id)) cards.setCollapsed(id, false);
+    requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(`[data-card="${id}"]`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+      el.focus({ preventScroll: true });
+      el.classList.remove('flash');
+      void el.offsetWidth;
+      el.classList.add('flash');
+    });
+  };
+}
+
+/**
+ * One tab stop per list: ↑ ↓ Home End move between rows (`data-rove`), Enter opens the row.
+ * Row actions stay mouse/touch shortcuts; the side panel offers all of them to the keyboard.
+ */
+export function roving(e: React.KeyboardEvent<HTMLElement>) {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+  const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-rove]')];
+  const i = items.indexOf(document.activeElement as HTMLElement);
+  if (i < 0) return;
+  e.preventDefault();
+  const j = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : Math.max(0, Math.min(items.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
+  items.forEach((x, k) => (x.tabIndex = k === j ? 0 : -1));
+  items[j]!.focus();
 }

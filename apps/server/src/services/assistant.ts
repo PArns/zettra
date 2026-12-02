@@ -35,6 +35,8 @@ export interface TaskItem {
   docTitle: string | null;
   confidence: number;
   canPay: boolean;
+  /** The gross amount of the document the task is for, when one was recognised. */
+  amount: number | null;
 }
 
 function bucketOf(due: string | null, today: string): Bucket {
@@ -55,9 +57,10 @@ export async function openTasks(ctx: AppContext, actor: Actor, today = localToda
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const rows = await sql<{
       id: string; title: string; occurred_at: Date | null; props: Record<string, unknown>;
-      doc_id: string | null; doc_title: string | null; has_iban: boolean;
+      doc_id: string | null; doc_title: string | null; has_iban: boolean; amount: string | null;
     }>`
       select t.id, t.title, t.occurred_at, t.props, d.id as doc_id, d.title as doc_title,
+             (select f.value_num from node_field f where f.node_id = d.id and f.key = 'amount_gross' and f.review <> 'rejected' order by f.confidence desc limit 1) as amount,
              exists(select 1 from node_field f where f.node_id = d.id and f.key = 'iban' and f.review <> 'rejected') as has_iban
       from node t
       left join edge e on e.src = t.id and e.kind = 'due_for'
@@ -81,6 +84,7 @@ export async function openTasks(ctx: AppContext, actor: Actor, today = localToda
         docTitle: r.doc_title,
         confidence: Number(r.props.confidence ?? 1),
         canPay: r.props.kind === 'pay' && r.has_iban,
+        amount: r.amount === null ? null : Number(r.amount),
       };
     });
   });
