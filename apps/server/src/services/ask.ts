@@ -7,7 +7,7 @@ import {
   ZIA_PROMPT_VERSION,
   extractiveAnswer,
   parseQuestion,
-  questionTerms,
+  parseSearchQuery,
   validateCitations,
   type AskSource,
   type Locale,
@@ -44,6 +44,17 @@ export interface AskResult {
   noted?: Array<{ id: string; text: string }>;
   model?: string;
   privacy?: string;
+  /** Without a model: the best matches as cards, their amounts and dates from typed fields (invariant 12). */
+  results?: AskCard[];
+}
+
+export interface AskCard {
+  nodeId: string;
+  type: string;
+  title: string;
+  date: string | null;
+  amount: number | null;
+  due: string | null;
 }
 
 
@@ -162,10 +173,11 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
   }
 
   // ---- retrieval-augmented answer ------------------------------------------------------------
-  // Questions are matched on their key terms with OR (a question rarely repeats the document's words).
-  const terms = questionTerms(question);
+  // Questions are matched on their key terms with OR (a question rarely repeats the document's words);
+  // "letzten Monat" or "November" in the question filters by date.
+  const terms = parseSearchQuery(question).terms;
   const query = terms.length ? terms.join(' or ') : question;
-  const hits = await search(ctx, actor, { q: query, limit: 6, types: ['document', 'email', 'note', 'transcript'], ...(domainId ? { domainId } : {}) });
+  const hits = await search(ctx, actor, { q: question, match: 'any', limit: 6, types: ['document', 'email', 'note', 'transcript'], ...(domainId ? { domainId } : {}) });
   if (hits.hits.length === 0) return { ...base, answer: m.nothingFound(), citations: [], mode: 'none' };
 
   const ids = hits.hits.map((h) => h.node.id);
@@ -249,11 +261,20 @@ export async function ask(ctx: AppContext, actor: Actor, question: string, domai
       console.warn('[ask] model failed, answering extractively:', (err as Error).message);
     }
   }
+  // Without a model the answer is what was found: cards with typed facts, not stitched quotes.
+  const results: AskCard[] = hits.hits.slice(0, 5).map((h) => ({
+    nodeId: h.node.id,
+    type: h.node.type,
+    title: h.node.title ?? m.document(),
+    date: h.node.occurredAt ? new Date(h.node.occurredAt).toISOString().slice(0, 10) : null,
+    amount: h.meta?.amount ?? null,
+    due: h.meta?.due ?? null,
+  }));
   const ex = extractiveAnswer(question, sources);
   if (!ex.answer) {
-    return { ...base, answer: m.noClearPassage(), citations: toCitations(sources.slice(0, 3).map((s) => s.n)), mode: 'extractive' };
+    return { ...base, answer: m.noClearPassage(), citations: toCitations(sources.slice(0, 3).map((s) => s.n)), mode: 'extractive', results };
   }
-  return { ...base, answer: ex.answer, citations: toCitations(ex.used, (n) => ex.quotes[n]), mode: 'extractive' };
+  return { ...base, answer: ex.answer, citations: toCitations(ex.used, (n) => ex.quotes[n]), mode: 'extractive', results };
 }
 
 async function logRun(ctx: AppContext, actor: Actor, r: ModelCallReport) {

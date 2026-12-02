@@ -1,4 +1,4 @@
-import { pageMentions, pageText, type PageDoc } from '@zettra/core';
+import { pageMentions, pageText, pageTodos, type PageDoc } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
@@ -73,7 +73,8 @@ export async function savePage(ctx: AppContext, actor: Actor, nodeId: string, in
 }
 
 async function savePageInTx(ctx: AppContext, tx: Tx, actor: Actor, nodeId: string, input: SaveInput): Promise<SaveResult> {
-  if (!(await liveNode(tx, nodeId))) return { status: 'not_found' };
+  const node = await liveNode(tx, nodeId);
+  if (!node) return { status: 'not_found' };
   // Serialise saves of one page; the unique (node_id, version) is the final guard.
   await sql`select pg_advisory_xact_lock(hashtext(${nodeId}::text))`.execute(tx);
   const current = await stateInTx(tx, nodeId);
@@ -95,9 +96,65 @@ async function savePageInTx(ctx: AppContext, tx: Tx, actor: Actor, nodeId: strin
     })
     .execute();
   await syncMentions(tx, actor, nodeId, pageMentions(input.doc));
+  if (node.type === 'note') await syncNoteTodos(tx, actor, nodeId, input.doc);
   await tx.updateTable('node').set({ updated_at: new Date() }).where('id', '=', nodeId).execute();
   await ctx.queue.enqueuePageIndex(tx, { tenantId: actor.tenantId, nodeId });
   return { status: 'saved', version };
+}
+
+/**
+ * A note's checkboxes are real tasks in "Zu erledigen": the user wrote them, so they are
+ * `origin: user`, confirmed, and linked to the note (`due_for`). Ticking the box in the note marks
+ * the task done (and back); finishing the task elsewhere is kept until the box itself changes.
+ * A to-do removed from the note leaves the list.
+ * SPEC-GAP: a date in the to-do text ("bis Freitag") does not become the task's due date yet.
+ */
+async function syncNoteTodos(tx: Tx, actor: Actor, nodeId: string, doc: PageDoc): Promise<void> {
+  const todos = pageTodos(doc).slice(0, 200);
+  const refOf = (text: string) => `${nodeId}:${text.toLowerCase().slice(0, 300)}`;
+  const existing = await tx
+    .selectFrom('node')
+    .select(['id', 'source_ref', 'props', 'deleted_at'])
+    .where('type', '=', 'task')
+    .where('source', '=', 'note')
+    .where('source_ref', 'like', `${nodeId}:%`)
+    .execute();
+  const byRef = new Map(existing.map((e) => [e.source_ref!, e]));
+  const now = new Date();
+  for (const todo of todos) {
+    const ref = refOf(todo.text);
+    const row = byRef.get(ref);
+    if (row) {
+      const props = row.props as Record<string, unknown>;
+      if (props.noteChecked === todo.checked && !row.deleted_at) continue;
+      const next = props.noteChecked === todo.checked ? props : { ...props, done: todo.checked, doneAt: todo.checked ? now.toISOString() : null, noteChecked: todo.checked };
+      await tx.updateTable('node').set({ props: json(next), deleted_at: null, updated_at: now }).where('id', '=', row.id).execute();
+      continue;
+    }
+    const id = newId();
+    await tx
+      .insertInto('node')
+      .values({
+        id,
+        tenant_id: actor.tenantId,
+        space_id: actor.spaceId,
+        owner_id: actor.userId || null,
+        type: 'task',
+        title: todo.text.slice(0, 300),
+        source: 'note',
+        source_ref: ref,
+        status: 'ready',
+        props: json({ kind: 'todo', done: todo.checked, ...(todo.checked ? { doneAt: now.toISOString() } : {}), noteChecked: todo.checked, confidence: 1, origin: 'user', userEdited: true }),
+      })
+      .execute();
+    await tx
+      .insertInto('edge')
+      .values({ id: newId(), tenant_id: actor.tenantId, src: id, dst: nodeId, kind: 'due_for', origin: 'user', confidence: 1, review: 'confirmed', evidence: json([{ source: 'page', reason: 'To-do in der Notiz' }]), extraction_id: null })
+      .execute();
+  }
+  const keep = new Set(todos.map((x) => refOf(x.text)));
+  const gone = existing.filter((e) => !e.deleted_at && !keep.has(e.source_ref!)).map((e) => e.id);
+  if (gone.length) await tx.updateTable('node').set({ deleted_at: now }).where('id', 'in', gone).execute();
 }
 
 /** `@`/`[[` mentions → confirmed user `mentions` edges; a removed mention removes its edge. */
@@ -181,4 +238,47 @@ export async function createNote(ctx: AppContext, actor: Actor, input: { title?:
 export async function currentPageText(tx: Tx, nodeId: string): Promise<{ version: number; text: string } | undefined> {
   const row = await tx.selectFrom('page_version').select(['version', 'doc']).where('node_id', '=', nodeId).orderBy('version', 'desc').limit(1).executeTakeFirst();
   return row ? { version: row.version, text: pageText(row.doc as PageDoc) } : undefined;
+}
+
+export interface RecentItem {
+  id: string;
+  type: string;
+  title: string | null;
+  /** First words of the content, for the list row. */
+  excerpt: string | null;
+  /** Last edit of the page, else when the node arrived. */
+  editedAt: Date;
+  pinned: boolean;
+}
+
+/**
+ * Notes (or notes and documents) by last edit, the person's pinned ones first — the "Notizen" page
+ * and the dashboard's "Zuletzt bearbeitet". Sorts on typed columns only (invariant 6).
+ */
+export async function recentNodes(
+  ctx: AppContext,
+  actor: Actor,
+  opts: { types: string[]; limit?: number; domainId?: string | undefined; pinnedFirst?: boolean },
+): Promise<RecentItem[]> {
+  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const rows = await sql<{ id: string; type: string; title: string | null; summary: string | null; edited_at: Date; pinned: boolean }>`
+      select n.id, n.type, n.title, n.summary,
+             greatest(n.created_at, coalesce((select max(v.created_at) from page_version v where v.node_id = n.id), n.created_at)) as edited_at,
+             (s.pinned_at is not null) as pinned
+      from node n
+      left join node_user_state s on s.node_id = n.id and s.user_id = ${actor.userId}
+      where n.deleted_at is null and n.type = any(${opts.types}::text[])
+        and n.mail_class is distinct from 'spam'
+        and ${opts.domainId ? sql<boolean>`exists (select 1 from edge de where de.src = n.id and de.kind = 'in_domain' and de.dst = ${opts.domainId} and de.review <> 'rejected')` : sql<boolean>`true`}
+      order by ${opts.pinnedFirst ? sql`(s.pinned_at is not null) desc,` : sql``} edited_at desc
+      limit ${Math.min(opts.limit ?? 50, 200)}`.execute(tx);
+    return rows.rows.map((r) => ({
+      id: r.id,
+      type: r.type,
+      title: r.title,
+      excerpt: r.summary ? r.summary.replace(/\s+/g, ' ').slice(0, 160) : null,
+      editedAt: r.edited_at,
+      pinned: r.pinned,
+    }));
+  });
 }

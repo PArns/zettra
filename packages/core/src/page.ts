@@ -50,3 +50,19 @@ export function pageMentions(doc: PageNode): string[] {
   walk(doc);
   return [...ids];
 }
+
+/** The to-do items of a page (`taskItem`), with their text and checkbox, unique by text. */
+export function pageTodos(doc: PageNode): Array<{ text: string; checked: boolean }> {
+  const out = new Map<string, { text: string; checked: boolean }>();
+  const walk = (n: PageNode): void => {
+    if (n.type === 'taskItem') {
+      // Only the item's own line; nested items are their own to-dos.
+      const own = { type: 'doc', content: (n.content ?? []).filter((c) => c.type !== 'taskList') };
+      const text = pageText(own).replace(/\s+/g, ' ').trim();
+      if (text && !out.has(text.toLowerCase())) out.set(text.toLowerCase(), { text, checked: n.attrs?.checked === true });
+    }
+    for (const c of n.content ?? []) walk(c);
+  };
+  walk(doc);
+  return [...out.values()];
+}

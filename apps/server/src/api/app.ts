@@ -361,8 +361,12 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   app.get('/api/mails/important', async (c) => c.json(await importantMails(ctx, actor, await domainOf(c.req.query('domain')))));
   /** Per-user read / done state of a node (another user's state is never touched). */
   app.put('/api/nodes/:id/state', async (c) => {
-    const input = parse(z.object({ seen: z.boolean().optional(), done: z.boolean().optional() }), await c.req.json());
-    const patch = { ...(input.seen !== undefined ? { seen: input.seen } : {}), ...(input.done !== undefined ? { done: input.done } : {}) };
+    const input = parse(z.object({ seen: z.boolean().optional(), done: z.boolean().optional(), pinned: z.boolean().optional() }), await c.req.json());
+    const patch = {
+      ...(input.seen !== undefined ? { seen: input.seen } : {}),
+      ...(input.done !== undefined ? { done: input.done } : {}),
+      ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
+    };
     if (!(await setNodeState(ctx, actor, parse(uuid, c.req.param('id')), patch))) throw new HttpError(404, 'node not found');
     return c.json({ ok: true });
   });
