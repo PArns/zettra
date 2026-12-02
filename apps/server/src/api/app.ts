@@ -52,7 +52,7 @@ import type { Actor, AppContext } from '../context.js';
 import { sql } from 'kysely';
 import { newId, withTenant } from '../db/db.js';
 import { accountUsage, quotaError } from '../services/quota.js';
-import { canRelease, listQuarantine, purge, quarantineCount, release, rescan, type QuarantineScope } from '../services/quarantine.js';
+import { canRelease, exportZip, listQuarantine, purge, quarantineCount, release, rescan, type QuarantineScope } from '../services/quarantine.js';
 import { FEATURES, FeatureDisabled, featuresOf, groupNames, requireFeature, type Feature } from '../services/groups.js';
 import { createMcpToken, listMcpTokens, revokeMcpToken } from '../services/mcp-tokens.js';
 import { dashboard, getLayout, importantMails, recentJobs, setLayout, setNodeState } from '../services/dashboard.js';
@@ -773,6 +773,20 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     if (r === 'not_found') throw new HttpError(404, 'not in quarantine');
     if (r === 'forbidden') throw new HttpError(403, 'only an admin (a virus signature: a super admin) can release this file');
     return c.json({ ok: true });
+  });
+  // Password ZIP for admins; the password travels in a header (shown once, never stored).
+  app.post('/api/quarantine/:id/zip', async (c) => {
+    const r = await exportZip(ctx, actor, quarantineScope(c), parse(uuid, c.req.param('id')));
+    if (r === 'not_found') throw new HttpError(404, 'not in quarantine');
+    if (r === 'forbidden') throw new HttpError(403, 'only an admin can download blocked files');
+    return new Response(new Uint8Array(r.zip), {
+      headers: {
+        'content-type': 'application/zip',
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.filename)}`,
+        'x-zip-password': r.password,
+        'cache-control': 'no-store',
+      },
+    });
   });
   app.delete('/api/quarantine/:id', async (c) => {
     parse(z.object({ confirm: z.literal(true) }), await c.req.json());

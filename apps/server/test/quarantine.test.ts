@@ -5,7 +5,7 @@ import type { Actor, AppContext } from '../src/context.js';
 import { newId, withTenant } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { ingest } from '../src/services/ingest.js';
-import { getQuarantined, listQuarantine, purge, quarantineCount, release, rescan, sourceKind } from '../src/services/quarantine.js';
+import { exportZip, getQuarantined, listQuarantine, purge, quarantineCount, release, rescan, sourceKind } from '../src/services/quarantine.js';
 import { accountUsage } from '../src/services/quota.js';
 import { makeEml, setupTestApp } from './helpers.js';
 
@@ -92,6 +92,40 @@ describe('quarantine', () => {
     const res = await createApi(ctx, owner).request(`/api/nodes/${theirs}/security`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'quarantine' }) });
     expect(res.status).toBe(200);
     expect(await quarantineCount(ctx, owner, ADMIN)).toBe(3);
+  });
+
+  it('admins take a blocked file out as a password ZIP that standard unzip opens; logged', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const { mkdtemp, writeFile } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    expect(await exportZip(ctx, ana, MEMBER, mine)).toBe('forbidden');
+    expect(await exportZip(ctx, owner, ADMIN, newId())).toBe('not_found');
+    const res = await createApi(ctx, owner).request(`/api/quarantine/${mine}/zip`, { method: 'POST' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/zip');
+    expect(res.headers.get('content-disposition')).toContain('Rechnung.pdf.exe.zip');
+    const password = res.headers.get('x-zip-password')!;
+    expect(password).toMatch(/^[A-Za-z2-9]{16}$/);
+    const zip = Buffer.from(await res.arrayBuffer());
+    // The file's bytes are not readable in the ZIP (encrypted, so no scanner matches on them).
+    expect(zip.includes(Buffer.from(EXE))).toBe(false);
+    const file = join(await mkdtemp(join(tmpdir(), 'zettra-zip-')), 'q.zip');
+    await writeFile(file, zip);
+    let unzip = true;
+    try {
+      execFileSync('unzip', ['-v'], { stdio: 'ignore' });
+    } catch {
+      unzip = false; // no unzip on this machine: the format is still checked above
+    }
+    if (unzip) {
+      expect(new Uint8Array(execFileSync('unzip', ['-p', '-P', password, file, 'Rechnung.pdf.exe']))).toEqual(EXE);
+      expect(() => execFileSync('unzip', ['-p', '-P', 'falsch', file], { stdio: 'pipe' })).toThrow();
+    }
+    const log = await ctx.db.selectFrom('feedback').select(['user_id', 'verdict', 'note']).where('target_id', '=', mine).where('verdict', '=', 'downloaded').execute();
+    expect(log).toEqual([expect.objectContaining({ user_id: owner.userId, note: expect.stringContaining('Rechnung.pdf.exe') })]);
+    // Still blocked: taking it out changes nothing about the file.
+    expect((await getQuarantined(ctx, owner, ADMIN, mine))?.id).toBe(mine);
   });
 
   it('delete for good removes the node and frees the quota', async () => {

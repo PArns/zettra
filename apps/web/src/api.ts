@@ -666,6 +666,16 @@ export const api = {
   quarantineCount: () => request<{ count: number }>('/api/quarantine/count'),
   rescanQuarantined: (id: string) => request<{ verdict: 'clean' | 'suspicious' | 'quarantined' }>(`/api/quarantine/${id}/rescan`, { method: 'POST', ...jsonBody({}) }),
   releaseQuarantined: (id: string) => request<{ ok: true }>(`/api/quarantine/${id}/release`, { method: 'POST', ...jsonBody({ confirm: true }) }),
+  /** Admins: the blocked file as a password ZIP; the password comes once, in a header. */
+  quarantineZip: async (id: string): Promise<{ blob: Blob; password: string; filename: string }> => {
+    const res = await fetch(`/api/quarantine/${id}/zip`, { method: 'POST', headers: { 'x-zettra-locale': currentLocale() } });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new ApiError(res.status, data.error ?? `${res.status} ${res.statusText}`, data);
+    }
+    const name = /filename\*=UTF-8''([^;]+)/.exec(res.headers.get('content-disposition') ?? '')?.[1];
+    return { blob: await res.blob(), password: res.headers.get('x-zip-password') ?? '', filename: name ? decodeURIComponent(name) : 'quarantine.zip' };
+  },
   purgeQuarantined: (id: string) => request<{ ok: true }>(`/api/quarantine/${id}`, { method: 'DELETE', ...jsonBody({ confirm: true }) }),
   folderWatch: () => request<{ enabled: boolean; blocked: 'bytes' | 'docs' | null; waiting: number; failing: number }>('/api/folder-watch'),
   googleStatus: () => request<{ configured: boolean }>('/api/oauth/google/status'),

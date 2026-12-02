@@ -1098,8 +1098,10 @@ a backlink panel listing the pages that mention a node (the edges exist).
   content-addressed store until a GC sweep — SPEC-GAP), and release despite warning (admins only;
   a virus-scanner hit only by a super admin; logged in `feedback` with user and time; reversible by
   quarantining the file again). Blocked files are never previewed; downloading one is limited to
-  admins with an explicit confirm (no password-ZIP export). Blocked files keep counting against
-  the owner's quota until deleted.
+  admins with an explicit confirm — raw (forensics, from the mail view) or, from the quarantine
+  page, as a password-protected ZIP (ZipCrypto, stored — opens with the built-in tools of Windows and
+  macOS; a random password shown once, never stored), after an explicit confirm and logged in
+  `feedback` (`downloaded`). Blocked files keep counting against the owner's quota until deleted.
 
 ## 17. Open questions
 
