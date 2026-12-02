@@ -100,6 +100,12 @@ export function validateCitations(answer: string, validIds: number[]): { answer:
  * Terms that already appear in a source's title only identify the document ("Telekom Vertrag"),
  * so they weigh less than terms that answer the question ("Kündigungsfrist").
  */
+/**
+ * Sentence ends: . ! ? before whitespace, or a line break — but not after common abbreviations
+ * ("Rechnung Nr. 4711", "z. B.", "ca.") or a day number ("am 3. Dezember").
+ */
+const SENTENCE_END = /(?<!\b(?:Nr|Str|Tel|Fax|ca|bzw|inkl|zzgl|ggf|vgl|evtl|Dr|Hr|Fr|St|Abs|Art|Kto|Mio|Mrd|usw|etc|z|u|d|B|a|h|No|no|vs)\.)(?<!\b\d{1,2}\.)(?<=[.!?])\s+|\n+/;
+
 export function extractiveAnswer(
   question: string,
   sources: AskSource[],
@@ -111,7 +117,7 @@ export function extractiveAnswer(
   const scored: Array<{ n: number; sentence: string; score: number }> = [];
   for (const s of sources) {
     const title = s.title.toLowerCase();
-    for (const sentence of s.text.split(/(?<=[.!?])\s+|\n+/)) {
+    for (const sentence of s.text.split(SENTENCE_END)) {
       const lower = sentence.toLowerCase();
       let score = 0;
       for (const t of terms) {
