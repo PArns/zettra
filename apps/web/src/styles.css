@@ -1147,7 +1147,7 @@ mark.cited { background: var(--aqua-soft); box-shadow: 0 0 0 3px var(--aqua-soft
 .auth-form input:not([type='checkbox']) { height: 44px !important; border-radius: var(--r-lg) !important; font-size: 15px !important; }
 .auth-form .faint { font-weight: 450; }
 .auth-error { padding: 9px 13px; border-radius: var(--r-md); background: color-mix(in oklab, var(--red) 12%, transparent); color: var(--red-ink); font-size: 13px; }
-.sb-account { display: flex; align-items: center; gap: 6px; padding: 8px 4px 0; }
+.sb-account { display: flex; align-items: center; gap: 6px; padding: 8px 4px 16px; } /* bottom inset clears the rounded corner */
 .sb-account-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 6px 8px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; cursor: pointer; text-align: left; transition: background-color 0.15s; }
 .sb-account-name:hover { background: var(--hover); color: var(--ink); }
 .sb-account-name .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

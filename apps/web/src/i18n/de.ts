@@ -28,6 +28,7 @@ export const de = {
     newPassword: 'Neues Passwort',
     save: 'Speichern',
     saved: 'Passwort geändert',
+    profileSaved: 'Gespeichert',
     addUser: 'Person hinzufügen',
     addUserLead: 'Weitere Personen sehen dieselben Dokumente.',
     role: 'Rolle',

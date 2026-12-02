@@ -24,6 +24,7 @@ export const en: Messages = {
     newPassword: 'New password',
     save: 'Save',
     saved: 'Password changed',
+    profileSaved: 'Saved',
     addUser: 'Add a person',
     addUserLead: 'Other people see the same documents.',
     role: 'Role',
