@@ -76,7 +76,7 @@ export function MailClassPanel({ d }: { d: NodeDetail }) {
         </ul>
       )}
       {props.droppedAttachments ? (
-        <p className="small-note">{t('mail.dropped', { count: props.droppedAttachments, reason: t(`mail.droppedReason.${props.droppedReason === 'limits' || props.droppedReason === 'nesting' ? props.droppedReason : 'spam'}`) })}</p>
+        <p className="small-note">{t('mail.dropped', { count: props.droppedAttachments, reason: t(`mail.droppedReason.${props.droppedReason === 'limits' || props.droppedReason === 'nesting' || props.droppedReason === 'quota' ? props.droppedReason : 'spam'}`) })}</p>
       ) : null}
       <div className="mail-actions">
         <div className="seg">

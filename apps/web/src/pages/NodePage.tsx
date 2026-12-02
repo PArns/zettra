@@ -28,6 +28,7 @@ import { domainStyle, useDomain } from '../components/domain';
 import { api, type EdgeView, type Field, type NodeDetail } from '../api';
 import { useDropActions } from '../components/drop';
 import { GraphMap } from '../components/GraphMap';
+import { useFeature } from '../components/useMe';
 import { Breadcrumb } from '../components/Breadcrumb';
 import { LinkPicker } from '../components/LinkPicker';
 import { useDeleteNode } from '../components/useDeleteNode';
@@ -507,6 +508,8 @@ function OriginalContent({ d }: { d: NodeDetail }) {
 
 function Connections({ edges, rootId }: { edges: EdgeView[]; rootId: string }) {
   const t = useT();
+  // Without the map feature (group setting) the links show as a list only.
+  const mapOk = useFeature('map');
   const [view, setView] = useState<'map' | 'list'>(() => {
     try {
       return localStorage.getItem('zettra.linksView') === 'list' ? 'list' : 'map';
@@ -522,7 +525,7 @@ function Connections({ edges, rootId }: { edges: EdgeView[]; rootId: string }) {
       /* storage blocked */
     }
   };
-  const toggle = (
+  const toggle = mapOk && (
     <Track className="segmented view-toggle" role="group" aria-label={t('node.tabs.links')}>
       <button type="button" className={view === 'map' ? 'on' : ''} aria-pressed={view === 'map'} onClick={() => pickView('map')}>
         <Network size={13} /> {t('node.viewMap')}
@@ -545,7 +548,7 @@ function Connections({ edges, rootId }: { edges: EdgeView[]; rootId: string }) {
     }
     return [...m.entries()];
   }, [edges, t]);
-  if (view === 'map')
+  if (view === 'map' && mapOk)
     return (
       <div>
         {toggle}

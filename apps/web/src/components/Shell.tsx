@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { api, type Domain, type Topic } from '../api';
+import { api, type Domain, type Feature, type Topic } from '../api';
 import { useT } from '../i18n';
 import { setDragMode, useDragState, useDropTarget } from '../lib/dnd';
 import { recordPath } from '../lib/trail';
@@ -39,6 +39,7 @@ import { SetupAssistantHost } from './onboarding/SetupAssistant';
 import { Ambient, Brand, LanguageSwitch, useDismiss } from './ui';
 import { AccountRow } from './AuthGate';
 import { useUpload } from './useUpload';
+import { useMe } from './useMe';
 
 /** Topics shown before "Alle anzeigen", so Zia's section and the settings stay reachable. */
 const TOPIC_CAP = 5;
@@ -59,6 +60,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const { domain, setDomain, domains } = useDomain();
   const onboarding = useQuery({ queryKey: ['onboarding'], queryFn: api.onboarding });
   const auth = useQuery({ queryKey: ['auth'], queryFn: api.authStatus, staleTime: 60_000, retry: false });
+  const me = useMe();
+  // Features of the person's group; everything while loading (the common case does not flicker).
+  const can = (f: Feature) => !me.data || me.data.features.includes(f);
   // The domain onboarding opens from the settings; on first sign-in the setup assistant covers it.
   const [showOnboarding, setShowOnboarding] = useState(false);
   const upload = useUpload();
@@ -239,9 +243,11 @@ export function Shell({ children }: { children: ReactNode }) {
                 )}
               </NavLink>
             )}
-            <NavLink to="/cases" className={navClass}>
-              <Briefcase /> <span className="label">{t('nav.cases')}</span>
-            </NavLink>
+            {can('cases') && (
+              <NavLink to="/cases" className={navClass}>
+                <Briefcase /> <span className="label">{t('nav.cases')}</span>
+              </NavLink>
+            )}
           </div>
 
           <div className="sb-group">
@@ -270,12 +276,16 @@ export function Shell({ children }: { children: ReactNode }) {
                 <NavLink to="/types" className={navClass}>
                   <Hash /> <span className="label">{t('nav.types')}</span>
                 </NavLink>
-                <NavLink to="/map" className={navClass}>
-                  <Network /> <span className="label">{t('nav.map')}</span>
-                </NavLink>
-                <NavLink to="/memory" className={navClass}>
-                  <Brain /> <span className="label">{t('nav.memory')}</span>
-                </NavLink>
+                {can('map') && (
+                  <NavLink to="/map" className={navClass}>
+                    <Network /> <span className="label">{t('nav.map')}</span>
+                  </NavLink>
+                )}
+                {can('memory') && (
+                  <NavLink to="/memory" className={navClass}>
+                    <Brain /> <span className="label">{t('nav.memory')}</span>
+                  </NavLink>
+                )}
                 {isOperator && (
                   <NavLink to="/insights" className={navClass}>
                     <TrendingUp /> <span className="label">{t('nav.insights')}</span>
@@ -290,9 +300,11 @@ export function Shell({ children }: { children: ReactNode }) {
             </button>
             {settingsOpen && (
               <div className="nav-sub">
-                <NavLink to="/connections" className={navClass}>
-                  <Plug /> <span className="label">{t('nav.connections')}</span>
-                </NavLink>
+                {can('connectors') && (
+                  <NavLink to="/connections" className={navClass}>
+                    <Plug /> <span className="label">{t('nav.connections')}</span>
+                  </NavLink>
+                )}
                 <button type="button" className="nav-item" onClick={() => { setDrawer(false); setShowOnboarding(true); }}>
                   <Layers /> <span className="label">{t('nav.domainsSetup')}</span>
                 </button>

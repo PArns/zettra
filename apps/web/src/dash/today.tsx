@@ -1,20 +1,24 @@
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Cpu, Hourglass, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, Cpu, HardDrive, Hourglass, ShieldAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api, type Attention, type Dashboard } from '../api';
 import { useT } from '../i18n';
 import { formatMoney } from '../lib/format';
 import { useShowCard } from './layout';
+import { useMe } from '../components/useMe';
+import { usageShare, worstLevel } from '../lib/quota';
 
 /**
  * The chips in the head: at most two problems that need you (overdue, deadlines in 14 days), each
  * a button to its card. Zero counts are not shown. System trouble (blocked files, AI service
- * offline, processing errors) is one "System" chip, and only for the people who can fix it.
+ * offline, processing errors) is one "System" chip, and only for the people who can fix it. Your
+ * own storage or document limit at 90 % or more is a chip too (to the inbox, to clean up).
  */
 export function LageChips({ a, d }: { a: Attention | undefined; d: Dashboard | undefined }) {
   const t = useT();
   const show = useShowCard();
   const auth = useQuery({ queryKey: ['auth'], queryFn: api.authStatus, staleTime: 60_000, retry: false });
+  const usage = useMe().data?.usage;
   if (!a || !d) return <span className="lage" aria-hidden="true" />;
   const overdue = a.tasks.filter((x) => x.bucket === 'overdue');
   const overdueSum = overdue.reduce((s, x) => s + (x.amount ?? 0), 0);
@@ -44,6 +48,14 @@ export function LageChips({ a, d }: { a: Attention | undefined; d: Dashboard | u
         <button type="button" className="lage-chip warn" onClick={() => show('feed')} title={t('dash.lage.soonTitle')}>
           <Hourglass /> {t('dash.lage.soon', { count: soon })}
         </button>
+      )}
+      {usage && worstLevel(usage) !== 'ok' && (
+        <Link to="/inbox" className={`lage-chip ${worstLevel(usage) === 'full' ? 'danger' : 'warn'}`} title={t('quota.chipTitle')}>
+          <HardDrive />{' '}
+          {worstLevel(usage) === 'full'
+            ? t('quota.chipFull')
+            : t('quota.chipWarn', { pct: Math.round(100 * Math.max(usageShare(usage.usedBytes, usage.maxBytes), usageShare(usage.usedDocs, usage.maxDocs))) })}
+        </Link>
       )}
       {system && (
         <Link to={system.to} className="lage-chip system" title={t('dash.lage.system')}>

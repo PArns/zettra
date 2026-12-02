@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Plus, ShieldCheck } from 'lucide-react';
+import { KeyRound, Plus, ShieldCheck, Trash, Users } from 'lucide-react';
 import { useState } from 'react';
-import { api, ApiError, type AdminOverview } from '../api';
+import { api, ApiError, type AdminGroup, type AdminGroups, type AdminOverview, type Feature } from '../api';
+import { formatBytes, gbOf, parseGb, usageShare } from '../lib/quota';
 import { PageHeader, PageSkeleton, useToast } from '../components/ui';
 import { lookup, useT } from '../i18n';
 import { formatDate, formatMoney, formatNumber } from '../lib/format';
+import { intlLocale } from '../i18n';
 
 const TOKEN_KEY = 'zettra.adminToken';
 const usd = (n: number) => formatMoney(n, 'USD', n < 1 ? 4 : 2);
@@ -296,6 +298,11 @@ function AdminView({ token, o }: { token: string; o: AdminOverview }) {
       )}
       {createdInfo?.inviteError && <div className="error-box">{createdInfo.inviteError}</div>}
 
+      <h2>
+        <Users size={17} /> {t('admin.groups.title')}
+      </h2>
+      <GroupsSection token={token} tenants={o.tenants} />
+
       <h2>{t('admin.system.title')}</h2>
       <div className="table-wrap panel">
         <div className="table-scroll">
@@ -456,5 +463,219 @@ function SeedButton({ token, tenantId, tenantName, onDone }: { token: string; te
     <button type="button" className="btn sm" style={{ marginTop: 4 }} disabled={seed.isPending} onClick={() => window.confirm(t('admin.tenants.seedConfirm', { name: tenantName })) && seed.mutate()}>
       {seed.isPending ? t('admin.tenants.seeding') : t('admin.tenants.seed')}
     </button>
+  );
+}
+
+/** Groups of one tenant: limits and features per group, the default group, and who is in which. */
+function GroupsSection({ token, tenants }: { token: string; tenants: AdminOverview['tenants'] }) {
+  const t = useT();
+  const [tenantId, setTenantId] = useState(tenants[0]?.id ?? '');
+  const q = useQuery({ queryKey: ['admin-groups', token, tenantId], queryFn: () => api.admin.groups(token, tenantId), enabled: !!tenantId });
+  if (!tenantId) return null;
+  return (
+    <>
+      {tenants.length > 1 && (
+        <select className="field groups-tenant" value={tenantId} onChange={(e) => setTenantId(e.target.value)} aria-label={t('admin.tenants.tenant')}>
+          {tenants.map((tn) => (
+            <option key={tn.id} value={tn.id}>
+              {tn.name}
+            </option>
+          ))}
+        </select>
+      )}
+      {q.data ? <GroupsView token={token} tenantId={tenantId} g={q.data} /> : <div className="skeleton" style={{ height: 160, borderRadius: 16 }} />}
+    </>
+  );
+}
+
+function GroupsView({ token, tenantId, g }: { token: string; tenantId: string; g: AdminGroups }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const refresh = () => void qc.invalidateQueries({ queryKey: ['admin-groups'] });
+  const run = (p: Promise<unknown>, done: string) =>
+    p.then(
+      () => {
+        toast(done);
+        refresh();
+      },
+      (e: Error) => toast(t('common.error', { message: e.message })),
+    );
+  const tag = intlLocale();
+  return (
+    <>
+      <div className="table-wrap panel">
+        <div className="table-scroll">
+          <table className="grid groups-table">
+            <thead>
+              <tr>
+                <th>{t('admin.groups.name')}</th>
+                <th>{t('admin.groups.storage')}</th>
+                <th>{t('admin.groups.documents')}</th>
+                <th>{t('admin.groups.features')}</th>
+                <th>{t('admin.groups.members')}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {g.groups.map((grp) => (
+                <GroupRow key={grp.id} grp={grp} all={g} isDefault={grp.id === g.defaultGroupId} onSave={(input) => run(api.admin.saveGroup(token, tenantId, input, grp.id), t('admin.groups.saved'))}
+                  onDefault={() => run(api.admin.setDefaultGroup(token, tenantId, grp.id), t('admin.groups.saved'))}
+                  onDelete={(moveTo) => run(api.admin.deleteGroup(token, tenantId, grp.id, moveTo), t('admin.groups.deleted'))} />
+              ))}
+              <GroupRow key={`new-${g.groups.length}`} all={g} isDefault={false} onSave={(input) => run(api.admin.saveGroup(token, tenantId, input), t('admin.groups.created'))} />
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="table-wrap panel" style={{ marginTop: 12 }}>
+        <div className="table-scroll">
+          <table className="grid">
+            <thead>
+              <tr>
+                <th>{t('admin.groups.person')}</th>
+                <th>{t('admin.groups.group')}</th>
+                <th>{t('admin.groups.storage')}</th>
+                <th>{t('admin.groups.documents')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {g.users.map((u) => (
+                <tr key={u.id}>
+                  <td>
+                    <b>{u.displayName || u.email || '—'}</b>
+                    <div className="faint">
+                      {u.email ?? ''}
+                      {u.superadmin ? ` · ${t('admin.groups.superadmin')}` : ''}
+                    </div>
+                  </td>
+                  <td>
+                    <select className="field" value={u.groupId} aria-label={t('admin.groups.group')} onChange={(e) => run(api.admin.setUserGroup(token, tenantId, u.id, e.target.value), t('admin.groups.moved'))}>
+                      {g.groups.map((grp) => (
+                        <option key={grp.id} value={grp.id}>
+                          {grp.name}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="usage-cell">
+                    <span className={`quota-bar ${u.levels.bytes}`} aria-hidden="true">
+                      <span style={{ transform: `scaleX(${usageShare(u.usedBytes, u.maxBytes)})` }} />
+                    </span>
+                    <span className="quota-text tabular">
+                      {u.maxBytes === null ? t('quota.unlimitedOf', { used: formatBytes(u.usedBytes, tag) }) : t('quota.of', { used: formatBytes(u.usedBytes, tag), max: formatBytes(u.maxBytes, tag) })}
+                    </span>
+                  </td>
+                  <td className="usage-cell">
+                    <span className={`quota-bar ${u.levels.docs}`} aria-hidden="true">
+                      <span style={{ transform: `scaleX(${usageShare(u.usedDocs, u.maxDocs)})` }} />
+                    </span>
+                    <span className="quota-text tabular">
+                      {u.maxDocs === null ? t('quota.docsUnlimited', { used: formatNumber(u.usedDocs) }) : t('quota.docsOf', { used: formatNumber(u.usedDocs), max: formatNumber(u.maxDocs) })}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p className="admin-help">{t('admin.groups.help')}</p>
+    </>
+  );
+}
+
+/** One group (or, without `grp`, the row that creates a new one). */
+function GroupRow({
+  grp,
+  all,
+  isDefault,
+  onSave,
+  onDefault,
+  onDelete,
+}: {
+  grp?: AdminGroup;
+  all: AdminGroups;
+  isDefault: boolean;
+  onSave: (input: { name: string; maxBytes: number | null; maxDocs: number | null; features: Feature[] }) => void;
+  onDefault?: () => void;
+  onDelete?: (moveTo?: string) => void;
+}) {
+  const t = useT();
+  const [name, setName] = useState(grp?.name ?? '');
+  const [gb, setGb] = useState(gbOf(grp?.maxBytes ?? null, intlLocale()));
+  const [docs, setDocs] = useState(grp?.maxDocs == null ? '' : String(grp.maxDocs));
+  const [features, setFeatures] = useState<Feature[]>(grp?.features ?? all.features);
+  const [moveTo, setMoveTo] = useState<string | null>(null);
+  const bytes = parseGb(gb);
+  const docCount = docs.trim() === '' ? null : /^\d+$/.test(docs.trim()) ? Number(docs.trim()) : undefined;
+  const valid = name.trim().length > 0 && bytes !== undefined && docCount !== undefined;
+  const others = all.groups.filter((x) => x.id !== grp?.id);
+  return (
+    <tr className={grp ? '' : 'new-row'}>
+      <td>
+        <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('admin.groups.newGroup')} aria-label={t('admin.groups.name')} maxLength={60} />
+        {isDefault && <div className="faint" style={{ marginTop: 4 }}>{t('admin.groups.isDefault')}</div>}
+      </td>
+      <td>
+        <span className="budget-input">
+          <input className="field" value={gb} onChange={(e) => setGb(e.target.value)} placeholder="∞" inputMode="decimal" aria-label={t('admin.groups.storage')} />
+          GB
+        </span>
+      </td>
+      <td>
+        <input className="field groups-docs" value={docs} onChange={(e) => setDocs(e.target.value)} placeholder="∞" inputMode="numeric" aria-label={t('admin.groups.documents')} />
+      </td>
+      <td>
+        <div className="feature-toggles">
+          {all.features.map((f) => (
+            <label key={f} className="toggle">
+              <input type="checkbox" checked={features.includes(f)} onChange={(e) => setFeatures((cur) => (e.target.checked ? [...cur, f] : cur.filter((x) => x !== f)))} /> {t(`admin.groups.featureNames.${f}`)}
+            </label>
+          ))}
+        </div>
+      </td>
+      <td className="tabular">{grp ? formatNumber(grp.members) : ''}</td>
+      <td>
+        <div className="group-actions">
+          <button className="btn sm primary" disabled={!valid} onClick={() => valid && onSave({ name: name.trim(), maxBytes: bytes, maxDocs: docCount, features })}>
+            {grp ? t('common.save') : t('admin.groups.create')}
+          </button>
+          {grp && !isDefault && (
+            <button className="btn sm" onClick={onDefault}>
+              {t('admin.groups.makeDefault')}
+            </button>
+          )}
+          {grp && !isDefault && moveTo === null && (
+            <button
+              className="icon-btn no"
+              title={t('admin.groups.delete')}
+              aria-label={t('admin.groups.delete')}
+              onClick={() => (grp.members > 0 ? setMoveTo(all.defaultGroupId ?? others[0]?.id ?? '') : window.confirm(t('admin.groups.deleteConfirm', { name: grp.name })) && onDelete?.())}
+            >
+              <Trash />
+            </button>
+          )}
+          {grp && moveTo !== null && (
+            <span className="move-members">
+              <select className="field" value={moveTo} onChange={(e) => setMoveTo(e.target.value)} aria-label={t('admin.groups.moveTo', { count: grp.members })}>
+                {others.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {t('admin.groups.moveTo', { count: grp.members })} {o.name}
+                  </option>
+                ))}
+              </select>
+              <button className="btn sm danger" onClick={() => onDelete?.(moveTo)}>
+                {t('admin.groups.delete')}
+              </button>
+              <button className="btn sm" onClick={() => setMoveTo(null)}>
+                {t('common.cancel')}
+              </button>
+            </span>
+          )}
+        </div>
+      </td>
+    </tr>
   );
 }

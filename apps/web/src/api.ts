@@ -436,9 +436,45 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The JSON error body (e.g. `{ code: 'quota_exceeded', limit: 'bytes' }`). */
+    readonly data: Record<string, unknown> = {},
   ) {
     super(message);
   }
+}
+
+export type Feature = 'ask' | 'cloud_ai' | 'meetings' | 'connectors' | 'mcp' | 'cases' | 'memory' | 'map' | 'demo';
+export type QuotaLevel = 'ok' | 'warn' | 'full';
+export interface Usage {
+  usedBytes: number;
+  usedDocs: number;
+  maxBytes: number | null;
+  maxDocs: number | null;
+  levels: { bytes: QuotaLevel; docs: QuotaLevel };
+}
+export interface Me {
+  features: Feature[];
+  usage: Usage;
+}
+export interface AdminGroup {
+  id: string;
+  name: string;
+  maxBytes: number | null;
+  maxDocs: number | null;
+  features: Feature[];
+  members: number;
+}
+export interface AdminGroups {
+  defaultGroupId: string | null;
+  features: Feature[];
+  groups: AdminGroup[];
+  users: Array<Usage & { id: string; email: string | null; displayName: string; role: string; groupId: string; superadmin: boolean }>;
+}
+export interface GroupInput {
+  name: string;
+  maxBytes: number | null;
+  maxDocs: number | null;
+  features: Feature[];
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -450,12 +486,14 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (res.status === 401 && !path.startsWith('/api/auth/')) window.dispatchEvent(new Event('zettra:unauthorized'));
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`;
+    let data: Record<string, unknown> = {};
     try {
-      message = ((await res.json()) as { error?: string }).error ?? message;
+      data = (await res.json()) as Record<string, unknown>;
+      if (typeof data.error === 'string') message = data.error;
     } catch {
       /* not JSON */
     }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, data);
   }
   return res.json() as Promise<T>;
 }
@@ -579,6 +617,15 @@ export const api = {
       request<{ id: string; inviteLink?: string; inviteError?: string; seeded?: number }>('/api/admin/tenants', adminInit(token, { method: 'POST', body: JSON.stringify(input) })),
     seedTenant: (token: string, id: string, force = false) =>
       request<{ items: number; skipped: boolean }>(`/api/admin/tenants/${id}/seed`, adminInit(token, { method: 'POST', body: JSON.stringify({ force }) })),
+    groups: (token: string, tenantId: string) => request<AdminGroups>(`/api/admin/tenants/${tenantId}/groups`, adminInit(token)),
+    saveGroup: (token: string, tenantId: string, input: GroupInput, id?: string) =>
+      request<{ id: string }>(`/api/admin/tenants/${tenantId}/groups${id ? `/${id}` : ''}`, adminInit(token, { method: id ? 'PUT' : 'POST', body: JSON.stringify(input) })),
+    deleteGroup: (token: string, tenantId: string, id: string, moveTo?: string) =>
+      request<{ ok: true }>(`/api/admin/tenants/${tenantId}/groups/${id}${moveTo ? `?moveTo=${moveTo}` : ''}`, adminInit(token, { method: 'DELETE' })),
+    setDefaultGroup: (token: string, tenantId: string, groupId: string) =>
+      request<{ ok: true }>(`/api/admin/tenants/${tenantId}/default-group`, adminInit(token, { method: 'PUT', body: JSON.stringify({ groupId }) })),
+    setUserGroup: (token: string, tenantId: string, userId: string, groupId: string) =>
+      request<{ ok: true }>(`/api/admin/tenants/${tenantId}/users/${userId}/group`, adminInit(token, { method: 'PUT', body: JSON.stringify({ groupId }) })),
   },
   cases: (status?: CaseStatus, domain?: string) => {
     const q = new URLSearchParams();
@@ -633,7 +680,12 @@ export const api = {
       users: Array<{ id: string; email: string | null; displayName: string; role: string; lastLoginAt: string | null; isYou: boolean }>;
       invites: Array<{ email: string; role: string; expiresAt: string }>;
     }>('/api/account/people'),
-  invite: (input: { email: string; role: 'owner' | 'member'; displayName?: string }) =>
+  me: () => request<Me>('/api/account/me'),
+  groups: () => request<{ defaultGroupId: string | null; groups: Array<{ id: string; name: string }> }>('/api/account/groups'),
+  mcpTokens: () => request<Array<{ id: string; name: string; createdAt: string; lastUsedAt: string | null }>>('/api/account/mcp-tokens'),
+  createMcpToken: (name: string) => request<{ id: string; token: string; name: string }>('/api/account/mcp-tokens', { method: 'POST', ...jsonBody({ name }) }),
+  revokeMcpToken: (id: string) => request<{ ok: true }>(`/api/account/mcp-tokens/${id}`, { method: 'DELETE' }),
+  invite: (input: { email: string; role: 'owner' | 'member'; displayName?: string; groupId?: string }) =>
     request<{ link: string; expiresAt: string }>('/api/account/invites', { method: 'POST', ...jsonBody(input) }),
   resetLink: (userId: string) => request<{ link: string; expiresAt: string }>(`/api/account/users/${userId}/reset`, { method: 'POST', ...jsonBody({}) }),
   linkInfo: (token: string) => request<{ purpose: 'invite' | 'reset'; email: string; displayName: string | null; tenantName: string }>('/api/auth/link', { method: 'POST', ...jsonBody({ token }) }),
