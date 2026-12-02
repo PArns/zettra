@@ -1874,7 +1874,13 @@ h2 svg { color: var(--ink-3); width: 18px; height: 18px; }
 .fab-head { display: flex; align-items: center; gap: 6px; font-size: 14px; }
 .fab-note { width: 100%; min-height: 120px; resize: vertical; font-size: 15px; }
 /* The quick note's editor: one fixed box (also while it loads), the text scrolls inside it. */
-.fab-note.qn-box { height: 148px; min-height: 0; resize: none; padding: 0; overflow: hidden; cursor: text; }
+.fab-note.qn-box { min-height: 0; resize: none; padding: 0; overflow: hidden; cursor: text; }
+/* The handle under the box: a short pill, with a 36 px tall hit area that overlaps the gap. */
+.qn-resize { position: relative; height: 12px; margin: -10px 0 -6px; display: flex; justify-content: center; align-items: center; cursor: ns-resize; touch-action: none; border-radius: var(--r-pill); outline: none; }
+.qn-resize::before { content: ''; position: absolute; inset: -12px 0; }
+.qn-resize > span { width: 40px; height: 4px; border-radius: var(--r-pill); background: var(--line-strong, var(--ink-3)); opacity: 0.5; transition: opacity 0.15s; }
+.qn-resize:hover > span, .qn-resize:focus-visible > span { opacity: 1; }
+.qn-resize:focus-visible > span { background: var(--blue); }
 .qn-box .qn-field { height: 100%; }
 .qn-box .qn-editor { height: 100%; min-height: 0; overflow-y: auto; padding: 9px 12px; font-size: 15px; line-height: 1.55; outline: none; scrollbar-gutter: stable; }
 .qn-box .qn-fallback { color: var(--ink-3); }

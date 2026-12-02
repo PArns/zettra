@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from 'rea
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { captureState } from '../lib/capture';
+import { clampHeight, loadHeight, NOTE_HEIGHT, saveHeight } from '../lib/noteHeight';
 import { onLaunchFiles, takeShared } from '../lib/pwa';
 import { useDropTarget } from '../lib/dnd';
 import { useT } from '../i18n';
@@ -186,6 +187,50 @@ function SheetHead({ title, onBack }: { title: string; onBack: () => void }) {
   );
 }
 
+/** Drag (mouse, pen, finger) or arrow keys change the writing box's height; it is remembered. */
+function NoteResizer({ height, onChange, label }: { height: number; onChange: (px: number) => void; label: string }) {
+  const set = (px: number) => {
+    const h = clampHeight(px, window.innerHeight);
+    onChange(h);
+    saveHeight(h);
+  };
+  return (
+    <div
+      className="qn-resize"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label={label}
+      aria-valuenow={height}
+      aria-valuemin={NOTE_HEIGHT.min}
+      tabIndex={0}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        const startY = e.clientY;
+        const start = height;
+        const el = e.currentTarget;
+        el.setPointerCapture(e.pointerId);
+        const move = (ev: PointerEvent) => set(start + ev.clientY - startY);
+        const up = () => {
+          el.removeEventListener('pointermove', move);
+          el.removeEventListener('pointerup', up);
+          el.removeEventListener('pointercancel', up);
+        };
+        el.addEventListener('pointermove', move);
+        el.addEventListener('pointerup', up);
+        el.addEventListener('pointercancel', up);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          set(height + (e.key === 'ArrowDown' ? NOTE_HEIGHT.step : -NOTE_HEIGHT.step));
+        }
+      }}
+    >
+      <span aria-hidden="true" />
+    </div>
+  );
+}
+
 /**
  * A quick note: rich text with "@" and "/" (see QuickEditor), files alongside. Saved through the
  * inbox note path (duplicate check on the plain text), with the rich page, so mentions become
@@ -193,6 +238,7 @@ function SheetHead({ title, onBack }: { title: string; onBack: () => void }) {
  */
 function QuickNote({ initial, onBack, onDone }: { initial?: { text: string; files: File[] } | null; onBack: () => void; onDone: () => void }) {
   const t = useT();
+  const [boxHeight, setBoxHeight] = useState(() => clampHeight(loadHeight(), window.innerHeight));
   const toast = useToast();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -270,7 +316,7 @@ function QuickNote({ initial, onBack, onDone }: { initial?: { text: string; file
     >
       <SheetHead title={t('fab.note')} onBack={onBack} />
       {/* Same box before and after the editor loads: the sheet never changes height. */}
-      <div className="field fab-note qn-box">
+      <div className="field fab-note qn-box" style={{ height: boxHeight }}>
         <Suspense fallback={<div className="ed-content qn-editor qn-fallback">{t('fab.notePlaceholder')}</div>}>
           <QuickEditor
             initialText={initial?.text}
@@ -283,6 +329,7 @@ function QuickNote({ initial, onBack, onDone }: { initial?: { text: string; file
           />
         </Suspense>
       </div>
+      <NoteResizer height={boxHeight} onChange={setBoxHeight} label={t('fab.resizeNote')} />
       <CaptureList files={files.files} onRemove={files.remove} />
       {picker(pickFile, {})}
       {picker(pickPhoto, { accept: 'image/*', capture: 'environment' })}
