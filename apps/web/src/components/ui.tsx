@@ -14,7 +14,7 @@ import {
   User,
   type LucideIcon,
 } from 'lucide-react';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { Ellipsis } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useI18n, useT, LOCALES, type Locale } from '../i18n';
@@ -307,21 +307,26 @@ export function Portal({ children }: { children: ReactNode }) {
 }
 
 /** Rarely used actions behind a "…" button, so the visible row keeps only what matters. */
+/** Closes a popover on a click outside `ref` or on Escape, while `open`. */
+export function useDismiss(open: boolean, close: () => void, ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && close();
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    window.addEventListener('mousedown', away);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('mousedown', away);
+      window.removeEventListener('keydown', esc);
+    };
+  }, [open, close, ref]);
+}
+
 export function MoreMenu({ items }: { items: Array<{ icon: LucideIcon; label: string; onSelect: () => void; danger?: boolean }> }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    window.addEventListener('mousedown', close);
-    window.addEventListener('keydown', esc);
-    return () => {
-      window.removeEventListener('mousedown', close);
-      window.removeEventListener('keydown', esc);
-    };
-  }, [open]);
+  useDismiss(open, () => setOpen(false), ref);
   return (
     <div className="menu-wrap" ref={ref}>
       <button type="button" className="icon-btn" aria-label={t('common.moreActions')} title={t('common.moreActions')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>

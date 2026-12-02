@@ -9,6 +9,7 @@ import { previousPath } from '../lib/trail';
 const PAGE_LABEL: Record<string, MessageKey> = {
   '/': 'nav.zia',
   '/inbox': 'nav.inbox',
+  '/notes': 'nav.notes',
   '/review': 'nav.review',
   '/calendar': 'nav.calendar',
   '/cases': 'nav.cases',
