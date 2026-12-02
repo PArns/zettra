@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../src/api/app.js';
 import { createTenant } from '../src/bootstrap.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { withTenant } from '../src/db/db.js';
+import { withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { search } from '../src/services/search.js';
 import { setupTestApp } from './helpers.js';
@@ -176,7 +176,7 @@ describe('meetings: speakers, questions, voiceprints', () => {
     expect(annas.every((u) => u.personId === anna && u.personName === 'Anna Berger' && u.review === 'confirmed')).toBe(true);
     expect(m.questions.map((q) => q.label)).toEqual(['SPEAKER_01']); // Bob's voice is not Anna's
 
-    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    await withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => {
       const vp = await tx.selectFrom('voiceprint').selectAll().where('person_id', '=', anna).executeTakeFirstOrThrow();
       expect(vp.seconds).toBeCloseTo(13, 0);
       expect(vp.embedding[0]).toBeCloseTo(1, 3);
@@ -197,7 +197,7 @@ describe('meetings: speakers, questions, voiceprints', () => {
     expect(q.candidates.map((c) => c.name)).toEqual(['Anna Berger']);
     expect(q.candidates[0]!.score).toBeGreaterThan(0.5);
     expect(q.candidates[0]!.score).toBeLessThan(0.75);
-    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    await withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => {
       const edge = await tx.selectFrom('edge').select(['review', 'origin']).where('src', '=', note2).where('dst', '=', anna).where('kind', '=', 'participant').executeTakeFirstOrThrow();
       expect(edge).toEqual({ review: 'unreviewed', origin: 'model' });
       // A machine match never trains the voiceprint (invariant 14).
@@ -267,7 +267,7 @@ describe('meetings: speakers, questions, voiceprints', () => {
     const after = await meeting(note1);
     expect(after.utterances.map((u) => u.id)).toEqual(before.utterances.map((u) => u.id));
     expect(after.utterances[1]).toMatchObject({ personId: anna, origin: 'user', review: 'confirmed' });
-    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    await withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => {
       expect((await tx.selectFrom('speaker_question').select('id').where('recording_id', '=', rec1).execute()).length).toBe(2);
     });
 
@@ -289,14 +289,14 @@ describe('meetings: speakers, questions, voiceprints', () => {
 
   it('isolates utterances and voiceprints between tenants', async () => {
     const other = await createTenant(ctx.db, 'Andere');
-    await withTenant(ctx.db, other.tenantId, async (tx) => {
+    await withTenant(ctx.db, asSystem(other.tenantId), async (tx) => {
       expect(await tx.selectFrom('utterance').select('id').execute()).toEqual([]);
       expect(await tx.selectFrom('voiceprint').select('person_id').execute()).toEqual([]);
       expect(await tx.selectFrom('speaker_question').select('id').execute()).toEqual([]);
       expect(await tx.selectFrom('note_mark').select('id').execute()).toEqual([]);
     });
     await expect(
-      withTenant(ctx.db, other.tenantId, (tx) => tx.insertInto('voiceprint').values({ person_id: anna, tenant_id: actor.tenantId, embedding: [1, 0] }).execute()),
+      withTenant(ctx.db, asSystem(other.tenantId), (tx) => tx.insertInto('voiceprint').values({ person_id: anna, tenant_id: actor.tenantId, embedding: [1, 0] }).execute()),
     ).rejects.toThrow();
     const otherApi = createApi(ctx, other);
     expect((await otherApi.request(`/api/meetings/${note1}`)).status).toBe(404);
@@ -318,7 +318,7 @@ describe('meetings: speakers, questions, voiceprints', () => {
     expect(calls.diarize).toBe(diarCalls);
     expect(m.utterances).toMatchObject([{ text: 'Ohne Sprechererkennung.', label: null, personId: null }]);
     expect(m.questions).toEqual([]);
-    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    await withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => {
       const leftover = await tx.selectFrom('extraction').select('output').where('step', '=', 'diarize').execute();
       expect(leftover.every((x) => !('embeddings' in x.output))).toBe(true);
     });

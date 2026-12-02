@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../src/api/app.js';
 import { createTenant } from '../src/bootstrap.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { withTenant } from '../src/db/db.js';
+import { withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { dashboard } from '../src/services/dashboard.js';
 import { ingest } from '../src/services/ingest.js';
@@ -160,11 +160,11 @@ describe('tenancy (invariant 9)', () => {
     expect((await search(ctx, other, { q: 'Zebra' })).hits[0]!.node.id).toBe(secret);
 
     // Even a raw query without a tenant filter only sees the current tenant's rows.
-    const visible = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('id', '=', secret).execute());
+    const visible = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('id').where('id', '=', secret).execute());
     expect(visible).toHaveLength(0);
     // Writing into another tenant is refused by the policy.
     await expect(
-      withTenant(ctx.db, actor.tenantId, (tx) => tx.updateTable('node').set({ title: 'x' }).where('tenant_id', '=', other.tenantId).execute()),
+      withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.updateTable('node').set({ title: 'x' }).where('tenant_id', '=', other.tenantId).execute()),
     ).resolves.toEqual([expect.objectContaining({ numUpdatedRows: 0n })]);
   });
 });

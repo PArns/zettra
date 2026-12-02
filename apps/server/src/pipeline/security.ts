@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { assessFile, combineVerdict, type SecurityAssessment, type SecurityVerdict } from '@zettra/core';
 import type { AppContext } from '../context.js';
 import { sql } from 'kysely';
-import { json, newId, withTenant } from '../db/db.js';
+import { json, newId, withTenant, asSystem } from '../db/db.js';
 import type { AvResult } from '../security/clamav.js';
 
 export const SECURITY_VERSION = 'security-v1';
@@ -35,7 +35,7 @@ export async function securityStep(
     .update([node.blob_sha256, node.original_name ?? '', ctx.av ? 'clamav' : 'heuristic'].join('\u0000'))
     .digest('hex');
   if (!force) {
-    const previous = await withTenant(ctx.db, tenantId, (tx) =>
+    const previous = await withTenant(ctx.db, asSystem(tenantId), (tx) =>
       tx
         .selectFrom('extraction')
         .select('output')
@@ -61,7 +61,7 @@ export async function securityStep(
   const verdict = combineVerdict(assessment, av);
   const reasons = [...(av.status === 'infected' ? [`virus: ${av.signature}`] : []), ...assessment.reasons];
 
-  await withTenant(ctx.db, tenantId, async (tx) => {
+  await withTenant(ctx.db, asSystem(tenantId), async (tx) => {
     await tx
       .insertInto('extraction')
       .values({

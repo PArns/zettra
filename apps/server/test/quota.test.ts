@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi, featureFor } from '../src/api/app.js';
 import { createTenant } from '../src/bootstrap.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { newId, withTenant } from '../src/db/db.js';
+import { newId, withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { FEATURES, saveGroup, tenantGroups } from '../src/services/groups.js';
 import { ingest } from '../src/services/ingest.js';
@@ -36,7 +36,7 @@ const usage = (a: Actor) => accountUsage(ctx, a);
 async function person(limits: { maxBytes?: number | null; maxDocs?: number | null } = {}, features: readonly string[] = FEATURES, tenant: Actor = owner): Promise<{ actor: Actor; groupId: string }> {
   const groupId = (await saveGroup(ctx, tenant.tenantId, { name: `g-${newId().slice(-8)}`, maxBytes: limits.maxBytes ?? null, maxDocs: limits.maxDocs ?? null, features: features as (typeof FEATURES)[number][] })) as string;
   const userId = newId();
-  await withTenant(ctx.db, tenant.tenantId, (tx) => tx.insertInto('app_user').values({ id: userId, tenant_id: tenant.tenantId, email: `${userId}@example.org`, group_id: groupId }).execute());
+  await withTenant(ctx.db, asSystem(tenant.tenantId), (tx) => tx.insertInto('app_user').values({ id: userId, tenant_id: tenant.tenantId, email: `${userId}@example.org`, group_id: groupId }).execute());
   return { actor: { ...tenant, userId }, groupId };
 }
 
@@ -89,7 +89,7 @@ describe('limits', () => {
     expect(standard.features).toEqual(expect.arrayContaining([...FEATURES]));
     await saveGroup(ctx, owner.tenantId, { name: 'Standard', maxBytes: 1000, maxDocs: 7, features: [...FEATURES] }, standard.id);
     const userId = newId();
-    await withTenant(ctx.db, owner.tenantId, (tx) => tx.insertInto('app_user').values({ id: userId, tenant_id: owner.tenantId, email: 'new@example.org' }).execute());
+    await withTenant(ctx.db, asSystem(owner.tenantId), (tx) => tx.insertInto('app_user').values({ id: userId, tenant_id: owner.tenantId, email: 'new@example.org' }).execute());
     const a = { ...owner, userId };
     expect(await usage(a)).toMatchObject({ maxBytes: 1000, maxDocs: 7, usedDocs: 0 });
     const roomy = (await saveGroup(ctx, owner.tenantId, { name: 'Roomy', maxBytes: null, maxDocs: 100, features: [...FEATURES] })) as string;
@@ -135,7 +135,7 @@ describe('limits', () => {
     const r = await ingest(ctx, a, { bytes: zip(files), filename: 'bundle.zip', mime: 'application/zip', source: 'upload' });
     await runPipeline(ctx, a.tenantId, r.nodeId);
     expect((await usage(a)).usedDocs).toBe(3); // the archive itself + 2 entries
-    const archive = await withTenant(ctx.db, a.tenantId, (tx) => tx.selectFrom('node').select('props').where('id', '=', r.nodeId).executeTakeFirstOrThrow());
+    const archive = await withTenant(ctx.db, asSystem(a.tenantId), (tx) => tx.selectFrom('node').select('props').where('id', '=', r.nodeId).executeTakeFirstOrThrow());
     expect(archive.props).toMatchObject({ droppedAttachments: 4, droppedReason: 'quota' });
   });
 
@@ -191,9 +191,9 @@ describe('limits', () => {
     await ingest(ctx, b, { bytes: enc(`fremd ${newId()}`), filename: 'x.txt', source: 'upload' });
     const mine = (await tenantGroups(ctx, owner.tenantId))!;
     expect(mine.users.some((u) => u.id === b.userId)).toBe(false);
-    const seen = await withTenant(ctx.db, owner.tenantId, (tx) => tx.selectFrom('user_usage').select('user_id').execute());
+    const seen = await withTenant(ctx.db, asSystem(owner.tenantId), (tx) => tx.selectFrom('user_usage').select('user_id').execute());
     expect(seen.some((r) => r.user_id === b.userId)).toBe(false);
-    const groupsSeen = await withTenant(ctx.db, owner.tenantId, (tx) => tx.selectFrom('user_group').select('tenant_id').execute());
+    const groupsSeen = await withTenant(ctx.db, asSystem(owner.tenantId), (tx) => tx.selectFrom('user_group').select('tenant_id').execute());
     expect(groupsSeen.every((g) => g.tenant_id === owner.tenantId)).toBe(true);
     // Moving a person of another tenant through this tenant's admin route does nothing.
     const res = await createApi(ctx, owner).request(`/api/admin/tenants/${owner.tenantId}/users/${b.userId}/group`, {

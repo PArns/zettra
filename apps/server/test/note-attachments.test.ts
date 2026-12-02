@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../src/api/app.js';
 import { createTenant } from '../src/bootstrap.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { withTenant } from '../src/db/db.js';
+import { withTenant, asSystem } from '../src/db/db.js';
 import { setupTestApp } from './helpers.js';
 
 let ctx: AppContext;
@@ -26,7 +26,7 @@ async function upload(name: string, text: string, a = api): Promise<string> {
   return ((await r.json()) as { results: Array<{ nodeId: string }> }).results[0]!.nodeId;
 }
 const attachments = (noteId: string) =>
-  withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('edge').select(['src', 'origin', 'review']).where('dst', '=', noteId).where('kind', '=', 'attachment_of').orderBy('src').execute());
+  withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('edge').select(['src', 'origin', 'review']).where('dst', '=', noteId).where('kind', '=', 'attachment_of').orderBy('src').execute());
 
 describe('quick note with files', () => {
   it('links the uploaded files to the note as one capture; the same text again reuses the note', async () => {
@@ -57,11 +57,11 @@ describe('quick note with files', () => {
   it('refuses unknown or foreign attachments before anything is written', async () => {
     const other = await createTenant(ctx.db, 'other');
     const foreign = await upload('fremd.txt', 'Fremde Datei', createApi(ctx, other));
-    const before = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('type', '=', 'note').execute());
+    const before = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('id').where('type', '=', 'note').execute());
     expect((await json('/api/inbox/note', { text: 'Mit fremder Datei', attachments: [foreign] })).status).toBe(404);
     expect((await json('/api/notes', { title: 'Editor', attachments: [foreign] })).status).toBe(404);
     expect((await json('/api/inbox/note', { text: 'x', attachments: ['nope'] })).status).toBe(400);
-    const after = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('type', '=', 'note').execute());
+    const after = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('id').where('type', '=', 'note').execute());
     expect(after).toHaveLength(before.length);
   });
 

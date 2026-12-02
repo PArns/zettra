@@ -3,7 +3,7 @@ import { createApi } from '../src/api/app.js';
 import { createAccount } from '../src/connectors/accounts.js';
 import { upsertEvents } from '../src/connectors/calendar.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { withTenant } from '../src/db/db.js';
+import { withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { ask } from '../src/services/ask.js';
 import { sessionUser } from '../src/services/auth.js';
@@ -101,7 +101,7 @@ beforeAll(async () => {
   });
   mailId = (await ingest(ctx, kim, { bytes: eml, filename: 'mail.eml', mime: 'message/rfc822', source: `imap:${accountId}`, sourceRef: '<zebra-1@heimlich.example>', type: 'email', props: { accountId } })).nodeId;
   await runPipeline(ctx, kim.tenantId, mailId);
-  const children = await withTenant(ctx.db, kim.tenantId, (tx) => tx.selectFrom('edge').select('src').where('dst', '=', mailId).where('kind', '=', 'attachment_of').execute());
+  const children = await withTenant(ctx.db, asSystem(kim.tenantId), (tx) => tx.selectFrom('edge').select('src').where('dst', '=', mailId).where('kind', '=', 'attachment_of').execute());
   for (const ch of children) await runPipeline(ctx, kim.tenantId, ch.src);
   // …and an appointment from the same personal account.
   const ev = await upsertEvents(ctx, kim, [{ key: 'zebra-ev', uid: 'zebra-ev', title: `${SECRET} Termin`, start: '2026-12-10T09:00:00.000Z', end: '2026-12-10T10:00:00.000Z', allDay: false, attendees: [], recurring: false, sequence: 0 }], { source: `cal:${accountId}`, accountId });
@@ -113,7 +113,7 @@ afterAll(async () => {
 
 describe('M2: personal accounts are private on every read path', () => {
   it('what a personal account syncs is personal — with attachments, tasks and events', async () => {
-    const rows = await withTenant(ctx.db, kim.tenantId, (tx) =>
+    const rows = await withTenant(ctx.db, asSystem(kim.tenantId), (tx) =>
       tx.selectFrom('node').select(['type', 'visibility', 'owner_id', 'title']).where((eb) => eb.or([eb('title', 'like', `%${SECRET}%`), eb('original_name', '=', 'befund.txt'), eb('type', '=', 'task')])).execute(),
     );
     const byType = (t: string) => rows.filter((r) => r.type === t);
@@ -169,10 +169,10 @@ describe('M2: personal accounts are private on every read path', () => {
 
   it('the backfill (migration 0028) makes earlier items of personal accounts personal', async () => {
     const id = (await ingest(ctx, owner, { bytes: new TextEncoder().encode('alte Mail'), filename: 'alt.eml', source: 'imap:legacy', type: 'email' })).nodeId;
-    await withTenant(ctx.db, owner.tenantId, (tx) => tx.updateTable('node').set({ visibility: 'shared', props: JSON.stringify({ accountId }) }).where('id', '=', id).execute());
+    await withTenant(ctx.db, asSystem(owner.tenantId), (tx) => tx.updateTable('node').set({ visibility: 'shared', props: JSON.stringify({ accountId }) }).where('id', '=', id).execute());
     await ctx.db.executeQuery({ sql: `update node set visibility = 'shared' where id = $1`, parameters: [id], query: { kind: 'RawNode' } } as never).catch(() => undefined);
-    await withTenant(ctx.db, owner.tenantId, (tx) => tx.executeQuery({ sql: 'select zettra_apply_account_visibility($1::uuid)', parameters: [accountId], query: { kind: 'RawNode' } } as never));
-    const row = await withTenant(ctx.db, owner.tenantId, (tx) => tx.selectFrom('node').select(['visibility', 'owner_id']).where('id', '=', id).executeTakeFirstOrThrow());
+    await withTenant(ctx.db, asSystem(owner.tenantId), (tx) => tx.executeQuery({ sql: 'select zettra_apply_account_visibility($1::uuid)', parameters: [accountId], query: { kind: 'RawNode' } } as never));
+    const row = await withTenant(ctx.db, asSystem(owner.tenantId), (tx) => tx.selectFrom('node').select(['visibility', 'owner_id']).where('id', '=', id).executeTakeFirstOrThrow());
     expect(row).toEqual({ visibility: 'personal', owner_id: owner.userId });
   });
 });

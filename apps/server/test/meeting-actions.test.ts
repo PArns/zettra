@@ -4,7 +4,7 @@ import { localDay, parseDuePhrase } from '@zettra/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../src/api/app.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { json, newId, withTenant } from '../src/db/db.js';
+import { json, newId, withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { setupTestApp } from './helpers.js';
 
@@ -89,7 +89,7 @@ const meeting = async (noteId: string) => (await (await api.request(`/api/meetin
 
 async function person(name: string): Promise<string> {
   const id = newId();
-  await withTenant(ctx.db, actor.tenantId, (tx) =>
+  await withTenant(ctx.db, asSystem(actor.tenantId), (tx) =>
     tx.insertInto('node').values({ id, tenant_id: actor.tenantId, space_id: actor.spaceId, type: 'person', title: name, source: 'user', status: 'ready', props: json({}) }).execute(),
   );
   return id;
@@ -160,7 +160,7 @@ describe('meeting action items', () => {
       expect.objectContaining({ title: 'Raum buchen', due: null, done: false, assigneeId: null, fromRecording: false, at: 3 }),
       expect.objectContaining({ title: '@Anna Angebot schicken bis Freitag', due: parseDuePhrase('Freitag', today), assigneeId: anna, assigneeName: 'Anna Berger', at: 40 }),
     ]);
-    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    await withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => {
       const e = await tx.selectFrom('edge').select(['origin', 'review']).where('src', '=', m.actions.tasks[0]!.id).where('kind', '=', 'due_for').where('dst', '=', note).executeTakeFirstOrThrow();
       expect(e).toEqual({ origin: 'user', review: 'confirmed' });
     });
@@ -184,7 +184,7 @@ describe('meeting action items', () => {
     const u1 = m.utterances.find((u) => u.text.startsWith('Ich schicke'))!;
     expect(offer).toMatchObject({ title: 'Angebot schicken', due: '2026-12-04', duePhrase: 'Freitag', at: 5, utteranceId: u1.id, origin: 'model', assigneeId: null });
     expect(contract).toMatchObject({ title: 'Vertrag prüfen', due: '2026-12-07', assigneeId: bob, assigneeName: 'Bob Stein' });
-    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    await withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => {
       const row = await tx.selectFrom('action_item').selectAll().where('id', '=', offer!.id).executeTakeFirstOrThrow();
       expect(row).toMatchObject({ review: 'unreviewed', origin: 'model', speaker: 'Sprecher 1', quote: 'Ich schicke das Angebot bis Freitag.' });
       const run = await tx.selectFrom('model_run').selectAll().where('id', '=', row.model_run_id!).executeTakeFirstOrThrow();
@@ -225,7 +225,7 @@ describe('meeting action items', () => {
     expect(m.actions.suggestions).toEqual([]);
     const task = m.actions.tasks.find((x) => x.id === taskId)!;
     expect(task).toMatchObject({ title: 'Angebot an Müller schicken', due: '2026-12-04', assigneeId: anna, fromRecording: true, utteranceId: offer!.utteranceId, at: 5 });
-    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    await withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => {
       const states = await tx.selectFrom('action_item').select(['title', 'review', 'task_id']).where('meeting_id', '=', note).orderBy('at').execute();
       expect(states).toEqual([
         { title: 'Angebot an Müller schicken', review: 'confirmed', task_id: taskId },
@@ -264,7 +264,7 @@ describe('meeting action items', () => {
     const offer = mine.find((a) => a.title === 'Angebot schicken')!;
     const r = await api.request(`/api/action-items/${offer.id}/review`, jsonReq('POST', { accept: true, assigneeId: bob }));
     const { taskId } = (await r.json()) as { taskId: string };
-    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    await withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => {
       expect((await tx.selectFrom('action_item').select('assignee_id').where('id', '=', offer.id).executeTakeFirstOrThrow()).assignee_id).toBe(bob);
       const e = await tx.selectFrom('edge').select(['dst', 'review']).where('src', '=', taskId).where('kind', '=', 'assigned_to').execute();
       expect(e).toEqual([{ dst: bob, review: 'confirmed' }]);
@@ -323,7 +323,7 @@ describe('meeting action items', () => {
     expect(total(q)).toBeLessThan(before);
     expect(await badge()).toBe(total(q));
     // The recording went to the trash with its meeting.
-    expect((await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('deleted_at').where('id', '=', rec).executeTakeFirstOrThrow())).deleted_at).not.toBeNull();
+    expect((await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('deleted_at').where('id', '=', rec).executeTakeFirstOrThrow())).deleted_at).not.toBeNull();
 
     expect((await api.request(`/api/nodes/${n}/restore`, { method: 'POST' })).status).toBe(200);
     expect(total(await queue())).toBe(before);
@@ -331,7 +331,7 @@ describe('meeting action items', () => {
 
   it('dates count in the local zone: a meeting at 00:30 in Berlin is that day', async () => {
     const n4 = await newMeeting('Nachtschicht');
-    await withTenant(ctx.db, actor.tenantId, (tx) => tx.updateTable('node').set({ occurred_at: new Date('2026-12-03T23:30:00Z') }).where('id', '=', n4).execute());
+    await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.updateTable('node').set({ occurred_at: new Date('2026-12-03T23:30:00Z') }).where('id', '=', n4).execute());
     await api.request(`/api/meetings/${n4}/marks`, jsonReq('POST', { marks: [{ kind: 'text', t: 1, payload: { text: 'TODO: Bericht bis morgen' } }] }));
     expect((await meeting(n4)).actions.tasks[0]).toMatchObject({ title: 'Bericht bis morgen', due: '2026-12-05' }); // Fri 4 Dec in Berlin → Sat
     await ctx.db.updateTable('tenant').set({ timezone: 'America/New_York' }).where('id', '=', actor.tenantId).execute();
@@ -351,7 +351,7 @@ describe('meeting action items', () => {
       ['Kartons kaufen', null],
     ]);
     // Counted from the note's date in the local zone: 00:30 on Fri 4 Dec in Berlin → "morgen" is Sat.
-    await withTenant(ctx.db, actor.tenantId, (tx) => tx.updateTable('node').set({ occurred_at: new Date('2026-12-03T23:30:00Z') }).where('id', '=', id).execute());
+    await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.updateTable('node').set({ occurred_at: new Date('2026-12-03T23:30:00Z') }).where('id', '=', id).execute());
     const put = await api.request(`/api/nodes/${id}/page`, jsonReq('PUT', { baseVersion: 1, doc: { type: 'doc', content: [todo('Zähler ablesen bis Freitag'), todo('Kartons kaufen'), todo('Bericht bis morgen')] } }));
     expect(put.status).toBe(200);
     const later = ((await (await api.request('/api/tasks')).json()) as Array<{ title: string; docId: string | null; due: string | null }>).filter((t) => t.docId === id);

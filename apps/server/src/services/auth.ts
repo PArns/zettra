@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import type { Actor, AppContext } from '../context.js';
-import { newId, withTenant } from '../db/db.js';
+import { newId, withTenant, asSystem } from '../db/db.js';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number, opts: { N: number; r: number; p: number; maxmem: number }) => Promise<Buffer>;
 
@@ -169,7 +169,7 @@ export async function login(
       user_agent: input.userAgent?.slice(0, 300) ?? null,
     })
     .execute();
-  await withTenant(ctx.db, cred.tenant_id, (tx) => tx.updateTable('app_user').set({ last_login_at: new Date() }).where('id', '=', cred.user_id).execute());
+  await withTenant(ctx.db, asSystem(cred.tenant_id), (tx) => tx.updateTable('app_user').set({ last_login_at: new Date() }).where('id', '=', cred.user_id).execute());
   return { token };
 }
 
@@ -193,7 +193,7 @@ export async function sessionUser(ctx: AppContext, token: string | undefined): P
     await ctx.db.deleteFrom('session').where('token_hash', '=', hash).execute();
     return undefined;
   }
-  const user = await withTenant(ctx.db, s.tenant_id, async (tx) => {
+  const user = await withTenant(ctx.db, asSystem(s.tenant_id), async (tx) => {
     const u = await tx.selectFrom('app_user').select(['id', 'email', 'display_name', 'role', 'locale', 'timezone', 'timezone_auto', 'onboarded_at', 'onboarding_step']).where('id', '=', s.user_id).executeTakeFirst();
     const space = await tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirst();
     return u && space ? { u, spaceId: space.id } : undefined;
@@ -288,7 +288,7 @@ export async function createInvite(ctx: AppContext, actor: Actor, input: { email
  */
 export async function mayManageUser(ctx: AppContext, caller: { userId: string; superadmin: boolean }, tenantId: string, targetId: string): Promise<boolean> {
   if (caller.superadmin || caller.userId === targetId) return true;
-  const target = await withTenant(ctx.db, tenantId, (tx) => tx.selectFrom('app_user').select('role').where('id', '=', targetId).executeTakeFirst());
+  const target = await withTenant(ctx.db, asSystem(tenantId), (tx) => tx.selectFrom('app_user').select('role').where('id', '=', targetId).executeTakeFirst());
   const cred = await ctx.db.selectFrom('credential').select('is_superadmin').where('user_id', '=', targetId).executeTakeFirst();
   return !!target && target.role !== 'owner' && cred?.is_superadmin !== true;
 }
@@ -336,7 +336,7 @@ export async function redeemLink(ctx: AppContext, token: string, password: strin
   if (Number(claimed.numUpdatedRows) !== 1) return undefined;
   const email = row.email!;
   if (row.purpose === 'invite') {
-    const actor = await withTenant(ctx.db, row.tenant_id, async (tx) => {
+    const actor = await withTenant(ctx.db, asSystem(row.tenant_id), async (tx) => {
       const space = await tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirstOrThrow();
       return { tenantId: row.tenant_id, userId: '', spaceId: space.id };
     });

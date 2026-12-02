@@ -1,7 +1,7 @@
 import { quotaLevel, type QuotaUsage } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
-import { newId, withTenant, type Tx } from '../db/db.js';
+import { newId, withTenant, asSystem, type Tx } from '../db/db.js';
 
 /**
  * User groups (migration 0021): every person is in one group; the group sets the storage and
@@ -75,7 +75,7 @@ export async function tenantGroups(ctx: AppContext, tenantId: string) {
   const tenant = await ctx.db.selectFrom('tenant').select('default_group_id').where('id', '=', tenantId).executeTakeFirst();
   if (!tenant) return undefined;
   const admins = new Set((await ctx.db.selectFrom('credential').select('user_id').where('tenant_id', '=', tenantId).where('is_superadmin', '=', true).execute()).map((r) => r.user_id));
-  return withTenant(ctx.db, tenantId, async (tx) => {
+  return withTenant(ctx.db, asSystem(tenantId), async (tx) => {
     const groups = await tx.selectFrom('user_group').select(['id', 'name', 'max_bytes', 'max_docs']).orderBy('created_at').execute();
     const features = await tx.selectFrom('group_feature').select(['group_id', 'feature']).execute();
     const users = (
@@ -119,7 +119,7 @@ async function writeFeatures(tx: Tx, tenantId: string, groupId: string, features
 
 /** Creates (no id) or updates a group. 'conflict' when the name is taken. */
 export async function saveGroup(ctx: AppContext, tenantId: string, input: GroupInput, id?: string): Promise<string | 'not_found' | 'conflict'> {
-  return withTenant(ctx.db, tenantId, async (tx) => {
+  return withTenant(ctx.db, asSystem(tenantId), async (tx) => {
     const clash = await tx.selectFrom('user_group').select('id').where('name', '=', input.name).executeTakeFirst();
     if (clash && clash.id !== id) return 'conflict';
     const values = { name: input.name, max_bytes: input.maxBytes, max_docs: input.maxDocs };
@@ -140,7 +140,7 @@ export async function saveGroup(ctx: AppContext, tenantId: string, input: GroupI
 export async function deleteGroup(ctx: AppContext, tenantId: string, id: string, moveTo?: string): Promise<'ok' | 'not_found' | 'is_default' | 'move_required'> {
   const tenant = await ctx.db.selectFrom('tenant').select('default_group_id').where('id', '=', tenantId).executeTakeFirst();
   if (tenant?.default_group_id === id) return 'is_default';
-  return withTenant(ctx.db, tenantId, async (tx) => {
+  return withTenant(ctx.db, asSystem(tenantId), async (tx) => {
     const group = await tx.selectFrom('user_group').select('id').where('id', '=', id).executeTakeFirst();
     if (!group) return 'not_found';
     const members = await tx.selectFrom('app_user').select(sql<number>`count(*)::int`.as('n')).where('group_id', '=', id).executeTakeFirstOrThrow();
@@ -155,7 +155,7 @@ export async function deleteGroup(ctx: AppContext, tenantId: string, id: string,
 }
 
 export async function setDefaultGroup(ctx: AppContext, tenantId: string, groupId: string): Promise<boolean> {
-  const exists = await withTenant(ctx.db, tenantId, (tx) => tx.selectFrom('user_group').select('id').where('id', '=', groupId).executeTakeFirst());
+  const exists = await withTenant(ctx.db, asSystem(tenantId), (tx) => tx.selectFrom('user_group').select('id').where('id', '=', groupId).executeTakeFirst());
   if (!exists) return false;
   await ctx.db.updateTable('tenant').set({ default_group_id: groupId }).where('id', '=', tenantId).execute();
   return true;
@@ -163,7 +163,7 @@ export async function setDefaultGroup(ctx: AppContext, tenantId: string, groupId
 
 /** Moves a person to another group; their usage stays, the new limits apply to the next write. */
 export async function setUserGroup(ctx: AppContext, tenantId: string, userId: string, groupId: string): Promise<boolean> {
-  return withTenant(ctx.db, tenantId, async (tx) => {
+  return withTenant(ctx.db, asSystem(tenantId), async (tx) => {
     if (!(await tx.selectFrom('user_group').select('id').where('id', '=', groupId).executeTakeFirst())) return false;
     const r = await tx.updateTable('app_user').set({ group_id: groupId }).where('id', '=', userId).executeTakeFirst();
     return Number(r.numUpdatedRows) > 0;

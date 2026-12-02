@@ -9,7 +9,7 @@ import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../src/api/app.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { withTenant } from '../src/db/db.js';
+import { withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { quality } from '../src/services/assistant.js';
 import { caseCandidates, dismissCandidate } from '../src/services/case-suggest.js';
@@ -56,7 +56,7 @@ const mcp = async (name: string, args: Record<string, unknown>) =>
     })
   ).json()) as { result: { content: Array<{ text: string }>; isError?: boolean } };
 
-const feedbackFor = async (id: string) => withTenant(ctx.db, actor.tenantId, async (tx) => (await sql<{ n: number }>`select count(*)::int as n from feedback where target_id = ${id}`.execute(tx)).rows[0]!.n);
+const feedbackFor = async (id: string) => withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => (await sql<{ n: number }>`select count(*)::int as n from feedback where target_id = ${id}`.execute(tx)).rows[0]!.n);
 
 describe('corrections survive re-runs (invariants 4 + 5)', () => {
   it('a corrected amount survives a forced re-run (same input, as after a step_version bump)', async () => {
@@ -143,7 +143,7 @@ describe('agents (invariant 13)', () => {
       expect(r.result.isError).not.toBe(true);
       expect(r.result.content[0]!.text).toMatch(/opinion/);
     }
-    const edge = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('edge').select(['review', 'evidence']).where('id', '=', topic.id).executeTakeFirstOrThrow());
+    const edge = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('edge').select(['review', 'evidence']).where('id', '=', topic.id).executeTakeFirstOrThrow());
     expect(edge.review).toBe('unreviewed');
     expect((edge.evidence as Array<{ opinion?: string }>).filter((e) => e.opinion).map((e) => e.opinion)).toEqual(['confirmed', 'rejected', 'confirmed']);
     expect(await feedbackFor(topic.id)).toBe(0);
@@ -163,13 +163,13 @@ describe('agents (invariant 13)', () => {
 
 describe('junk entities from notes (regression)', () => {
   it('a half-typed note ("Siehe @Stadtwerke … und [[Rech") creates no organisation, sender or issuer', async () => {
-    const orgsBefore = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('type', '=', 'org').execute());
+    const orgsBefore = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('id').where('type', '=', 'org').execute());
     const id = await createNote(ctx, actor, {
       doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Siehe @Stadtwerke GmbH … und [[Rech' }] }] },
     });
     await runPipeline(ctx, actor.tenantId, id);
     await runPipeline(ctx, actor.tenantId, id, true);
-    const orgsAfter = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select(['id', 'title']).where('type', '=', 'org').execute());
+    const orgsAfter = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select(['id', 'title']).where('type', '=', 'org').execute());
     expect(orgsAfter.length).toBe(orgsBefore.length);
     const d = (await getNode(ctx, actor, id))!;
     expect(d.edges.filter((e) => e.kind === 'sender')).toEqual([]);

@@ -3,7 +3,7 @@ import { lstat, mkdir, open, readdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Actor, AppContext } from './context.js';
 import { sql } from 'kysely';
-import { withTenant } from './db/db.js';
+import { withTenant, asSystem } from './db/db.js';
 import { quotaError } from './services/quota.js';
 import { backfillCases } from './services/cases.js';
 import { runPipeline } from './pipeline/pipeline.js';
@@ -47,7 +47,7 @@ export async function enqueueUnscanned(ctx: AppContext, perTenant = 2000): Promi
   const tenants = await ctx.db.selectFrom('tenant').select('id').execute();
   let total = 0;
   for (const t of tenants) {
-    total += await withTenant(ctx.db, t.id, async (tx) => {
+    total += await withTenant(ctx.db, asSystem(t.id), async (tx) => {
       const rows = await tx
         .selectFrom('node')
         .select('id')

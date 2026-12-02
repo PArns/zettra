@@ -2,7 +2,7 @@ import { accountDomains } from '../connectors/accounts.js';
 import { DEFAULT_DOMAINS, decideDomain, emailDomains, evidenceVotes, hintVotes, isFreemail, isGenericSignal, planMerge, type DomainVote, type ReviewState } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
-import { json, newId, withTenant, type Tx } from '../db/db.js';
+import { json, newId, withTenant, asSystem, type Tx } from '../db/db.js';
 
 export type DomainMode = 'always' | 'mostly' | 'sometimes' | 'none';
 /** "always" outweighs every other signal; user corrections on single items still win. */
@@ -521,7 +521,7 @@ export async function applyLearning(
 
 export async function reclassifyAll(ctx: AppContext, actor: Actor, limit = 5000): Promise<{ reclassified: number }> {
   // Tenant-wide maintenance (rules changed): also personal items of others; nothing is returned but a count.
-  return withTenant(ctx.db, actor.tenantId, async (tx) => {
+  return withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => {
     const domains = await listDomainsTx(tx);
     const nodes = await sql<{ id: string; dst: string | null }>`
       select n.id, (select e.dst::text from edge e where e.src = n.id and e.kind = 'in_domain' and e.review <> 'rejected' limit 1) as dst

@@ -3,7 +3,7 @@ import { ImapFlow } from 'imapflow';
 import { createDAVClient } from 'tsdav';
 import type { Actor, AppContext } from '../context.js';
 import { tenantActor } from '../bootstrap.js';
-import { withTenant } from '../db/db.js';
+import { withTenant, asSystem } from '../db/db.js';
 import { can } from '../services/groups.js';
 import { reclassifyAll } from '../services/domains.js';
 import { caldavConfig, icsConfig, imapConfig, loadAccount, saveSyncState } from './accounts.js';
@@ -50,7 +50,7 @@ export async function enqueueSync(ctx: AppContext, actor: Actor, accountId: stri
 export async function enqueueAllSyncs(ctx: AppContext): Promise<number> {
   let total = 0;
   for (const t of await ctx.db.selectFrom('tenant').select('id').execute()) {
-    const ids = await withTenant(ctx.db, t.id, (tx) => tx.selectFrom('account').select(['id', 'config']).execute());
+    const ids = await withTenant(ctx.db, asSystem(t.id), (tx) => tx.selectFrom('account').select(['id', 'config']).execute());
     const enabled = ids.filter((a) => (a.config as { enabled?: boolean }).enabled !== false);
     for (const a of enabled) await ctx.queue.boss.send(SYNC_QUEUE, { tenantId: t.id, accountId: a.id } satisfies SyncJob, { singletonKey: a.id, retryLimit: 1 });
     total += enabled.length;

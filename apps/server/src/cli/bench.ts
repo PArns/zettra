@@ -5,7 +5,7 @@
 import { sql } from 'kysely';
 import { createTenant, seedTopics } from '../bootstrap.js';
 import { loadConfig } from '../config.js';
-import { createDb, json, newId, vectorLiteral, withTenant, type Db } from '../db/db.js';
+import { createDb, json, newId, vectorLiteral, withTenant, asSystem, type Db } from '../db/db.js';
 import { migrate } from '../db/migrate.js';
 import { ModelRouter } from '../ai/model-router.js';
 import type { Actor, AppContext } from '../context.js';
@@ -45,9 +45,9 @@ function zipfWord(): string {
 const sentence = (len: number) => Array.from({ length: len }, zipfWord).join(' ');
 
 async function seed(db: Db, actor: Actor): Promise<void> {
-  const topics = await withTenant(db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('type', '=', 'topic').execute());
+  const topics = await withTenant(db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('id').where('type', '=', 'topic').execute());
   const people: string[] = [];
-  await withTenant(db, actor.tenantId, async (tx) => {
+  await withTenant(db, asSystem(actor.tenantId), async (tx) => {
     for (let i = 0; i < 300; i++) {
       const id = newId();
       people.push(id);
@@ -56,7 +56,7 @@ async function seed(db: Db, actor: Actor): Promise<void> {
   });
   const batch = 1000;
   for (let start = 0; start < N; start += batch) {
-    await withTenant(db, actor.tenantId, async (tx) => {
+    await withTenant(db, asSystem(actor.tenantId), async (tx) => {
       const nodes = [];
       const chunks = [];
       const edges = [];
@@ -119,14 +119,14 @@ console.log(`seeding ${N} documents (${N * 3} chunks${WITH_VECTORS ? ', random v
 await seed(db, actor);
 
 const ctx = { config: { ...config, EMBED_URL: undefined }, db, router: new ModelRouter({ ...config, EMBED_URL: undefined }) } as unknown as AppContext;
-const sample = await withTenant(db, actor.tenantId, (tx) => tx.selectFrom('node').select('id').where('type', '=', 'document').limit(1).executeTakeFirstOrThrow());
+const sample = await withTenant(db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('id').where('type', '=', 'document').limit(1).executeTakeFirstOrThrow());
 
 const results = [
   await time('1 hybrid search (fts + title)', 100, () => search(ctx, actor, { q: 'telekom kündigung', limit: 20 })),
   await time('1b hybrid search with type filter', 100, () => search(ctx, actor, { q: 'versicherung miete', types: ['email'], limit: 20 })),
   await time('2 neighbourhood, 2 hops', 100, () => neighbors(ctx, actor, sample.id, 2)),
   await time('3 facet counts (type × year) for a query', 150, () =>
-    withTenant(db, actor.tenantId, (tx) =>
+    withTenant(db, asSystem(actor.tenantId), (tx) =>
       sql`select n.type, extract(year from n.occurred_at) as y, count(distinct n.id)
           from chunk c join node n on n.id = c.node_id
           where c.tsv @@ websearch_to_tsquery('german', 'rechnung')
@@ -138,7 +138,7 @@ if (WITH_VECTORS) {
   const v = vectorLiteral(Array.from({ length: 1024 }, () => Math.random() - 0.5));
   results.push(
     await time('4 vector kNN (HNSW) top 50', 100, () =>
-      withTenant(db, actor.tenantId, (tx) =>
+      withTenant(db, asSystem(actor.tenantId), (tx) =>
         sql`select node_id from chunk where embedding is not null order by embedding <=> ${v}::halfvec limit 50`.execute(tx),
       )),
   );

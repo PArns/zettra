@@ -1,6 +1,6 @@
 import { seedGroups } from './services/groups.js';
 import { DEFAULT_TOPICS } from '@zettra/core';
-import { json, newId, withTenant, type Db } from './db/db.js';
+import { json, newId, withTenant, asSystem, type Db } from './db/db.js';
 import type { Actor } from './context.js';
 import { seedDomains } from './services/domains.js';
 import { seedSupertags } from './services/supertags.js';
@@ -12,7 +12,7 @@ import { seedSupertags } from './services/supertags.js';
 export async function ensureDefaultTenant(db: Db, name = 'Zettra'): Promise<Actor> {
   const existing = await db.selectFrom('tenant').select('id').orderBy('created_at').limit(1).executeTakeFirst();
   if (existing) {
-    return withTenant(db, existing.id, async (tx) => {
+    return withTenant(db, asSystem(existing.id), async (tx) => {
       const user = await tx.selectFrom('app_user').select('id').orderBy('created_at').limit(1).executeTakeFirstOrThrow();
       const space = await tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirstOrThrow();
       const actor = { tenantId: existing.id, userId: user.id, spaceId: space.id };
@@ -28,7 +28,7 @@ export async function ensureDefaultTenant(db: Db, name = 'Zettra'): Promise<Acto
  * only a tenant id; anything they create (mails, events) is owned within that same tenant.
  */
 export async function tenantActor(db: Db, tenantId: string): Promise<Actor | undefined> {
-  return withTenant(db, tenantId, async (tx) => {
+  return withTenant(db, asSystem(tenantId), async (tx) => {
     const user = await tx.selectFrom('app_user').select('id').orderBy('created_at').limit(1).executeTakeFirst();
     const space = await tx.selectFrom('space').select('id').orderBy('created_at').limit(1).executeTakeFirst();
     return user && space ? { tenantId, userId: user.id, spaceId: space.id } : undefined;
@@ -38,7 +38,7 @@ export async function tenantActor(db: Db, tenantId: string): Promise<Actor | und
 export async function createTenant(db: Db, name: string, displayName = ''): Promise<Actor> {
   const tenantId = newId();
   await db.insertInto('tenant').values({ id: tenantId, name }).execute();
-  const { actor, standard } = await withTenant(db, tenantId, async (tx) => {
+  const { actor, standard } = await withTenant(db, asSystem(tenantId), async (tx) => {
     const userId = newId();
     const spaceId = newId();
     const { standard } = await seedGroups(tx, tenantId);
@@ -52,7 +52,7 @@ export async function createTenant(db: Db, name: string, displayName = ''): Prom
 }
 
 export async function seedTopics(db: Db, actor: Actor): Promise<void> {
-  await withTenant(db, actor.tenantId, async (tx) => {
+  await withTenant(db, asSystem(actor.tenantId), async (tx) => {
     await seedDomains(tx, actor);
     await seedSupertags(tx, actor);
     const ids = new Map<string, string>();

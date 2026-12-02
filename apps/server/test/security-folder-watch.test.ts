@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, AppContext } from '../src/context.js';
-import { withTenant } from '../src/db/db.js';
+import { withTenant, asSystem } from '../src/db/db.js';
 import { readRegularFile, startFolderWatcher } from '../src/worker.js';
 import { setupTestApp } from './helpers.js';
 
@@ -35,7 +35,7 @@ describe('M4: the folder watcher reads regular files only', () => {
     await new Promise((r) => setTimeout(r, 1500));
     stop();
 
-    const names = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('node').select('original_name').where('source', '=', 'folder').execute());
+    const names = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('node').select('original_name').where('source', '=', 'folder').execute());
     expect(names.map((n) => n.original_name)).toEqual(['letter.txt']);
     expect(await readdir(inbox)).toContain('innocent.txt'); // left alone, not moved or read
   });

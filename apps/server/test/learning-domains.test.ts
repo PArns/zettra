@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../src/api/app.js';
 import { createTenant } from '../src/bootstrap.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { json, newId, withTenant } from '../src/db/db.js';
+import { json, newId, withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { learningSuggestions, listDomains, reclassifyAll, setDomain, updateDomainRules } from '../src/services/domains.js';
 import { ingest } from '../src/services/ingest.js';
@@ -40,7 +40,7 @@ async function mail(from: string, opts: { subject?: string; body?: string; heade
 }
 
 async function domainOf(nodeId: string, a: Actor = actor) {
-  return withTenant(ctx.db, a.tenantId, async (tx) => {
+  return withTenant(ctx.db, asSystem(a.tenantId), async (tx) => {
     const r = await sql<{ key: string; origin: string; review: string; evidence: Array<{ reason: string }> }>`
       select d.props->>'key' as key, e.origin, e.review, e.evidence from edge e join node d on d.id = e.dst
       where e.src = ${nodeId} and e.kind = 'in_domain' and e.review <> 'rejected'`.execute(tx);
@@ -52,7 +52,7 @@ async function domainOf(nodeId: string, a: Actor = actor) {
 const rulesOf = async (key: string, a: Actor = actor) => (await listDomains(ctx, a)).find((x) => x.key === key)!.rules;
 const allRules = async (a: Actor = actor) => (await listDomains(ctx, a)).flatMap((d) => [...d.rules.emailDomains, ...d.rules.keywords, ...d.rules.entities]);
 const feedbackCount = async (target: string) =>
-  withTenant(ctx.db, actor.tenantId, async (tx) => Number((await sql<{ n: number }>`select count(*)::int as n from feedback where target_id = ${target}`.execute(tx)).rows[0]!.n));
+  withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => Number((await sql<{ n: number }>`select count(*)::int as n from feedback where target_id = ${target}`.execute(tx)).rows[0]!.n));
 
 describe('positive learning', () => {
   it('after the user files three Stadtwerke mails under Verein, the next mail from another Stadtwerke address lands there — without any rule being created', async () => {
@@ -121,7 +121,7 @@ describe('anti-patterns', () => {
     await setDomain(ctx, actor, docs[1]!, 'privat');
     await setDomain(ctx, actor, docs[2]!, 'verein');
     await setDomain(ctx, actor, docs[3]!, 'privat');
-    await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    await withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => {
       const tag = newId();
       await tx.insertInto('node').values({ id: tag, tenant_id: actor.tenantId, space_id: actor.spaceId, owner_id: actor.userId, type: 'tag', title: 'rechnung', source: 'model', source_ref: 'tag:rechnung', status: 'ready', props: json({}) }).execute();
       for (const d of docs) await tx.insertInto('edge').values({ id: newId(), tenant_id: actor.tenantId, src: d, dst: tag, kind: 'tagged_with', origin: 'model', confidence: 0.8, review: 'unreviewed', evidence: json([]) }).execute();
@@ -149,7 +149,7 @@ describe('anti-patterns', () => {
 
   it('drift over time: newer mails filed under Verein move a sender with a year-old Arbeit history — one new outlier does not, and no rule appears', async () => {
     const age = async (ids: string[], days: number) =>
-      withTenant(ctx.db, actor.tenantId, (tx) =>
+      withTenant(ctx.db, asSystem(actor.tenantId), (tx) =>
         sql`update edge set updated_at = now() - make_interval(days => ${days}) where src = any(${ids}::uuid[]) and kind = 'in_domain' and origin = 'user'`.execute(tx),
       );
     const history = async (from: string) => {
@@ -199,7 +199,7 @@ describe('anti-patterns', () => {
     expect(await domainOf(flooded[0]!)).toMatchObject({ key: 'verein', origin: 'user', review: 'confirmed' });
 
     // Nor can it suppress a user decision through review_link.
-    const userEdge = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('edge').select('id').where('src', '=', flooded[0]!).where('kind', '=', 'in_domain').where('origin', '=', 'user').executeTakeFirstOrThrow());
+    const userEdge = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('edge').select('id').where('src', '=', flooded[0]!).where('kind', '=', 'in_domain').where('origin', '=', 'user').executeTakeFirstOrThrow());
     const rv = await call('review_link', { id: userEdge.id, verdict: 'rejected' });
     expect(rv.result.isError).toBe(true);
     expect(await domainOf(flooded[0]!)).toMatchObject({ key: 'verein', review: 'confirmed' });
@@ -210,16 +210,16 @@ describe('anti-patterns', () => {
     await setDomain(ctx, actor, id, 'arbeit');
     await setDomain(ctx, actor, id, 'arbeit');
     expect(await feedbackCount(id)).toBe(1);
-    const before = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('edge').select(['id', 'dst', 'review']).where('kind', '=', 'in_domain').orderBy('id').execute());
+    const before = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('edge').select(['id', 'dst', 'review']).where('kind', '=', 'in_domain').orderBy('id').execute());
     await reclassifyAll(ctx, actor);
     await reclassifyAll(ctx, actor);
     await runPipeline(ctx, actor.tenantId, id);
     await runPipeline(ctx, actor.tenantId, id);
-    const after = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('edge').select(['id', 'dst', 'review']).where('kind', '=', 'in_domain').orderBy('id').execute());
+    const after = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('edge').select(['id', 'dst', 'review']).where('kind', '=', 'in_domain').orderBy('id').execute());
     expect(after).toEqual(before);
-    const counts = await withTenant(ctx.db, actor.tenantId, async (tx) => (await sql<{ n: number }>`select count(*)::int as n from extraction where node_id = ${id}`.execute(tx)).rows[0]!.n);
+    const counts = await withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => (await sql<{ n: number }>`select count(*)::int as n from extraction where node_id = ${id}`.execute(tx)).rows[0]!.n);
     await runPipeline(ctx, actor.tenantId, id);
-    expect(await withTenant(ctx.db, actor.tenantId, async (tx) => (await sql<{ n: number }>`select count(*)::int as n from extraction where node_id = ${id}`.execute(tx)).rows[0]!.n)).toBe(counts);
+    expect(await withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => (await sql<{ n: number }>`select count(*)::int as n from extraction where node_id = ${id}`.execute(tx)).rows[0]!.n)).toBe(counts);
   });
 
   it('cross-tenant: rules and decisions of tenant A never affect tenant B', async () => {

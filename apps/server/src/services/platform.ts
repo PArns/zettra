@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import type { Config } from '../config.js';
 import type { Db } from '../db/db.js';
-import { json, withTenant } from '../db/db.js';
+import { json, withTenant, asSystem } from '../db/db.js';
 import type { PrivacyPolicy } from '../ai/model-router.js';
 import { SecretBox } from '../secrets.js';
 
@@ -149,7 +149,7 @@ export class Platform {
 
   async monthCost(tenantId?: string): Promise<number> {
     if (tenantId) {
-      const r = await withTenant(this.db, tenantId, (tx) =>
+      const r = await withTenant(this.db, asSystem(tenantId), (tx) =>
         sql<{ c: string | null }>`select sum(cost_usd) as c from model_run where created_at >= date_trunc('month', now())`.execute(tx),
       );
       return Number(r.rows[0]?.c ?? 0);

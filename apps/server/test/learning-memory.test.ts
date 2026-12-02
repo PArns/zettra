@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTenant } from '../src/bootstrap.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { newId, withTenant } from '../src/db/db.js';
+import { newId, withTenant, asSystem } from '../src/db/db.js';
 import { ask } from '../src/services/ask.js';
 import { forgetByText, listMemories, recall, remember, setReview, updateMemory } from '../src/services/memory.js';
 import { setupTestApp } from './helpers.js';
@@ -105,7 +105,7 @@ describe('anti-patterns', () => {
   });
 
   it('personal memories of user A are invisible to user B — and B saying the same thing does not touch A’s row', async () => {
-    const userB = await withTenant(ctx.db, actor.tenantId, async (tx) => {
+    const userB = await withTenant(ctx.db, asSystem(actor.tenantId), async (tx) => {
       const id = newId();
       await tx.insertInto('app_user').values({ id, tenant_id: actor.tenantId, email: null, display_name: 'B' }).execute();
       return id;

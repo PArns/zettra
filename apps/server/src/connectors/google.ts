@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { CalendarEvent, CalendarParty } from '@zettra/core';
 import type { Actor, AppContext } from '../context.js';
-import { json, newId, withTenant } from '../db/db.js';
+import { json, newId, withTenant, asSystem } from '../db/db.js';
 import { ingest } from '../services/ingest.js';
 import { quotaError } from '../services/quota.js';
 import { saveSyncState, type AccountRow } from './accounts.js';
@@ -113,7 +113,7 @@ export async function completeGoogleAuth(ctx: AppContext, code: string, state: s
   if (!tok.refresh_token) throw new Error('Google hat kein Refresh-Token geliefert (Zugriff in den Google-Kontoeinstellungen entfernen und neu verbinden)');
   const email = emailFromIdToken(tok.id_token) ?? 'google';
   const id = newId();
-  await withTenant(ctx.db, p.actor.tenantId, (tx) =>
+  await withTenant(ctx.db, asSystem(p.actor.tenantId), (tx) =>
     tx
       .insertInto('account')
       .values({

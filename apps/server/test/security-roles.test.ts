@@ -2,7 +2,7 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../src/api/app.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { withTenant } from '../src/db/db.js';
+import { withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { thumbnail } from '../src/services/thumbs.js';
 import { setupTestApp } from './helpers.js';
@@ -75,7 +75,7 @@ describe('L6: thumbnails only for clean files, never SVG', () => {
     const id = up.results[0]!.nodeId;
     await runPipeline(ctx, actor.tenantId, id);
     expect(await thumbnail(ctx, actor, id)).toBeDefined();
-    await withTenant(ctx.db, actor.tenantId, (tx) => tx.updateTable('node').set({ security: 'unscanned' }).where('id', '=', id).execute());
+    await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.updateTable('node').set({ security: 'unscanned' }).where('id', '=', id).execute());
     expect(await thumbnail(ctx, actor, id)).toBeUndefined();
 
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="100"><image xlink:href="file:///etc/passwd" width="100" height="100"/></svg>';
@@ -84,7 +84,7 @@ describe('L6: thumbnails only for clean files, never SVG', () => {
     const s = (await (await createApi(ctx, actor).request('http://localhost/api/inbox', { method: 'POST', headers: { cookie: O }, body: svgForm })).json()) as { results: Array<{ nodeId: string }> };
     const svgId = s.results[0]!.nodeId;
     await runPipeline(ctx, actor.tenantId, svgId);
-    await withTenant(ctx.db, actor.tenantId, (tx) => tx.updateTable('node').set({ security: 'clean', mime: 'image/png', content_kind: 'image' }).where('id', '=', svgId).execute());
+    await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.updateTable('node').set({ security: 'clean', mime: 'image/png', content_kind: 'image' }).where('id', '=', svgId).execute());
     expect(await thumbnail(ctx, actor, svgId)).toBeUndefined();
   });
 });

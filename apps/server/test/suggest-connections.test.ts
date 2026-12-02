@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, AppContext } from '../src/context.js';
-import { json, newId, withTenant } from '../src/db/db.js';
+import { json, newId, withTenant, asSystem } from '../src/db/db.js';
 import { nodeMeta } from '../src/services/node-meta.js';
 import { addEdge, getNode } from '../src/services/nodes.js';
 import { suggest } from '../src/services/search.js';
@@ -18,7 +18,7 @@ afterAll(async () => {
 
 async function node(title: string, type = 'note', deleted = false): Promise<string> {
   const id = newId();
-  await withTenant(ctx.db, actor.tenantId, (tx) =>
+  await withTenant(ctx.db, asSystem(actor.tenantId), (tx) =>
     tx
       .insertInto('node')
       .values({ id, tenant_id: actor.tenantId, space_id: actor.spaceId, owner_id: actor.userId || null, type, title, source: 'user', source_ref: `t:${id}`, status: 'ready', props: json({}), ...(deleted ? { deleted_at: new Date() } : {}) })
@@ -46,7 +46,7 @@ describe('suggest and connection counts', () => {
     await addEdge(ctx, actor, a, gone, 'mentions');
     await addEdge(ctx, actor, a, topic, 'about_topic');
     const detail = await getNode(ctx, actor, a);
-    const meta = await withTenant(ctx.db, actor.tenantId, (tx) => nodeMeta(tx, [a]));
+    const meta = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => nodeMeta(tx, [a]));
     expect(detail?.connections).toBe(1);
     expect(meta.get(a)?.connections).toBe(1);
   });

@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApi } from '../src/api/app.js';
 import type { Actor, AppContext } from '../src/context.js';
-import { withTenant } from '../src/db/db.js';
+import { withTenant, asSystem } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { ask } from '../src/services/ask.js';
 import { ingest } from '../src/services/ingest.js';
@@ -112,7 +112,7 @@ describe('super admin', () => {
     // Haiku has no server-side fallback → plain Messages endpoint, no fallbacks param; key sent.
     expect(calls.at(-1)).toMatchObject({ model: 'claude-haiku-5-5', fallbacks: undefined, auth: KEY });
     expect(calls.at(-1)!.path).not.toContain('beta');
-    const runs = await withTenant(ctx.db, actor.tenantId, (tx) => tx.selectFrom('model_run').select(['model', 'cost_usd']).where('provider', '=', 'anthropic').execute());
+    const runs = await withTenant(ctx.db, asSystem(actor.tenantId), (tx) => tx.selectFrom('model_run').select(['model', 'cost_usd']).where('provider', '=', 'anthropic').execute());
     // 1000 in × $0.10/M + 200 out × $0.50/M
     expect(Number(runs[0]!.cost_usd)).toBeCloseTo(0.0002, 6);
   });
