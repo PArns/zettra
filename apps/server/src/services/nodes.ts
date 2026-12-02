@@ -1,3 +1,4 @@
+import { isSingleValuedSlot } from '@zettra/core';
 import { NOT_CONNECTIONS } from './node-meta.js';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
@@ -197,11 +198,17 @@ async function recordFeedback(
 
 export type EdgeVerdict = 'confirmed' | 'rejected';
 
-/** Review an edge. Rejected edges stay stored (negative signal) but leave the active graph. */
-export async function reviewEdge(ctx: AppContext, actor: Actor, edgeId: string, verdict: EdgeVerdict, note?: string) {
+/**
+ * Review an edge. Rejected edges stay stored (negative signal) but leave the active graph. The same
+ * verdict twice is one decision (no second feedback row). An agent may only judge open machine
+ * suggestions — never a connection the user made or already decided (invariant 13).
+ */
+export async function reviewEdge(ctx: AppContext, actor: Actor, edgeId: string, verdict: EdgeVerdict, note?: string, by: 'user' | 'agent' = 'user'): Promise<boolean | 'decided'> {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const edge = await tx.selectFrom('edge').selectAll().where('id', '=', edgeId).executeTakeFirst();
     if (!edge) return false;
+    if (by === 'agent' && (edge.origin === 'user' || edge.review !== 'unreviewed')) return 'decided';
+    if (edge.review === verdict) return true;
     await tx.updateTable('edge').set({ review: verdict, updated_at: new Date() }).where('id', '=', edgeId).execute();
     await recordFeedback(
       tx,
@@ -233,6 +240,13 @@ export async function reviewField(
       const v = value ?? {};
       const count = Number(v.text !== undefined) + Number(v.num !== undefined) + Number(v.date !== undefined);
       if (count !== 1) throw new Error('a correction needs exactly one of text, num, date');
+      // Multi-valued slots (IBANs …) accept new values beside the user's: keep the wrong machine value
+      // as rejected so a re-run or an agent does not bring it back (invariant 4). Single-valued slots
+      // are already closed by the user's value (planMerge).
+      if (!isSingleValuedSlot(field.key) && field.origin !== 'user' && field.review !== 'corrected') {
+        const { id: _id, created_at: _c, updated_at: _u, evidence, value_num, ...copy } = field;
+        await tx.insertInto('node_field').values({ ...copy, value_num: value_num === null ? null : Number(value_num), id: newId(), review: 'rejected', evidence: json(evidence) }).execute();
+      }
       await tx
         .updateTable('node_field')
         .set({
@@ -249,6 +263,7 @@ export async function reviewField(
         .where('id', '=', fieldId)
         .execute();
     } else {
+      if (field.review === verdict) return true; // the same verdict again is not a new decision
       await tx.updateTable('node_field').set({ review: verdict, updated_at: new Date() }).where('id', '=', fieldId).execute();
     }
     await recordFeedback(tx, actor, 'node_field', fieldId, verdict === 'confirmed' ? 'correct' : 'wrong', previous, value);

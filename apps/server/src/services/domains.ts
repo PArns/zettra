@@ -1,5 +1,5 @@
 import { accountDomains } from '../connectors/accounts.js';
-import { DEFAULT_DOMAINS, decideDomain, emailDomains, hintVotes, planMerge, type DomainVote, type ReviewState } from '@zettra/core';
+import { DEFAULT_DOMAINS, decideDomain, emailDomains, evidenceVotes, hintVotes, isFreemail, planMerge, type DomainVote, type ReviewState } from '@zettra/core';
 import { sql } from 'kysely';
 import type { Actor, AppContext } from '../context.js';
 import { json, newId, withTenant, type Tx } from '../db/db.js';
@@ -102,7 +102,7 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
   const votes: DomainVote[] = [];
 
   // 1) Neighbourhood: documents connected through the same entity (org, person, tag …) or directly.
-  const neighbor = await sql<{ entity_id: string; entity_title: string | null; entity_type: string; domain_id: string; direct: boolean; confirmed: number; unreviewed: number }>`
+  const neighbor = await sql<{ entity_id: string; entity_title: string | null; entity_type: string; domain_id: string; direct: boolean; confirmed: number; unreviewed: number; latest: Date | null }>`
     with ent as (
       select case when e.src = ${nodeId} then e.dst else e.src end as id, e.kind
       from edge e
@@ -122,18 +122,22 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
     docs as (select * from direct union all select * from via)
     select d.entity_id, x.title as entity_title, x.type as entity_type, de.dst as domain_id, bool_or(d.direct) as direct,
            count(*) filter (where de.review in ('confirmed','corrected') or de.origin = 'user')::int as confirmed,
-           count(*) filter (where de.review = 'unreviewed' and de.origin <> 'user')::int as unreviewed
+           count(*) filter (where de.review = 'unreviewed' and de.origin <> 'user')::int as unreviewed,
+           max(de.updated_at) filter (where de.review in ('confirmed','corrected') or de.origin = 'user') as latest
     from docs d
     join node x on x.id = d.entity_id
     join edge de on de.src = d.doc_id and de.kind = 'in_domain' and de.review <> 'rejected'
     where d.doc_id <> ${nodeId}
     group by d.entity_id, x.title, x.type, de.dst`.execute(tx);
   const self = await selfPersonIds(tx);
+  const byEntity = new Map<string, typeof neighbor.rows>();
+  for (const r of neighbor.rows) byEntity.set(r.entity_id, [...(byEntity.get(r.entity_id) ?? []), r]);
   for (const r of neighbor.rows) {
     const domain = byId.get(r.domain_id);
     if (!domain || self.has(r.entity_id)) continue;
-    const base = r.direct ? 1.5 : 1;
-    const weight = Math.min(3, base * (r.confirmed * 1 + r.unreviewed * 0.3));
+    const group = byEntity.get(r.entity_id)!;
+    const base = group.some((g) => g.direct) ? 1.5 : 1;
+    const weight = evidenceVotes(group.map((g) => ({ domain: g.domain_id, confirmed: g.confirmed, unreviewed: g.unreviewed, latest: g.latest })), base).get(r.domain_id) ?? 0;
     if (weight <= 0) continue;
     const n = r.confirmed + r.unreviewed;
     votes.push({
@@ -159,17 +163,18 @@ export async function domainVotes(tx: Tx, nodeId: string, domains: DomainInfo[],
         votes.push({ domain: d.key, weight: 4, source: 'rule', reason: `Regel: @${md} → ${d.title}` });
       }
     }
-    const learned = await sql<{ domain_id: string; n: number }>`
-      select de.dst as domain_id, count(distinct m.id)::int as n
+    const learned = await sql<{ domain_id: string; n: number; latest: Date | null }>`
+      select de.dst as domain_id, count(distinct m.id)::int as n, max(de.updated_at) as latest
       from node p
       join edge pe on pe.dst = p.id and pe.kind in ('sender','recipient')
       join node m on m.id = pe.src and m.id <> ${nodeId} and m.deleted_at is null
       join edge de on de.src = m.id and de.kind = 'in_domain' and (de.review in ('confirmed','corrected') or de.origin = 'user')
       where p.type = 'person' and exists (select 1 from jsonb_array_elements_text(coalesce(p.props->'emails','[]'::jsonb)) x where x like ${'%@' + md})
       group by de.dst`.execute(tx);
+    const learnedWeights = evidenceVotes(learned.rows.map((l) => ({ domain: l.domain_id, confirmed: l.n, unreviewed: 0, latest: l.latest })));
     for (const l of learned.rows) {
       const d = byId.get(l.domain_id);
-      if (d) votes.push({ domain: d.key, weight: Math.min(3, l.n), source: 'email_domain', reason: `@${md}: ${l.n} bestätigte ${d.title}-Mails` });
+      if (d) votes.push({ domain: d.key, weight: learnedWeights.get(l.domain_id) ?? 0, source: 'email_domain', reason: `@${md}: ${l.n} bestätigte ${d.title}-Mails` });
     }
   }
 
@@ -234,8 +239,8 @@ export async function classifyDomain(tx: Tx, actor: Actor, nodeId: string, text:
     [{ identity: `in_domain:${target.id}`, slot: 'in_domain' }],
     { managedSlots: ['in_domain'] },
   );
-  // A confirmed/corrected or user-set domain wins over any new guess.
-  if (existing.some((e) => e.origin === 'user' || e.review === 'confirmed' || e.review === 'corrected')) return undefined;
+  // A confirmed/corrected or user-set domain wins over any new guess; an agent proposal waits for the user.
+  if (existing.some((e) => e.origin === 'user' || e.review === 'confirmed' || e.review === 'corrected' || (e.origin === 'agent' && e.review === 'unreviewed'))) return undefined;
   if (plan.remove.length) await tx.deleteFrom('edge').where('id', 'in', plan.remove).execute();
   const evidence = json(decision.reasons.map((reason) => ({ reason })));
   for (const u of plan.update) {
@@ -260,13 +265,36 @@ async function nodeText(tx: Tx, nodeId: string): Promise<string> {
 /**
  * The user sets a node's domain. The decision is stored as confirmed user fact + feedback, and
  * related unreviewed nodes are re-classified right away, so one correction teaches the graph.
+ * An agent (MCP) only proposes: its edge is `agent`/`unreviewed`, replaces machine guesses only,
+ * never a user decision, records no feedback and teaches nothing (invariant 13).
  */
-export async function setDomain(ctx: AppContext, actor: Actor, nodeId: string, domainKey: string): Promise<{ reclassified: number } | undefined> {
+export async function setDomain(
+  ctx: AppContext,
+  actor: Actor,
+  nodeId: string,
+  domainKey: string,
+  origin: 'user' | 'agent' = 'user',
+): Promise<{ reclassified: number } | { refused: string } | undefined> {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
     const domains = await listDomainsTx(tx);
     const target = domains.find((d) => d.key === domainKey);
     if (!target) return undefined;
-    const existing = await tx.selectFrom('edge').select(['id', 'dst', 'review']).where('src', '=', nodeId).where('kind', '=', 'in_domain').execute();
+    const existing = await tx.selectFrom('edge').select(['id', 'dst', 'review', 'origin']).where('src', '=', nodeId).where('kind', '=', 'in_domain').execute();
+    const decided = (e: (typeof existing)[number]) => e.origin === 'user' || e.review === 'confirmed' || e.review === 'corrected';
+    if (origin === 'agent') {
+      if (existing.some(decided)) return { refused: 'the user decided this domain — not changed' };
+      if (existing.some((e) => e.dst === target.id && e.review === 'rejected')) return { refused: 'the user rejected this domain before — not re-created' };
+      const guesses = existing.filter((e) => e.review === 'unreviewed' && e.dst !== target.id).map((e) => e.id);
+      if (guesses.length) await tx.deleteFrom('edge').where('id', 'in', guesses).execute();
+      await tx
+        .insertInto('edge')
+        .values({ id: newId(), tenant_id: actor.tenantId, src: nodeId, dst: target.id, kind: 'in_domain', origin: 'agent', confidence: 0.6, review: 'unreviewed', evidence: json([{ agent: 'mcp-agent', reason: 'Vorschlag eines Agenten' }]), extraction_id: null })
+        .onConflict((oc) => oc.columns(['src', 'dst', 'kind']).doUpdateSet({ origin: 'agent', updated_at: new Date() }))
+        .execute();
+      return { reclassified: 0 };
+    }
+    // Saying the same thing again is not a new decision (no second feedback row).
+    if (existing.some((e) => e.dst === target.id && decided(e) && e.review !== 'rejected') && existing.every((e) => e.dst === target.id || e.review === 'rejected')) return { reclassified: 0 };
     for (const e of existing) {
       if (e.dst !== target.id && e.review !== 'rejected') await tx.updateTable('edge').set({ review: 'rejected', updated_at: new Date() }).where('id', '=', e.id).execute();
     }
@@ -315,18 +343,36 @@ export async function setDomain(ctx: AppContext, actor: Actor, nodeId: string, d
   });
 }
 
+/**
+ * Sets a domain's rules (explicit user action, invariant 14). Freemail domains are refused (they say
+ * nothing about a life domain), and a rule moves: the same e-mail domain, keyword or entity is
+ * removed from every other domain, so the latest explicit rule wins and rules never conflict.
+ */
 export async function updateDomainRules(ctx: AppContext, actor: Actor, key: string, rules: { emailDomains?: string[]; keywords?: string[]; entities?: string[] }) {
   return withTenant(ctx.db, actor.tenantId, async (tx) => {
-    const d = (await listDomainsTx(tx)).find((x) => x.key === key);
+    const all = await listDomainsTx(tx);
+    const d = all.find((x) => x.key === key);
     if (!d) return false;
-    const node = await tx.selectFrom('node').select('props').where('id', '=', d.id).executeTakeFirstOrThrow();
-    const props = { ...(node.props as Record<string, unknown>) };
-    props.rules = {
-      emailDomains: (rules.emailDomains ?? d.rules.emailDomains).map((x) => x.trim().toLowerCase().replace(/^@/, '')).filter(Boolean),
-      keywords: (rules.keywords ?? d.rules.keywords).map((x) => x.trim()).filter(Boolean),
+    const next = {
+      emailDomains: [...new Set((rules.emailDomains ?? d.rules.emailDomains).map((x) => x.trim().toLowerCase().replace(/^@/, '')).filter((x) => x && !isFreemail(x)))],
+      keywords: [...new Set((rules.keywords ?? d.rules.keywords).map((x) => x.trim()).filter(Boolean))],
       entities: [...new Set(rules.entities ?? d.rules.entities)],
     };
-    await tx.updateTable('node').set({ props: json(props), updated_at: new Date() }).where('id', '=', d.id).execute();
+    const writeRules = async (id: string, r: DomainInfo['rules']) => {
+      const node = await tx.selectFrom('node').select('props').where('id', '=', id).executeTakeFirstOrThrow();
+      await tx.updateTable('node').set({ props: json({ ...(node.props as Record<string, unknown>), rules: r }), updated_at: new Date() }).where('id', '=', id).execute();
+    };
+    await writeRules(d.id, next);
+    const kw = new Set(next.keywords.map((k) => k.toLowerCase()));
+    for (const o of all) {
+      if (o.id === d.id) continue;
+      const pruned = {
+        emailDomains: o.rules.emailDomains.filter((x) => !next.emailDomains.includes(x)),
+        keywords: o.rules.keywords.filter((x) => !kw.has(x.toLowerCase())),
+        entities: o.rules.entities.filter((x) => !next.entities.includes(x)),
+      };
+      if (JSON.stringify(pruned) !== JSON.stringify(o.rules)) await writeRules(o.id, pruned);
+    }
     return true;
   });
 }
@@ -391,6 +437,11 @@ export interface LearningSuggestion {
   guess: string | null;
   /** Domain this signal is already a rule for. */
   ruleFor: string | null;
+  /**
+   * The linked entries are spread over several domains (no domain has ¾ of them): a rule from this
+   * signal would overfit ("rechnung", a freemail-like hub). Shown with a warning, still the user's call.
+   */
+  generic: boolean;
 }
 
 /**
@@ -403,23 +454,29 @@ export async function learningSuggestions(ctx: AppContext, actor: Actor): Promis
     const domains = await listDomainsTx(tx);
     const keyOf = new Map(domains.map((d) => [d.id, d.key]));
     const self = [...(await selfPersonIds(tx))];
-    const entities = await sql<{ id: string; type: string; title: string; count: number; guess: string | null }>`
-      select x.id, x.type, x.title, count(distinct n.id)::int as count,
-        (select de.dst::text from edge e2
-           join edge de on de.src = case when e2.src = x.id then e2.dst else e2.src end and de.kind = 'in_domain' and de.review <> 'rejected'
-           where (e2.src = x.id or e2.dst = x.id)
-           group by de.dst order by count(*) desc limit 1) as guess
+    // Newsletters and spam teach nothing: they are not counted as signals.
+    const entities = await sql<{ id: string; type: string; title: string; count: number; guess: string | null; top: number | null; judged: number | null }>`
+      select x.id, x.type, x.title, count(distinct n.id)::int as count, dist.guess, dist.top, dist.judged
       from node x
       join edge e on (e.dst = x.id or e.src = x.id) and e.kind in ('sender','recipient','mentions','tagged_with') and e.review <> 'rejected'
       join node n on n.id = case when e.src = x.id then e.dst else e.src end and n.type in ('document','email','note') and n.deleted_at is null
+        and n.mail_class is distinct from 'spam' and coalesce((n.props->>'bulk')::boolean, false) = false
+      left join lateral (
+        select (array_agg(c.dst::text order by c.n desc))[1] as guess, max(c.n)::int as top, sum(c.n)::int as judged
+        from (select de.dst, count(*) as n from edge e2
+              join edge de on de.src = case when e2.src = x.id then e2.dst else e2.src end and de.kind = 'in_domain' and de.review <> 'rejected'
+              where (e2.src = x.id or e2.dst = x.id) and e2.review <> 'rejected'
+              group by de.dst) c
+      ) dist on true
       where x.type in ('org','person','tag') and x.deleted_at is null and x.title is not null
         and not (x.id = any(${self}::uuid[]))
-      group by x.id, x.type, x.title
+      group by x.id, x.type, x.title, dist.guess, dist.top, dist.judged
       order by count(distinct n.id) desc
       limit 40`.execute(tx);
     const people = await sql<{ emails: string[] | null; n: number }>`
       select array(select jsonb_array_elements_text(coalesce(p.props->'emails','[]'::jsonb))) as emails, count(e.id)::int as n
       from node p join edge e on e.dst = p.id and e.kind in ('sender','recipient')
+      join node m on m.id = e.src and m.deleted_at is null and m.mail_class is distinct from 'spam' and coalesce((m.props->>'bulk')::boolean, false) = false
       where p.type = 'person' and not (p.id = any(${self}::uuid[])) group by p.id`.execute(tx);
     const domainCounts = new Map<string, number>();
     for (const p of people.rows) for (const d of emailDomains(p.emails ?? [])) domainCounts.set(d, (domainCounts.get(d) ?? 0) + p.n);
@@ -428,7 +485,7 @@ export async function learningSuggestions(ctx: AppContext, actor: Actor): Promis
     const out: LearningSuggestion[] = [...domainCounts.entries()]
       .sort((a, b) => b[1] - a[1])
       .slice(0, 15)
-      .map(([md, count]) => ({ kind: 'email_domain' as const, ref: md, label: `@${md}`, count, guess: null, ruleFor: ruleForEmail(md) }));
+      .map(([md, count]) => ({ kind: 'email_domain' as const, ref: md, label: `@${md}`, count, guess: null, ruleFor: ruleForEmail(md), generic: false }));
     for (const e of entities.rows) {
       out.push({
         kind: e.type as 'org' | 'person' | 'tag',
@@ -437,6 +494,7 @@ export async function learningSuggestions(ctx: AppContext, actor: Actor): Promis
         count: e.count,
         guess: e.guess ? (keyOf.get(e.guess) ?? null) : null,
         ruleFor: ruleForEntity(e.id),
+        generic: (e.judged ?? 0) >= 3 && (e.top ?? 0) / (e.judged ?? 1) < 0.75,
       });
     }
     return out;

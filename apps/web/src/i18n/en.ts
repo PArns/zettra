@@ -907,6 +907,7 @@ export const en: Messages = {
       },
       count: '{count}×',
       guess: 'Guess: {domain}',
+      generic: 'Appears in several areas: a rule would be too broad',
       ownRules: 'Your own rules (sender domains or keywords)',
       rulePlaceholders: {
         arbeit: '@company.com, project',
