@@ -74,9 +74,14 @@ export function matchVoice(embedding: number[], prints: Voiceprint[], t = VOICE_
   return { decision: 'ask', personId: best.personId, score: best.score, candidates };
 }
 
-/** Running mean of a voiceprint, re-normalised; `weight` = seconds of speech in the new sample. */
+/**
+ * Running mean of a voiceprint, re-normalised; `samples` = seconds already in the print, `weight` =
+ * seconds of speech in the new sample. One sample counts at most half the history (but 30 s at
+ * least), so a single long wrong answer cannot hijack an established print; young prints learn fast.
+ */
 export function updateVoiceprint(current: number[] | null, samples: number, next: number[], weight = 1): number[] {
-  const out = current ? current.map((v, i) => (v * samples + (next[i] ?? 0) * weight) / (samples + weight)) : [...next];
+  const w = Math.min(weight, Math.max(samples / 2, 30));
+  const out = current ? current.map((v, i) => (v * samples + (next[i] ?? 0) * w) / (samples + w)) : [...next];
   const norm = Math.sqrt(out.reduce((s, v) => s + v * v, 0)) || 1;
   return out.map((v) => v / norm);
 }

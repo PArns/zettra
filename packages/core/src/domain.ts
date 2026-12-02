@@ -74,8 +74,43 @@ export function hintVotes(text: string, topicKeys: string[], domains: Array<Pick
   return votes;
 }
 
+export interface DomainEvidence {
+  domain: string;
+  /** Linked entries the user decided (or confirmed) for this domain. */
+  confirmed: number;
+  /** Linked entries that only carry a machine guess. */
+  unreviewed: number;
+  /** Newest user decision for this domain (ISO / Date), for drift. */
+  latest?: string | Date | null;
+}
+
+/**
+ * Turns the domains of entries sharing one signal (a sender, an org, an e-mail domain) into votes.
+ * - User decisions outrank guesses: once the user decided any linked entry, guesses are ignored,
+ *   so machine output never outvotes the user or reinforces itself into a "rule" (invariant 14).
+ * - The strength (capped) is split by share, so 100 confirmations against 3 outliers stay ~97/3
+ *   instead of tying at the cap.
+ * - The domain of the newest user decision gets a small bonus: on a tie the latest decision wins.
+ */
+export function evidenceVotes(rows: DomainEvidence[], base = 1, cap = 3): Map<string, number> {
+  const decided = rows.some((r) => r.confirmed > 0);
+  const eff = rows.map((r) => ({ domain: r.domain, n: decided ? r.confirmed : 0.3 * r.unreviewed, latest: r.latest ? new Date(r.latest).getTime() : 0 }));
+  const total = eff.reduce((s, r) => s + r.n, 0);
+  const out = new Map<string, number>();
+  if (total <= 0) return out;
+  const strength = Math.min(cap, base * total);
+  for (const r of eff) if (r.n > 0) out.set(r.domain, (out.get(r.domain) ?? 0) + (strength * r.n) / total);
+  const newest = decided ? eff.filter((r) => r.n > 0 && r.latest > 0).sort((a, b) => b.latest - a.latest)[0] : undefined;
+  if (newest && out.size > 1) out.set(newest.domain, out.get(newest.domain)! + 0.1 * strength);
+  return out;
+}
+
 /** Extracts e-mail domains ("max@firma.de" → "firma.de"), ignoring big freemail providers. */
 const FREEMAIL = new Set(['gmail.com', 'googlemail.com', 'gmx.de', 'gmx.net', 'web.de', 't-online.de', 'outlook.com', 'hotmail.com', 'yahoo.com', 'yahoo.de', 'icloud.com', 'me.com', 'posteo.de', 'mailbox.org', 'proton.me', 'protonmail.com', 'freenet.de', 'aol.com']);
+/** Freemail providers say nothing about a life domain: never a rule, never a learning signal. */
+export function isFreemail(domain: string): boolean {
+  return FREEMAIL.has(domain.trim().toLowerCase().replace(/^@/, ''));
+}
 export function emailDomains(addresses: string[]): string[] {
   return [
     ...new Set(
