@@ -409,7 +409,25 @@ export interface AuthStatus {
   authEnabled: boolean;
   setupRequired: boolean;
   /** `locale` is the user's saved UI language; null means "follow the browser". */
-  user: { email: string; displayName: string; role: string; superadmin?: boolean; locale?: 'de' | 'en' | null } | null;
+  user: {
+    email: string;
+    displayName: string;
+    role: string;
+    superadmin?: boolean;
+    locale?: 'de' | 'en' | null;
+    /** Set once the person finished or put aside the setup assistant. */
+    onboardedAt?: string | null;
+    /** The assistant step to resume at. */
+    onboardingStep?: string | null;
+  } | null;
+}
+
+/** Where Zia's language model runs and the tenant's privacy policy. */
+export interface AiStatus {
+  policy: 'local_only' | 'cloud_allowed';
+  local: ModelInfo;
+  cloudReady: boolean;
+  canChange: boolean;
 }
 
 export class ApiError extends Error {
@@ -605,7 +623,7 @@ export const api = {
   setup: (input: { code: string; email: string; password: string; displayName?: string }) => request<{ ok: true }>('/api/auth/setup', { method: 'POST', ...jsonBody(input) }),
   login: (email: string, password: string) => request<{ ok: true }>('/api/auth/login', { method: 'POST', ...jsonBody({ email, password }) }),
   logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST', ...jsonBody({}) }),
-  updateProfile: (patch: { displayName?: string; locale?: 'de' | 'en' | null }) =>
+  updateProfile: (patch: { displayName?: string; locale?: 'de' | 'en' | null; onboardingStep?: string | null; onboarded?: boolean }) =>
     request<{ ok: true }>('/api/account/profile', { method: 'PATCH', ...jsonBody(patch) }),
   changePassword: (current: string, next: string) => request<{ ok: true }>('/api/account/password', { method: 'POST', ...jsonBody({ current, next }) }),
   people: () =>
@@ -635,7 +653,11 @@ export const api = {
     request<{ ok: true }>(`/api/nodes/${id}`, { method: 'PATCH', ...jsonBody(patch) }),
   deleteNode: (id: string) => request<{ ok: true }>(`/api/nodes/${id}`, { method: 'DELETE' }),
   restoreNode: (id: string) => request<{ ok: true }>(`/api/nodes/${id}/restore`, { method: 'POST' }),
-  remember: (text: string, kind?: string) => request<{ status: RememberStatus; memory?: Memory }>('/api/memory', { method: 'POST', ...jsonBody({ text, ...(kind ? { kind } : {}) }) }),
+  remember: (text: string, kind?: string, personal?: boolean) =>
+    request<{ status: RememberStatus; memory?: Memory }>('/api/memory', { method: 'POST', ...jsonBody({ text, ...(kind ? { kind } : {}), ...(personal ? { personal } : {}) }) }),
+  aiStatus: () => request<AiStatus>('/api/ai'),
+  setAiPolicy: (policy: AiStatus['policy']) => request<{ policy: AiStatus['policy'] }>('/api/ai/policy', { method: 'PUT', ...jsonBody({ policy }) }),
+  seedDemo: () => request<{ items: number; skipped: boolean }>('/api/demo', { method: 'POST', ...jsonBody({}) }),
   memories: (q?: string) => request<Memory[]>(`/api/memory${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   updateMemory: (id: string, patch: Partial<Pick<Memory, 'text' | 'kind' | 'pinned' | 'review'>>) =>
     request<Memory>(`/api/memory/${id}`, { method: 'PATCH', ...jsonBody(patch) }),

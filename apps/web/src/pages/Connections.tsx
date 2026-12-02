@@ -156,7 +156,7 @@ function AccountCard({ a }: { a: Account }) {
   );
 }
 
-function AddAccount({ onDone }: { onDone: () => void }) {
+export function AddAccount({ onDone }: { onDone: () => void }) {
   const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
@@ -309,7 +309,7 @@ function AddAccount({ onDone }: { onDone: () => void }) {
   );
 }
 
-function GoogleConnect() {
+export function GoogleConnect() {
   const t = useT();
   const status = useQuery({ queryKey: ['google-status'], queryFn: api.googleStatus });
   const [mail, setMail] = useState(true);

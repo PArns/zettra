@@ -89,6 +89,7 @@ import { enqueueSync, reclassifyAfterAccountChange, syncAccount, testConnection 
 import { completeGoogleAuth, startGoogleAuth } from '../connectors/google.js';
 import { inDomainSql } from '../services/domains.js';
 import { ask } from '../services/ask.js';
+import { seedDemo } from '../services/demo.js';
 import {
   applyLearning,
   chooseDomains,
@@ -218,7 +219,7 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
     return c.json({
       authEnabled: authOn,
       setupRequired: authOn ? await setupRequired(ctx) : false,
-      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin, locale: user.locale } : null,
+      user: user ? { email: user.email, displayName: user.displayName, role: user.role, superadmin: user.superadmin, locale: user.locale, onboardedAt: user.onboardedAt, onboardingStep: user.onboardingStep } : null,
     });
   });
 
@@ -259,10 +260,20 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   app.patch('/api/account/profile', async (c) => {
     const user = c.get('user');
     if (!user) throw new HttpError(404, 'login is disabled');
-    const input = parse(z.object({ displayName: z.string().max(80).optional(), locale: z.enum(['de', 'en']).nullable().optional() }), await c.req.json());
+    const input = parse(
+      z.object({
+        displayName: z.string().max(80).optional(),
+        locale: z.enum(['de', 'en']).nullable().optional(),
+        onboardingStep: z.string().regex(/^[a-z]{2,20}$/).nullable().optional(),
+        onboarded: z.boolean().optional(),
+      }),
+      await c.req.json(),
+    );
     await updateProfile(ctx, user.actor, {
       ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
       ...(input.locale !== undefined ? { locale: input.locale } : {}),
+      ...(input.onboardingStep !== undefined ? { onboardingStep: input.onboardingStep } : {}),
+      ...(input.onboarded !== undefined ? { onboarded: input.onboarded } : {}),
     });
     return c.json({ ok: true });
   });
@@ -578,6 +589,33 @@ export function createApi(ctx: AppContext, defaultActor: Actor): Hono<{ Variable
   app.post('/api/onboarding/complete', async (c) => {
     await completeOnboarding(ctx, actor);
     return c.json({ ok: true });
+  });
+
+  // ---- Setup assistant: AI status and demo data ----------------------------------------------
+  // Operators are super admins, or everyone when login is off (as in the UI).
+  const operator = (c: { get: (k: 'user') => SessionUser | undefined }) => {
+    if (authOn && !c.get('user')?.superadmin) throw new HttpError(403, 'only a super admin can change this');
+  };
+  /** Where Zia's language model runs and the tenant's privacy policy (read-only for everyone). */
+  app.get('/api/ai', (c) =>
+    c.json({
+      policy: ctx.platform.policyFor(actor.tenantId),
+      local: ctx.router.describe('llm'),
+      cloudReady: ctx.platform.cloudReady(),
+      canChange: !authOn || !!c.get('user')?.superadmin,
+    }),
+  );
+  /** The tenant's privacy policy; the router enforces it on every call (invariant 8). */
+  app.put('/api/ai/policy', async (c) => {
+    operator(c);
+    const input = parse(z.object({ policy: z.enum(['local_only', 'cloud_allowed']) }), await c.req.json());
+    await ctx.platform.updateTenant(actor.tenantId, { policy: input.policy });
+    return c.json({ policy: ctx.platform.policyFor(actor.tenantId) });
+  });
+  /** Example letters and mails for this tenant (once), processed right away. */
+  app.post('/api/demo', async (c) => {
+    operator(c);
+    return c.json(await seedDemo(ctx, actor));
   });
 
   // ---- Briefkasten ------------------------------------------------------------------------

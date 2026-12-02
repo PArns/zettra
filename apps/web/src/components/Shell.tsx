@@ -35,6 +35,7 @@ import { domainColor, useDomain } from './domain';
 import { useDropActions } from './drop';
 import { Fab } from './Fab';
 import { Onboarding } from './Onboarding';
+import { SetupAssistantHost } from './onboarding/SetupAssistant';
 import { Ambient, Brand, LanguageSwitch, useDismiss } from './ui';
 import { AccountRow } from './AuthGate';
 import { useUpload } from './useUpload';
@@ -58,10 +59,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const { domain, setDomain, domains } = useDomain();
   const onboarding = useQuery({ queryKey: ['onboarding'], queryFn: api.onboarding });
   const auth = useQuery({ queryKey: ['auth'], queryFn: api.authStatus, staleTime: 60_000, retry: false });
+  // The domain onboarding opens from the settings; on first sign-in the setup assistant covers it.
   const [showOnboarding, setShowOnboarding] = useState(false);
-  useEffect(() => {
-    if (onboarding.data && !onboarding.data.domainsDone) setShowOnboarding(true);
-  }, [onboarding.data]);
   const upload = useUpload();
   const location = useLocation();
   const drag = useDragState();
@@ -353,6 +352,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </nav>
 
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
+      <SetupAssistantHost />
       {showOnboarding && (
         <Onboarding
           onDone={() => {

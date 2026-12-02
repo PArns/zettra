@@ -251,6 +251,24 @@ The account dialog has three sections:
 The sidebar shows a language switch only when login is off; the sign-in and setup screens keep
 theirs.
 
+## Setup assistant
+
+After a person's first sign-in Zia opens a setup assistant (`components/onboarding/`), once per
+person (`app_user.onboarded_at`). Seven screens, one question each, every one optional:
+Hallo (name, language) · Bereiche · Über dich · Postfach & Kalender · KI & Datenschutz · Erste
+Dokumente · Rundgang.
+
+- **Frame:** a fixed-size frosted dialog (full screen on phones) with a progress bar of 36 px
+  targets, Zia's orb and speech bubble, and a footer (Zurück · Überspringen · Weiter). Steps slide
+  in from the side (transform and opacity); header, footer and frame never move.
+- **Reuse, no second forms:** the domain chips (`useDomainChoice`, `DomainChips`), the Connections
+  page's Google and IMAP/ICS/CalDAV flows, and the "+" sheet's `UploadDrop` with live status.
+- **Über dich:** what the person types is saved as confirmed, personal memories (origin `user`).
+- **KI & Datenschutz:** everyone sees where the model runs; only operators change the policy
+  (`PUT /api/ai/policy`) or load example data (`POST /api/demo`).
+- **Resume:** the current step is saved (`onboarding_step`). × or Escape puts it aside; the account
+  dialog offers "Einrichtung fortsetzen" (or "erneut öffnen" once finished).
+
 ## Cases: recognition and suggestions
 
 - **Vorgänge page, "Erkannte Vorgänge":** groups the server recognised

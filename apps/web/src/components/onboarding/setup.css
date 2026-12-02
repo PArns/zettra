@@ -1,0 +1,134 @@
+/* The setup assistant: a fixed-size frosted dialog (no jumps between steps), Zia's line, one question. */
+.setup {
+  width: min(680px, 100%);
+  height: min(700px, calc(100dvh - 32px));
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  border-radius: var(--r-2xl);
+  color: var(--ink);
+  overflow: hidden;
+  background-color: color-mix(in oklab, var(--panel-solid) 93%, transparent);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  box-shadow: inset 0 0 0 1px var(--edge), var(--shadow-pop);
+  animation: setup-in 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.setup:focus { outline: none; }
+@keyframes setup-in { from { opacity: 0; transform: translateY(10px) scale(0.98); } }
+
+.setup-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px 10px 32px; }
+.setup-progress { flex: 1; display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.setup-progress li { flex: 1; display: flex; }
+/* A 36 px hit area around a 4 px bar. */
+.setup-progress button { flex: 1; height: 36px; padding: 0; border: 0; background: none; cursor: pointer; position: relative; border-radius: var(--r-sm); }
+.setup-progress button::after { content: ''; position: absolute; inset: 16px 0; border-radius: 4px; background: var(--fill-2); transition: background-color 0.3s; }
+.setup-progress button.done::after { background: color-mix(in oklab, var(--blue) 55%, var(--fill-2)); }
+.setup-progress button.on::after { background: var(--tide); box-shadow: 0 0 10px oklch(0.75 0.13 200 / 0.55); }
+.setup-progress button:focus-visible { outline: 2px solid var(--blue); outline-offset: 0; }
+.setup-count { min-width: 42px; text-align: right; font-size: 12.5px; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+.setup-body { overflow: auto; scrollbar-gutter: stable; padding: 8px 32px 20px 32px; }
+.setup-step { display: flex; flex-direction: column; gap: 16px; }
+.setup-step.fwd { animation: setup-fwd 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.setup-step.back { animation: setup-back 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes setup-fwd { from { opacity: 0; transform: translateX(24px); } }
+@keyframes setup-back { from { opacity: 0; transform: translateX(-24px); } }
+
+/* Zia: the tide orb with a sparkle, and a speech bubble. */
+.setup-orb {
+  flex: none; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--tide); color: #fff;
+  box-shadow: 0 8px 24px -8px oklch(0.6 0.16 230 / 0.7), inset 0 1px 0 oklch(1 0 0 / 0.35);
+  animation: orb-breathe 8s ease-in-out infinite;
+}
+.setup-orb svg { width: 24px; height: 24px; }
+.setup-say { display: flex; gap: 14px; align-items: flex-start; }
+.setup-say > div { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.setup-bubble {
+  margin: 0; padding: 12px 16px; border-radius: 4px var(--r-xl) var(--r-xl) var(--r-xl);
+  background: linear-gradient(135deg, var(--aqua-soft), var(--blue-soft));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--aqua) 22%, transparent);
+  color: var(--ink); font-size: 15px; line-height: 1.5; text-wrap: pretty;
+}
+.setup h2 { margin: 0; font-size: 28px; font-weight: 660; letter-spacing: -0.03em; line-height: 1.15; text-wrap: balance; }
+.setup h2:focus { outline: none; }
+
+.setup-big-field.field { height: 52px; font-size: 18px; padding: 0 16px; }
+.setup-label { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-top: 4px; }
+.setup-track { align-self: flex-start; }
+.setup-track > button { min-height: 40px; padding: 0 18px; }
+.setup-hint { margin: 0; font-size: 13px; color: var(--ink-3); }
+
+.setup-facts { display: flex; flex-direction: column; gap: 8px; }
+.setup-fact { display: grid; grid-template-columns: 36px 190px 1fr; align-items: center; gap: 12px; }
+.setup-fact-ico, .setup-choice-ico {
+  width: 36px; height: 36px; border-radius: var(--r-md); display: grid; place-items: center; flex: none;
+  background: var(--glass-hi); color: var(--blue); box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+.setup-fact-ico svg, .setup-choice-ico svg { width: 18px; height: 18px; }
+.setup-fact-label { font-size: 14px; font-weight: 560; }
+.setup-fact .field { min-width: 0; }
+
+/* Big choices: a whole card is the button. */
+.setup-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.setup-choice {
+  display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 14px; text-align: left;
+  border-radius: var(--r-lg); border: 1px solid var(--line-soft); background: var(--glass-hi); color: var(--ink);
+  font: inherit; cursor: pointer; position: relative; transition: transform 0.15s, border-color 0.2s, background-color 0.2s;
+}
+.setup-choice:hover:not(:disabled) { border-color: color-mix(in oklab, var(--blue) 40%, var(--line)); }
+.setup-choice:active:not(:disabled) { transform: scale(0.98); }
+.setup-choice:disabled { cursor: default; opacity: 0.7; }
+.setup-choice.on { border-color: var(--blue); background: var(--blue-soft); box-shadow: 0 0 0 1px var(--blue); opacity: 1; }
+.setup-choice-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.setup-choice-text b { font-weight: 620; font-size: 14.5px; }
+.setup-choice-text small { font-size: 12.5px; color: var(--ink-2); line-height: 1.4; }
+.setup-choice-check { width: 18px; height: 18px; color: var(--blue); opacity: 0; transition: opacity 0.2s; flex: none; }
+.setup-choice.on .setup-choice-check { opacity: 1; }
+
+.setup-status { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 10px 14px; border-radius: var(--r-lg); font-size: 14px; background: var(--fill); }
+.setup-status svg { width: 18px; height: 18px; flex: none; color: var(--ink-3); }
+.setup-status.local svg { color: var(--green); }
+.setup-status.cloud svg { color: var(--blue); }
+
+.setup-connected { display: flex; flex-wrap: wrap; gap: 6px; }
+.setup-trust { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--r-lg); font-size: 13px; color: var(--ink-2); background: color-mix(in oklab, var(--green) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--green) 24%, transparent); }
+.setup-trust svg { width: 18px; height: 18px; color: var(--green-ink); flex: none; margin-top: 1px; }
+.setup-trust b { color: var(--ink); }
+.setup .conn-card { margin: 0; }
+
+.setup-drop .fab-drop { min-height: 140px; }
+.setup-drop { display: flex; flex-direction: column; gap: 10px; }
+
+.setup-tour { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.setup-tour li { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--r-lg); background: var(--glass-hi); box-shadow: inset 0 0 0 1px var(--line-soft); animation: arrive 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+
+.setup-foot { display: flex; align-items: center; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid var(--line-soft); }
+.setup-foot .btn { height: 42px; padding: 0 18px; }
+.setup-foot-gap { flex: 1; }
+.setup-next { min-width: 128px; justify-content: center; }
+
+@media (max-width: 640px) {
+  .onboarding-backdrop.setup-backdrop { padding: 0; align-items: stretch; }
+  .setup-backdrop .setup.glass { width: 100%; height: 100dvh; border-radius: 0; }
+  .setup-body { padding: 4px 18px 20px; }
+  .setup-head { padding: 10px 10px 6px 18px; gap: 8px; }
+  .setup-foot { padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); }
+  .setup-foot .btn { padding: 0 14px; }
+  .setup-next { min-width: 0; }
+  .setup h2 { font-size: 23px; }
+  .setup-say { gap: 10px; }
+  .setup-orb { width: 40px; height: 40px; }
+  .setup-orb svg { width: 20px; height: 20px; }
+  .setup-bubble { font-size: 14px; padding: 10px 13px; }
+  .setup-fact { grid-template-columns: 36px 1fr; row-gap: 6px; }
+  .setup-fact .field { grid-column: 1 / -1; }
+  .setup-choices { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setup, .setup-step.fwd, .setup-step.back, .setup-orb, .setup-tour li { animation: none !important; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .setup { backdrop-filter: none; -webkit-backdrop-filter: none; background-color: var(--panel-solid); }
+}
