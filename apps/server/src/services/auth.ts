@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import type { Actor, AppContext } from '../context.js';
+import { sql } from 'kysely';
 import { newId, withTenant, asSystem } from '../db/db.js';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number, opts: { N: number; r: number; p: number; maxmem: number }) => Promise<Buffer>;
@@ -397,4 +398,45 @@ export async function updateProfile(
       .where('id', '=', actor.userId)
       .execute(),
   );
+}
+
+export interface MyPerson {
+  person: { id: string; title: string | null } | null;
+  /** A person whose e-mail is the account's, offered for confirmation — never linked on its own (invariant 14). */
+  suggestion: { id: string; title: string | null } | null;
+}
+
+/** The person node that is this account ("Das bin ich"), or a suggestion when none is set. */
+export async function myPerson(ctx: AppContext, actor: Actor): Promise<MyPerson> {
+  return withTenant(ctx.db, actor, async (tx) => {
+    const u = await tx.selectFrom('app_user').select(['person_id', 'email']).where('id', '=', actor.userId).executeTakeFirst();
+    const person = u?.person_id
+      ? ((await tx.selectFrom('node').select(['id', 'title']).where('id', '=', u.person_id).where('deleted_at', 'is', null).executeTakeFirst()) ?? null)
+      : null;
+    const suggestion =
+      person || !u?.email
+        ? null
+        : ((await tx
+            .selectFrom('node')
+            .select(['id', 'title'])
+            .where('type', '=', 'person')
+            .where('deleted_at', 'is', null)
+            .where(sql<boolean>`exists (select 1 from jsonb_array_elements_text(coalesce(props->'emails', '[]'::jsonb)) x where lower(x) = lower(${u.email}))`)
+            .orderBy('created_at')
+            .limit(1)
+            .executeTakeFirst()) ?? null);
+    return { person, suggestion };
+  });
+}
+
+/** Links (or with null unlinks) the account to a person node. False when that is no visible person. */
+export async function setMyPerson(ctx: AppContext, actor: Actor, personId: string | null): Promise<boolean> {
+  return withTenant(ctx.db, actor, async (tx) => {
+    if (personId) {
+      const p = await tx.selectFrom('node').select('id').where('id', '=', personId).where('type', '=', 'person').where('deleted_at', 'is', null).executeTakeFirst();
+      if (!p) return false;
+    }
+    const r = await tx.updateTable('app_user').set({ person_id: personId }).where('id', '=', actor.userId).executeTakeFirst();
+    return Number(r.numUpdatedRows) > 0;
+  });
 }

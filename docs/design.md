@@ -405,7 +405,12 @@ a status (open / waiting / closed) and a timeline view.
   (`@zettra/core/rank`), so a move is one row update. A task without a row is in "Zu erledigen",
   ordered by due date; re-opening returns it to the column it left. A placement the person made
   is a correction: an agent (`update_task` with `status`) never overrides it, and the pipeline
-  never deletes a machine task that has one.
+  never deletes a machine task that has one. "Nur meine" shows cards assigned to the account's
+  own person node (`app_user.person_id`, set by the person under "Das bin ich" in the account —
+  a person with the account's e-mail is offered, never linked on its own, invariant 14) and the
+  person's own cards nobody is assigned to. "Nicht nötig" (`props.dismissed`) can be undone by
+  the person (`PATCH /api/tasks/:id {dismissed: false}`; an agent cannot): the card returns to the
+  column it left and the "wrong" feedback it recorded is withdrawn. The board updates live (§10.1).
 
 ---
 
@@ -649,6 +654,30 @@ favour of invariant 13 — an agent is never the user. Write tools split into tw
 Every edge/field an agent writes is `origin = 'agent'`, `unreviewed`; a previously rejected
 pair/value is reported back instead of being re-created (invariant 4). Read tools added beyond the
 table: `attention`, `list_tasks`, `upcoming_events`, `ledger`, `contracts`, `domains`.
+
+### 10.1 Live channel (server push)
+
+An open view picks up changes made elsewhere (another tab, Zia, an agent, a meeting, the
+pipeline) without a reload. Migration 0032 puts triggers on `node` (insert, delete, and updates of
+title, props, deleted_at, occurred_at, visibility, owner), `edge` and `task_board`; each sends a
+`NOTIFY zettra_change` with `{t: tenant_id, k: 'node' | 'edge' | 'board', ids, ty, o}` — ids and
+kinds only, never content (`ty` is the node type or edge kind; `o` the owner when the change is
+personal). One `LISTEN` connection per API process (`services/live.ts`) fans the events out to
+the open `GET /api/events` streams (Server-Sent Events, behind the session cookie): only to the
+event's tenant, and a personal change only to its owner — the same rule as RLS on `node` (0028).
+An edge between personal nodes of two people, or one whose node is already gone, is not sent.
+A stream gets `event: ready` on open, a `: ping` every 25 s (which also re-checks the session),
+and at most 8 streams per person (429 beyond). After the LISTEN connection drops and comes back,
+every stream gets `{k: 'resync'}`.
+
+The web client opens one `EventSource` in the Shell (`lib/live.ts`). It collects events for
+300 ms, then invalidates the queries they make stale — `['node', id]`, the lists and overviews,
+and the board; the editor's own document (`['page', id]`) is never refetched under the cursor.
+That mapping lives in `staleKeys` and is the one place to extend. The board's refresh waits while
+a board write (`mutationKey: ['board']`) is pending or a card is being dragged, and runs once
+afterwards (a refetch mid-move would snap cards back). The client reconnects with backoff (1 s →
+30 s) and refetches everything once on reconnect; refetch-on-focus stays as the fallback.
+Because the client refetches through the normal API, RLS still decides what it sees.
 
 ---
 

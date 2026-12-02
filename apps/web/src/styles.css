@@ -2159,6 +2159,8 @@ table.grid tbody tr.leaving td { animation: leave 0.22s ease-in forwards; }
 .acct-control .segmented { max-width: 100%; }
 .acct-control .segmented button { padding: 0 8px; min-width: 0; }
 .acct-control.acct-stack .field { flex: none; }
+/* A row inside a stacked control (field + button) shares the width again. */
+.acct-control.acct-stack > .acct-control .field { flex: 1; }
 .acct-hint { font-size: 12px; }
 .admin-tz { display: flex; flex-direction: column; gap: 4px; margin-top: var(--s-2); font-size: 12px; }
 .admin-tz .field { min-width: 200px; }
@@ -2980,7 +2982,7 @@ textarea.title-input { min-height: max(36px, 1.15em); }
    (.drop-over, blue like every drop target) and shows a thin line where the card will land; the
    line has no height, so nothing below it jumps. Phones scroll the columns sideways with snap. */
 .page.kb-page { max-width: 1440px; }
-.kb-unassigned { --kc: var(--blue); }
+.kb-mine { --kc: var(--blue); }
 .kb-filters { display: contents; }
 .kb-filter-btn { display: none; }
 .kb-filter-btn.on { color: var(--blue-ink); }

@@ -11,6 +11,7 @@ import { friendlyError, useFeature } from '../components/useMe';
 import { useT } from '../i18n';
 import { ordered, rankAt } from '../lib/board';
 import { canDrag } from '../lib/dnd';
+import { setBoardDragging } from '../lib/live';
 import { dueKind } from '../lib/due';
 import { formatDate } from '../lib/format';
 
@@ -35,7 +36,7 @@ export function BoardPage() {
   const [query, setQuery] = useState('');
   const [caseId, setCaseId] = useState('');
   const [person, setPerson] = useState('');
-  const [unassigned, setUnassigned] = useState(false);
+  const [onlyMine, setOnlyMine] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [announce, setAnnounce] = useState('');
   const [adding, setAdding] = useState<Open | null>(null);
@@ -47,19 +48,21 @@ export function BoardPage() {
   const [created, setCreated] = useState<Set<string>>(() => new Set());
   const focusAfter = useRef<Move | null>(null);
   const dragOk = useMemo(canDrag, []);
+  // Leaving the page mid-drag must not hold live updates back forever.
+  useEffect(() => () => setBoardDragging(false, qc), [qc]);
 
   const cards = useMemo(() => q.data?.cards ?? [], [q.data]);
   const cases = useMemo(() => [...new Map(cards.flatMap((c) => (c.case ? [[c.case.id, c.case.title ?? t('common.untitled')] as const] : []))).entries()], [cards, t]);
   const people = useMemo(() => [...new Set(cards.flatMap((c) => (c.assignee ? [c.assignee.title] : [])))].sort(), [cards]);
   const needle = query.trim().toLowerCase();
-  const filtering = !!(needle || caseId || person || unassigned);
+  const filtering = !!(needle || caseId || person || onlyMine);
   const visible = cards.filter(
     (c) =>
       created.has(c.id) ||
       ((!needle || c.title.toLowerCase().includes(needle) || (c.case?.title ?? '').toLowerCase().includes(needle) || (c.assignee?.title ?? '').toLowerCase().includes(needle)) &&
         (!caseId || c.case?.id === caseId) &&
         (!person || c.assignee?.title === person) &&
-        (!unassigned || !c.assignee)),
+        (!onlyMine || c.mine)),
   );
   const columns = Object.fromEntries(COLUMNS.map((s) => [s, ordered(visible, s)])) as Record<BoardStatus, BoardCard[]>;
   const colName = (s: BoardStatus) => t(`board.columns.${s}`);
@@ -67,7 +70,7 @@ export function BoardPage() {
     setQuery('');
     setCaseId('');
     setPerson('');
-    setUnassigned(false);
+    setOnlyMine(false);
   };
 
   // A card moved by keyboard or menu keeps the focus once it is drawn at its new place.
@@ -110,7 +113,7 @@ export function BoardPage() {
     mutationFn: (v: { tmp: string; title: string; status: Open; rank: string }) => api.createTask({ title: v.title, status: v.status, rank: v.rank, domain }),
     onMutate: async (v) => {
       await qc.cancelQueries({ queryKey: key });
-      const card: BoardCard = { id: v.tmp, title: v.title, kind: 'todo', status: v.status, rank: v.rank, due: null, doneAt: null, assignee: null, case: null, machine: null };
+      const card: BoardCard = { id: v.tmp, title: v.title, kind: 'todo', status: v.status, rank: v.rank, due: null, doneAt: null, assignee: null, case: null, machine: null, mine: true };
       patch((d) => ({ ...d, cards: [...d.cards, card] }));
       setCreated((s) => new Set(s).add(v.tmp));
       setAnnounce(t('board.created', { title: v.title, column: colName(v.status) }));
@@ -125,12 +128,23 @@ export function BoardPage() {
 
   const edit = useMutation({
     mutationKey: BOARD_MUTATION,
-    mutationFn: (v: { card: BoardCard; due?: string; dismissed?: true }) => api.updateTask(v.card.id, v.due ? { due: v.due } : { dismissed: true }),
+    mutationFn: (v: { card: BoardCard; due?: string; dismissed?: boolean }) => api.updateTask(v.card.id, v.due ? { due: v.due } : { dismissed: !!v.dismissed }),
     onMutate: async (v) => {
       await qc.cancelQueries({ queryKey: key });
-      patch((d) => ({ ...d, cards: v.dismissed ? d.cards.filter((c) => c.id !== v.card.id) : d.cards.map((c) => (c.id === v.card.id ? { ...c, due: v.due ?? c.due } : c)) }));
+      patch((d) => ({
+        ...d,
+        cards:
+          v.dismissed === true
+            ? d.cards.filter((c) => c.id !== v.card.id)
+            : v.dismissed === false
+              ? [...d.cards.filter((c) => c.id !== v.card.id), v.card] // undone: back where it was
+              : d.cards.map((c) => (c.id === v.card.id ? { ...c, due: v.due ?? c.due } : c)),
+      }));
     },
-    onSuccess: (_r, v) => toast(v.due ? t('board.dueSet', { title: v.card.title, date: formatDate(v.due) }) : t('board.dismissed', { title: v.card.title })),
+    onSuccess: (_r, v) => {
+      if (v.due) toast(t('board.dueSet', { title: v.card.title, date: formatDate(v.due) }));
+      else if (v.dismissed) toast(t('board.dismissed', { title: v.card.title }), { label: t('dnd.undo'), run: () => edit.mutate({ card: v.card, dismissed: false }) });
+    },
     onError: fail,
     onSettled: settle,
   });
@@ -266,8 +280,14 @@ export function BoardPage() {
               ))}
             </select>
           )}
-          <button type="button" className={`legend-chip kb-unassigned ${unassigned ? 'on' : ''}`} aria-pressed={unassigned} title={t('board.unassignedHint')} onClick={() => setUnassigned((m) => !m)}>
-            <i /> {t('board.unassigned')}
+          <button
+            type="button"
+            className={`legend-chip kb-mine ${onlyMine ? 'on' : ''}`}
+            aria-pressed={onlyMine}
+            title={t(q.data && !q.data.linked ? 'board.mineHintUnlinked' : 'board.mineHint')}
+            onClick={() => setOnlyMine((m) => !m)}
+          >
+            <i /> {t('board.mine')}
           </button>
           {filtering && (
             <button type="button" className="cal-more more-btn" onClick={resetFilters}>
@@ -346,6 +366,7 @@ export function BoardPage() {
                     moveTo(dragged, status, status === 'done' ? 0 : indexAt(e));
                     setOver(null);
                     setDragId(null);
+                    setBoardDragging(false, qc);
                   }}
                 >
                   <h2 className="kb-col-head">
@@ -371,10 +392,12 @@ export function BoardPage() {
                             e.dataTransfer.setData('text/plain', c.title);
                             e.dataTransfer.effectAllowed = 'move';
                             setDragId(c.id);
+                            setBoardDragging(true, qc);
                           }}
                           onDragEnd={() => {
                             setDragId(null);
                             setOver(null);
+                            setBoardDragging(false, qc);
                           }}
                         />
                       </div>

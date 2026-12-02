@@ -132,6 +132,8 @@ export async function updateTask(
     // An agent (MCP) only changes tasks an agent created for this person; the person's own and
     // Zia's tasks stay the person's decision (invariant 13: no shortcut past the review).
     if (opts.agent && (t.source !== 'agent' || t.owner_id !== (actor.userId || null))) return false;
+    // Taking back "not needed" is the person's undo; an agent may only dismiss.
+    if (opts.agent && input.dismissed === false) return false;
     const props = { ...(t.props as Record<string, unknown>) };
     // A board move: "Erledigt" is done; an open column re-opens a done task and places it.
     const patch = { ...input };
@@ -143,13 +145,19 @@ export async function updateTask(
       if (props.done) patch.done = false;
     }
     // Only a place on the board changed: the task itself (and its updated_at) stays as it was.
-    const touchesNode = patch.done !== undefined || patch.dismissed || patch.snoozeDays || patch.title !== undefined || patch.due !== undefined;
+    const touchesNode = patch.done !== undefined || patch.dismissed !== undefined || patch.snoozeDays || patch.title !== undefined || patch.due !== undefined;
     if (!touchesNode) return true;
     if (patch.done !== undefined) {
       props.done = patch.done;
       props.doneAt = patch.done ? new Date().toISOString() : null;
     }
     if (patch.dismissed) props.dismissed = true;
+    // Undone: back on the board in the column it left (its task_board row was kept), and the
+    // "wrong" verdict it gave is withdrawn — it was a slip, not a judgement.
+    if (patch.dismissed === false && props.dismissed) {
+      delete props.dismissed;
+      await tx.deleteFrom('feedback').where('target_type', '=', 'task').where('target_id', '=', id).where('verdict', '=', 'wrong').where('user_id', '=', actor.userId).execute();
+    }
     if (patch.snoozeDays) {
       const d = new Date();
       d.setDate(d.getDate() + patch.snoozeDays);

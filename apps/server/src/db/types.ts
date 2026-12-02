@@ -77,6 +77,8 @@ export interface AppUserTable {
   group_id: ColumnType<string, string | undefined, string>;
   remind_days: Generated<number>;
   daily_brief: Generated<boolean>;
+  /** The person node that is this account ("Das bin ich", migration 0032); set by the person only. */
+  person_id: Generated<string | null>;
 }
 
 /** A task's Kanban column and place (migration 0031). */
