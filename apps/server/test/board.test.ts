@@ -5,7 +5,7 @@ import type { Actor, AppContext } from '../src/context.js';
 import { json, newId, withTenant } from '../src/db/db.js';
 import { runPipeline } from '../src/pipeline/pipeline.js';
 import { boardTasks } from '../src/services/board.js';
-import { createTask, updateTask } from '../src/services/assistant.js';
+import { createTask, quality, updateTask } from '../src/services/assistant.js';
 import { myPerson, setMyPerson } from '../src/services/auth.js';
 import { ingest } from '../src/services/ingest.js';
 import { setupTestApp } from './helpers.js';
@@ -163,13 +163,24 @@ describe('task board', () => {
     const id = (await createTask(ctx, actor, { title: 'Oops', origin: 'user', status: 'doing' }))!;
     expect(await updateTask(ctx, actor, id, { dismissed: true })).toBe(true);
     expect(await card(id)).toBeUndefined();
-    const verdicts = () => withTenant(ctx.db, actor, (tx) => tx.selectFrom('feedback').select('verdict').where('target_id', '=', id).execute());
-    expect((await verdicts()).map((v) => v.verdict)).toEqual(['wrong']);
+    const verdicts = async () =>
+      (await withTenant(ctx.db, actor, (tx) => tx.selectFrom('feedback').select('verdict').where('target_id', '=', id).orderBy('created_at').orderBy('id').execute())).map((v) => v.verdict);
+    expect(await verdicts()).toEqual(['wrong']);
     expect(await updateTask(ctx, actor, id, { dismissed: false }, { agent: true })).toBe(false);
     expect(await card(id)).toBeUndefined();
+    // Another member cannot take back this person's verdict.
+    const member = { ...actor, userId: newId() };
+    await withTenant(ctx.db, { tenantId: actor.tenantId, userId: '' }, (tx) =>
+      tx.insertInto('app_user').values({ id: member.userId, tenant_id: actor.tenantId, email: `u-${member.userId}@example.org`, display_name: 'U', role: 'member' }).execute(),
+    );
+    expect(await updateTask(ctx, member, id, { dismissed: false })).toBe(false);
+    const weekly = async () => (await quality(ctx, actor)).weekly.reduce((n, w) => n + w.wrong, 0);
+    const wrongBefore = await weekly();
     expect(await updateTask(ctx, actor, id, { dismissed: false })).toBe(true);
     expect((await card(id))?.status).toBe('doing');
-    expect(await verdicts()).toEqual([]);
+    // Append-only: a counter-row, and the statistics count neither.
+    expect(await verdicts()).toEqual(['wrong', 'withdrawn']);
+    expect(await weekly()).toBe(wrongBefore - 1);
   });
 
   it('"Nur meine": assigned to my person node, or nobody\'s and mine; set by me only', async () => {

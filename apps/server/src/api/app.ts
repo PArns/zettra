@@ -32,6 +32,7 @@ import {
   updateProfile,
   myPerson,
   setMyPerson,
+  sessionAlive,
   login,
   logout,
   MIN_PASSWORD,
@@ -268,36 +269,48 @@ export function createApi(ctx: AppContext, defaultActor: Actor, live = new LiveH
 
   /**
    * Live channel (design §10.1): ids and kinds of changes the person may see, as Server-Sent Events.
-   * A `: ping` every 25 s keeps proxies from closing it and re-checks the session (logged out →
-   * the stream ends).
+   * A `: ping` every 25 s keeps proxies from closing it and checks the session without extending
+   * it (expired or logged out → the stream ends). A client that does not keep up is dropped; it
+   * reconnects and refetches. Errors end the stream silently — no server text reaches the browser.
    */
   app.get('/api/events', (c) => {
-    const scope = { tenantId: actor.tenantId, userId: actor.userId };
     const token = getCookie(c, SESSION_COOKIE);
+    const scope = { tenantId: actor.tenantId, userId: actor.userId, session: token };
     let push: (data: string) => void = () => undefined;
     let end: () => void = () => undefined;
-    const unsub = live.subscribe(scope, (e) => push(JSON.stringify(e)), () => end());
+    const unsub = live.subscribe(scope, (events) => push(JSON.stringify(events)), () => end());
     if (!unsub) return c.json({ error: 'too many open live streams' }, 429);
     c.header('x-accel-buffering', 'no');
-    return streamSSE(
-      c,
-      async (stream) => {
-        push = (data) => void stream.writeSSE({ data }).catch(() => undefined);
-        end = () => void stream.close();
-        stream.onAbort(unsub);
-        try {
-          await stream.writeSSE({ event: 'ready', data: '' });
-          while (!stream.aborted && !stream.closed) {
-            await stream.sleep(25_000);
-            if (authOn && !(await sessionUser(ctx, token))) break;
-            await stream.write(': ping\n\n');
-          }
-        } finally {
-          unsub();
+    return streamSSE(c, async (stream) => {
+      let inFlight = 0;
+      end = () => {
+        unsub();
+        void stream.close().catch(() => undefined);
+      };
+      push = (data) => {
+        // Writes pile up: the client is stalled. Drop it rather than buffer without end.
+        if (inFlight >= 4) return end();
+        inFlight++;
+        void stream
+          .writeSSE({ data })
+          .catch(() => end())
+          .finally(() => inFlight--);
+      };
+      stream.onAbort(unsub);
+      try {
+        await stream.writeSSE({ event: 'ready', data: '' });
+        while (!stream.aborted && !stream.closed) {
+          await stream.sleep(25_000);
+          if (stream.aborted || stream.closed) break;
+          if (authOn && !(await sessionAlive(ctx, token))) break;
+          await stream.write(': ping\n\n');
         }
-      },
-      async () => unsub(),
-    );
+      } catch {
+        // A failed session check or write: just end the stream (the client reconnects).
+      } finally {
+        unsub();
+      }
+    });
   });
 
   app.get('/api/auth/status', async (c) => {
@@ -337,7 +350,10 @@ export function createApi(ctx: AppContext, defaultActor: Actor, live = new LiveH
 
   app.post('/api/auth/logout', async (c) => {
     const token = getCookie(c, SESSION_COOKIE);
-    if (token) await logout(ctx, token);
+    if (token) {
+      await logout(ctx, token);
+      live.closeSession(token);
+    }
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
     return c.json({ ok: true });
   });

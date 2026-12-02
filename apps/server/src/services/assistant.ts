@@ -134,6 +134,20 @@ export async function updateTask(
     if (opts.agent && (t.source !== 'agent' || t.owner_id !== (actor.userId || null))) return false;
     // Taking back "not needed" is the person's undo; an agent may only dismiss.
     if (opts.agent && input.dismissed === false) return false;
+    // …and only of their own "not needed": the last verdict they gave on this task must be it.
+    const undoing = input.dismissed === false && !!(t.props as Record<string, unknown>).dismissed;
+    if (undoing) {
+      const last = await tx
+        .selectFrom('feedback')
+        .select('verdict')
+        .where('target_type', '=', 'task')
+        .where('target_id', '=', id)
+        .where('user_id', '=', actor.userId)
+        .orderBy('created_at', 'desc')
+        .orderBy('id', 'desc')
+        .executeTakeFirst();
+      if (last?.verdict !== 'wrong') return false;
+    }
     const props = { ...(t.props as Record<string, unknown>) };
     // A board move: "Erledigt" is done; an open column re-opens a done task and places it.
     const patch = { ...input };
@@ -152,12 +166,9 @@ export async function updateTask(
       props.doneAt = patch.done ? new Date().toISOString() : null;
     }
     if (patch.dismissed) props.dismissed = true;
-    // Undone: back on the board in the column it left (its task_board row was kept), and the
-    // "wrong" verdict it gave is withdrawn — it was a slip, not a judgement.
-    if (patch.dismissed === false && props.dismissed) {
-      delete props.dismissed;
-      await tx.deleteFrom('feedback').where('target_type', '=', 'task').where('target_id', '=', id).where('verdict', '=', 'wrong').where('user_id', '=', actor.userId).execute();
-    }
+    // Undone: back on the board in the column it left (its task_board row was kept). Feedback is
+    // append-only: a 'withdrawn' row cancels the 'wrong' just before it (the statistics skip both).
+    if (undoing) delete props.dismissed;
     if (patch.snoozeDays) {
       const d = new Date();
       d.setDate(d.getDate() + patch.snoozeDays);
@@ -185,7 +196,7 @@ export async function updateTask(
       else await checkPageTodo(ctx, tx, actor, noteId, key, patch.done);
     }
     // "Not needed" is a judgement on the machine's suggestion → learning signal.
-    if (patch.dismissed || patch.done) {
+    if (patch.dismissed || patch.done || undoing) {
       await tx
         .insertInto('feedback')
         .values({
@@ -194,7 +205,7 @@ export async function updateTask(
           user_id: actor.userId,
           target_type: 'task',
           target_id: id,
-          verdict: patch.dismissed ? 'wrong' : 'correct',
+          verdict: undoing ? 'withdrawn' : patch.dismissed ? 'wrong' : 'correct',
           previous: json({ title: t.title, kind: props.kind }),
           correction: null,
           note: null,
@@ -468,10 +479,16 @@ export async function quality(ctx: AppContext, actor: Actor) {
         and not evidence @> '[{"superseded":"correction"}]'::jsonb
       group by 1, 2, 3`.execute(tx);
     const weekly = await sql<{ week: Date; correct: number; wrong: number }>`
+      with f as (
+        select created_at, verdict,
+               lead(verdict) over (partition by user_id, target_type, target_id order by created_at, id) as next
+        from feedback)
+      -- A withdrawn verdict (an undone "Nicht nötig") counts as neither, nor does the one it cancels.
       select date_trunc('week', created_at) as week,
              count(*) filter (where verdict = 'correct')::int as correct,
              count(*) filter (where verdict <> 'correct')::int as wrong
-      from feedback group by 1 order by 1 desc limit 12`.execute(tx);
+      from f where verdict <> 'withdrawn' and next is distinct from 'withdrawn'
+      group by 1 order by 1 desc limit 12`.execute(tx);
     const agents = await sql<{ agent: string; review: string; n: number }>`
       select coalesce(evidence->0->>'agent', 'unbekannt') as agent, review, count(*)::int as n
       from edge where origin = 'agent' group by 1, 2`.execute(tx);

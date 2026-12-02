@@ -181,6 +181,13 @@ export async function logout(ctx: AppContext, token: string): Promise<void> {
 }
 
 /** Resolves a session cookie to the acting user; extends the session (sliding expiry). */
+/** Whether a session is still valid — without touching it (the live stream's ping must not keep it alive). */
+export async function sessionAlive(ctx: AppContext, token: string | undefined): Promise<boolean> {
+  if (!token || token.length > 200) return false;
+  const s = await ctx.db.selectFrom('session').select(['created_at', 'expires_at']).where('token_hash', '=', tokenHash(token)).executeTakeFirst();
+  return !!s && s.expires_at.getTime() > Date.now() && s.created_at.getTime() + SESSION_MAX_DAYS * 86_400_000 > Date.now();
+}
+
 export async function sessionUser(ctx: AppContext, token: string | undefined): Promise<SessionUser | undefined> {
   if (!token || token.length > 200) return undefined;
   const hash = tokenHash(token);

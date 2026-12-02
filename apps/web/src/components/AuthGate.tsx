@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, Bot, HardDrive, KeyRound, LogOut, Sparkles, UserPlus, UserRound, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, api, type AuthStatus, type ReminderPrefs } from '../api';
 import { formatDate, formatNumber } from '../lib/format';
 import { formatBytes, usageShare } from '../lib/quota';
@@ -472,8 +472,9 @@ function McpSection() {
  * "Das bin ich": which person node is this account (the board's "Nur meine" reads it). A person
  * with the account's e-mail is offered, but only the person's click links it (invariant 14).
  */
-function MePerson() {
+function MePerson({ onClose }: { onClose: () => void }) {
   const t = useT();
+  const navigate = useNavigate();
   const toast = useToast();
   const qc = useQueryClient();
   const me = useQuery({ queryKey: ['me-person'], queryFn: api.myPerson });
@@ -496,15 +497,28 @@ function MePerson() {
   const suggestion = me.data?.suggestion;
   return (
     <div className="acct-row">
-      <label className="acct-label" htmlFor="acct-me">
-        {t('auth.me')}
-      </label>
+      {person ? (
+        <span className="acct-label">{t('auth.me')}</span>
+      ) : (
+        <label className="acct-label" htmlFor="acct-me">
+          {t('auth.me')}
+        </label>
+      )}
       <div className="acct-control acct-stack">
         {person ? (
           <div className="acct-control">
-            <Link to={`/n/${person.id}`} className="chip-tone">
-              {person.title ?? t('common.untitled')}
-            </Link>
+            <span className="acct-me-name">{person.title ?? t('common.untitled')}</span>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                // The dialog closes first: the page opens behind no modal.
+                onClose();
+                navigate(`/n/${person.id}`);
+              }}
+            >
+              {t('auth.meOpen')}
+            </button>
             <button type="button" className="btn" onClick={() => void save(null)}>
               {t('auth.meUnlink')}
             </button>
@@ -673,7 +687,7 @@ function AccountDialog({ user, onClose }: { user: NonNullable<AuthStatus['user']
                 <span className="faint acct-hint">{t('auth.timezoneHint')}</span>
               </div>
             </div>
-            <MePerson />
+            <MePerson onClose={onClose} />
             <div className="acct-row">
               <span className="acct-label">{t('auth.assistant')}</span>
               <div className="acct-control">

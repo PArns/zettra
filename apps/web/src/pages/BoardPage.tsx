@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { ArrowDown, ArrowRight, ArrowUp, CalendarClock, Plus, SlidersHorizontal, SquareKanban, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { api, type Board, type BoardCard, type BoardStatus } from '../api';
+import { api, type AuthStatus, type Board, type BoardCard, type BoardStatus } from '../api';
 import { DueChip } from '../dash/due';
 import { useDomain } from '../components/domain';
 import { MoreMenu, PageHeader, useToast } from '../components/ui';
@@ -11,7 +11,8 @@ import { friendlyError, useFeature } from '../components/useMe';
 import { useT } from '../i18n';
 import { ordered, rankAt } from '../lib/board';
 import { canDrag } from '../lib/dnd';
-import { setBoardDragging } from '../lib/live';
+import { markOwnWrite, setBoardDragging } from '../lib/live';
+import { openAccount } from '../components/AuthGate';
 import { dueKind } from '../lib/due';
 import { formatDate } from '../lib/format';
 
@@ -91,7 +92,10 @@ export function BoardPage() {
 
   const move = useMutation({
     mutationKey: BOARD_MUTATION,
-    mutationFn: (v: Move) => api.updateTask(v.id, { status: v.status, ...(v.rank ? { rank: v.rank } : {}) }),
+    mutationFn: (v: Move) => {
+      markOwnWrite(v.id);
+      return api.updateTask(v.id, { status: v.status, ...(v.rank ? { rank: v.rank } : {}) });
+    },
     onMutate: async (v) => {
       await qc.cancelQueries({ queryKey: key });
       const prev = qc.getQueryData<Board>(key);
@@ -118,7 +122,10 @@ export function BoardPage() {
       setCreated((s) => new Set(s).add(v.tmp));
       setAnnounce(t('board.created', { title: v.title, column: colName(v.status) }));
     },
-    onSuccess: (r) => setCreated((s) => new Set(s).add(r.id)),
+    onSuccess: (r) => {
+      markOwnWrite(r.id);
+      setCreated((s) => new Set(s).add(r.id));
+    },
     onError: (e, v) => {
       patch((d) => ({ ...d, cards: d.cards.filter((c) => c.id !== v.tmp) }));
       fail(e);
@@ -128,7 +135,10 @@ export function BoardPage() {
 
   const edit = useMutation({
     mutationKey: BOARD_MUTATION,
-    mutationFn: (v: { card: BoardCard; due?: string; dismissed?: boolean }) => api.updateTask(v.card.id, v.due ? { due: v.due } : { dismissed: !!v.dismissed }),
+    mutationFn: (v: { card: BoardCard; due?: string; dismissed?: boolean }) => {
+      markOwnWrite(v.card.id);
+      return api.updateTask(v.card.id, v.due ? { due: v.due } : { dismissed: !!v.dismissed });
+    },
     onMutate: async (v) => {
       await qc.cancelQueries({ queryKey: key });
       patch((d) => ({
@@ -284,7 +294,7 @@ export function BoardPage() {
             type="button"
             className={`legend-chip kb-mine ${onlyMine ? 'on' : ''}`}
             aria-pressed={onlyMine}
-            title={t(q.data && !q.data.linked ? 'board.mineHintUnlinked' : 'board.mineHint')}
+            title={t('board.mineHint')}
             onClick={() => setOnlyMine((m) => !m)}
           >
             <i /> {t('board.mine')}
@@ -314,6 +324,16 @@ export function BoardPage() {
       <div className="sr-only" role="status" aria-live="polite">
         {announce}
       </div>
+      {onlyMine && q.data && !q.data.linked && (
+        <p className="kb-note">
+          {t('board.mineHintUnlinked')}{' '}
+          {qc.getQueryData<AuthStatus>(['auth'])?.authEnabled && (
+            <button type="button" className="cal-more more-btn" onClick={() => openAccount()}>
+              {t('board.mineLink')}
+            </button>
+          )}
+        </p>
+      )}
       {domain !== 'all' && (q.data?.outsideDomain ?? 0) > 0 && (
         <p className="kb-note">
           {t('board.outsideDomain', { count: q.data!.outsideDomain })}{' '}

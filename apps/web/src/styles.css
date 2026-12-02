@@ -2161,6 +2161,7 @@ table.grid tbody tr.leaving td { animation: leave 0.22s ease-in forwards; }
 .acct-control.acct-stack .field { flex: none; }
 /* A row inside a stacked control (field + button) shares the width again. */
 .acct-control.acct-stack > .acct-control .field { flex: 1; }
+.acct-me-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-hint { font-size: 12px; }
 .admin-tz { display: flex; flex-direction: column; gap: 4px; margin-top: var(--s-2); font-size: 12px; }
 .admin-tz .field { min-width: 200px; }
