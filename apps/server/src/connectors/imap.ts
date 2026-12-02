@@ -31,7 +31,7 @@ export async function syncImap(ctx: AppContext, actor: Actor, account: AccountRo
   const client = new ImapFlow({
     ...(await imapTarget(cfg.host, cfg.port)),
     secure: cfg.secure,
-    auth: { user: cfg.user, pass: ctx.secrets.decrypt(account.secret_ref) },
+    auth: { user: cfg.user, pass: ctx.secrets.decrypt(account.secret_ref, `account:${account.id}`) },
     logger: false,
     // Self-signed certificates are common on home servers; still encrypted, just not verified.
     tls: { rejectUnauthorized: process.env.ZETTRA_IMAP_INSECURE_TLS === '1' ? false : true },

@@ -172,7 +172,7 @@ export async function syncCalendar(ctx: AppContext, actor: Actor, account: Accou
     if (!account.secret_ref) throw new Error('no password stored for this account');
     const client = await createDAVClient({
       serverUrl: cfg.serverUrl,
-      credentials: { username: cfg.user, password: ctx.secrets.decrypt(account.secret_ref) },
+      credentials: { username: cfg.user, password: ctx.secrets.decrypt(account.secret_ref, `account:${account.id}`) },
       authMethod: 'Basic',
       defaultAccountType: 'caldav',
       fetch: safeFetch,

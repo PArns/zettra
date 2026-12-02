@@ -130,12 +130,12 @@ describe('accounts', () => {
       config: { host: '127.0.0.1', port: imapPort, secure: false, user: 'testuser', folders: ['INBOX'], sinceDays: 30 },
     });
     const row = await loadAccount(ctx, actor, acc.id);
-    expect(row!.secret_ref).toMatch(/^enc:v1:/);
+    expect(row!.secret_ref).toMatch(/^enc:v2:/);
     expect(row!.secret_ref).not.toContain('testpass');
-    expect(ctx.secrets.decrypt(row!.secret_ref!)).toBe('testpass');
+    expect(ctx.secrets.decrypt(row!.secret_ref!, `account:${acc.id}`)).toBe('testpass');
     const listed = JSON.stringify(await listAccounts(ctx, actor));
     expect(listed).not.toContain('testpass');
-    expect(listed).not.toContain('enc:v1');
+    expect(listed).not.toContain('enc:v');
   });
 
   it('tests a connection and lists folders', async () => {

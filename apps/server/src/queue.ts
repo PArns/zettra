@@ -1,5 +1,6 @@
 import { fromKysely, PgBoss } from 'pg-boss';
 import { sql } from 'kysely';
+import type pg from 'pg';
 import type { Db, Tx } from './db/db.js';
 
 export const PIPELINE_QUEUE = 'pipeline';
@@ -43,6 +44,14 @@ export class JobQueue {
     await sql`grant select, insert, update on all tables in schema pgboss to zettra_app`.execute(db);
     await sql`grant usage, select on all sequences in schema pgboss to zettra_app`.execute(db);
     await sql`grant execute on all functions in schema pgboss to zettra_app`.execute(db);
+  }
+
+  /** Installs or migrates the pg-boss schema over another (admin) connection, then lets go. */
+  static async install(pool: pg.Pool): Promise<void> {
+    const boss = new PgBoss({ db: { executeSql: (text: string, values?: unknown[]) => pool.query(text, values) }, schema: 'pgboss', supervise: false, schedule: false });
+    boss.on('error', (err) => console.error('[queue]', err));
+    await boss.start();
+    await boss.stop({ graceful: false, close: false });
   }
 
   async stop(): Promise<void> {

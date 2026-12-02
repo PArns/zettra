@@ -30,7 +30,12 @@ COPY --from=build /app/apps/server/dist apps/server/dist
 COPY --from=build /app/apps/server/migrations apps/server/migrations
 COPY --from=build /app/apps/server/node_modules apps/server/node_modules
 COPY --from=build /app/apps/web/dist apps/web/dist
+COPY docker-entrypoint.sh /usr/local/bin/zettra-entrypoint
+# The server runs as `node` (uid 1000), never root: the entrypoint fixes the ownership of volumes
+# from older images and drops privileges (setpriv). Fresh volumes are created node-owned.
+RUN mkdir -p /data /inbox && chown node:node /data /inbox
 VOLUME ["/data", "/inbox"]
 EXPOSE 4000
 HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+ENTRYPOINT ["zettra-entrypoint"]
 CMD ["node", "apps/server/dist/main.js"]

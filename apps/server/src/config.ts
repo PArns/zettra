@@ -8,6 +8,11 @@ const optionalUrl = z
 const schema = z.object({
   NODE_ENV: z.string().default('development'),
   DATABASE_URL: z.string().default('postgres://postgres@localhost:5432/zettra'),
+  /**
+   * Optional superuser connection for migrations and role setup. When set, the server itself
+   * connects as the (non-superuser) user in DATABASE_URL, which is created/updated on boot.
+   */
+  DATABASE_ADMIN_URL: z.string().optional().transform((v) => (v && v.trim() !== '' ? v.trim() : undefined)),
   PORT: z.coerce.number().int().default(4000),
   HOST: z.string().default('127.0.0.1'),
   /** api = HTTP only, worker = jobs only, all = both in one process (dev default). */

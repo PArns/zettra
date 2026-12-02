@@ -233,6 +233,12 @@ content-addressed blob store. No Python: ML runs in model-server containers behi
 cp .env.example .env
 ```
 
+Set a database password in `.env` (there is no default):
+
+```bash
+sed -i.bak "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" .env
+```
+
 ```bash
 docker compose up -d --build
 ```
@@ -256,8 +262,15 @@ locked-out owner gets a reset link from the super admin. Links carry the token i
 fragment (never in server logs) and are stored hashed. MCP and the super admin keep their own
 bearer tokens.
 `ZETTRA_AUTH=off` disables login — only for tests or a fully trusted network. Behind a reverse
-proxy set `TRUST_PROXY=true` (the proxy must set `X-Forwarded-For`), otherwise all clients share
-the proxy's IP and wrong passwords from one client throttle everyone.
+proxy set `TRUST_PROXY=true` (the proxy must append to `X-Forwarded-For`; only the right-most
+`TRUST_PROXY_HOPS` entries are trusted), otherwise all clients share the proxy's IP and wrong
+passwords from one client throttle everyone. Sessions slide for 30 days and end after 90 at the
+latest; a password change or reset ends every session and personal MCP token of that person.
+
+**Personal accounts:** a mailbox or calendar that is not shared is private to the person who
+connected it — its mails, events, attachments and the tasks found in them are visible to no one
+else, owners included (row-level security). People and organisations found in them stay visible
+to everyone; the link to the private item does not.
 
 With an NVIDIA GPU, add the local model services (LLM + embeddings via Ollama, PaddleOCR-VL via
 vLLM, Whisper via speaches):
@@ -265,6 +278,25 @@ vLLM, Whisper via speaches):
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
 ```
+
+**Security defaults:** the container runs as the unprivileged `node` user (its entrypoint hands
+older root-owned volumes over once); the server connects to Postgres as the non-superuser role
+`zettra_server` and uses the superuser (`DATABASE_ADMIN_URL`) only for migrations at start.
+Mail/calendar connectors refuse private and local addresses — set
+`ALLOW_PRIVATE_CONNECTOR_HOSTS=true` for a mail server in your LAN. Behind several proxies set
+`TRUST_PROXY_HOPS` to their number.
+
+### Upgrading an existing Docker install
+
+1. `.env` must contain `POSTGRES_PASSWORD` — the password the database was created with. If you
+   never set one, that was `zettra`: add `POSTGRES_PASSWORD=zettra` (compose now refuses to start
+   without it instead of silently using a weak default). Then change it:
+   `docker compose exec postgres psql -U zettra -d zettra -c "alter user zettra password 'NEW'"`
+   and put `NEW` into `.env`.
+2. Optionally set `ZETTRA_DB_PASSWORD` (the server role's password; defaults to `POSTGRES_PASSWORD`).
+3. `docker compose up -d --build`. On start Zettra applies migrations 0028/0029 (personal-account
+   privacy incl. backfill, tenant row security), creates the `zettra_server` role, hands the
+   pg-boss schema to it and fixes the ownership of the data volume. Nothing else to do.
 
 The image and `docker-compose.yml` (pgvector/pgvector:pg18) are tested end-to-end: migrations,
 upload, watched folder, search, tasks, super admin and MCP. Behind a TLS-inspecting proxy pass its CA

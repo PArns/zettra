@@ -156,7 +156,7 @@ describe('Google Mail + Calendar', () => {
     expect(acc).toMatchObject({ name: 'Google · anna@gmail.com', domain: 'privat', domainMode: 'always', hasSecret: true });
     const row = await loadAccount(ctx, actor, acc.id);
     expect(row!.secret_ref).not.toContain('rt-anna');
-    expect(ctx.secrets.decrypt(row!.secret_ref!)).toBe('rt-anna');
+    expect(ctx.secrets.decrypt(row!.secret_ref!, `account:${acc.id}`)).toBe('rt-anna');
   });
 
   it('rejects a replayed or unknown state', async () => {

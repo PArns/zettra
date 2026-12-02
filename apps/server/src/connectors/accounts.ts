@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Actor, AppContext } from '../context.js';
 import { sql } from 'kysely';
 import { json, newId, withTenant } from '../db/db.js';
+import { SecretBox } from '../secrets.js';
 
 /**
  * Connector accounts (design doc §11): IMAP mailboxes, ICS/webcal subscriptions and CalDAV
@@ -110,7 +111,7 @@ export async function listAccounts(ctx: AppContext, actor: Actor): Promise<Accou
 
 export async function createAccount(ctx: AppContext, actor: Actor, input: AccountInput): Promise<AccountView> {
   const id = newId();
-  const secret = 'password' in input ? ctx.secrets.encrypt(input.password) : null;
+  const secret = 'password' in input ? ctx.secrets.encrypt(input.password, `account:${id}`) : null;
   return withTenant(ctx.db, actor, async (tx) => {
     const row = await tx
       .insertInto('account')
@@ -155,7 +156,7 @@ export async function updateAccount(
       .set({
         config: json(config),
         ...(patch.name ? { name: patch.name } : {}),
-        ...(patch.password ? { secret_ref: ctx.secrets.encrypt(patch.password) } : {}),
+        ...(patch.password ? { secret_ref: ctx.secrets.encrypt(patch.password, `account:${id}`) } : {}),
         owner_id: owner,
       })
       .where('id', '=', id)
@@ -175,6 +176,11 @@ export async function deleteAccount(ctx: AppContext, actor: Actor, id: string) {
 export async function loadAccount(ctx: AppContext, actor: Actor, id: string): Promise<AccountRow | undefined> {
   return withTenant(ctx.db, actor, async (tx) => {
     const r = await tx.selectFrom('account').select(['id', 'kind', 'name', 'config', 'secret_ref', 'cursor', 'owner_id']).where('id', '=', id).where(visibleTo(actor)).executeTakeFirst();
+    // Secrets sealed in the old format (no AAD) are sealed again on first use.
+    if (r && SecretBox.isLegacy(r.secret_ref)) {
+      r.secret_ref = ctx.secrets.encrypt(ctx.secrets.decrypt(r.secret_ref!, `account:${id}`), `account:${id}`);
+      await tx.updateTable('account').set({ secret_ref: r.secret_ref }).where('id', '=', id).execute();
+    }
     return r ? { ...r, config: r.config as Record<string, unknown>, cursor: (r.cursor ?? {}) as Record<string, unknown> } : undefined;
   });
 }

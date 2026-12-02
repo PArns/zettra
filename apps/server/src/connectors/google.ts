@@ -130,7 +130,7 @@ export async function completeGoogleAuth(ctx: AppContext, code: string, state: s
           domainMode: p.options.domainMode ?? 'mostly',
           enabled: true,
         }),
-        secret_ref: ctx.secrets.encrypt(tok.refresh_token!),
+        secret_ref: ctx.secrets.encrypt(tok.refresh_token!, `account:${id}`),
         owner_id: p.actor.userId || null,
         privacy: 'local_only',
       })
@@ -146,7 +146,7 @@ async function accessToken(ctx: AppContext, account: AccountRow): Promise<string
   const cached = accessCache.get(account.id);
   if (cached && cached.expires > Date.now()) return cached.token;
   if (!account.secret_ref) throw new Error('no refresh token stored');
-  const tok = await tokenRequest(ctx, { grant_type: 'refresh_token', refresh_token: ctx.secrets.decrypt(account.secret_ref) });
+  const tok = await tokenRequest(ctx, { grant_type: 'refresh_token', refresh_token: ctx.secrets.decrypt(account.secret_ref, `account:${account.id}`) });
   accessCache.set(account.id, { token: tok.access_token!, expires: Date.now() + (tok.expires_in ?? 3600) * 1000 - 60_000 });
   return tok.access_token!;
 }

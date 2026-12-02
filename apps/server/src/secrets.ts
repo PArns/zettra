@@ -29,18 +29,34 @@ export class SecretBox {
     }
   }
 
-  encrypt(plain: string): string {
+  /**
+   * Seals a secret. `aad` binds it to where it is stored (e.g. `account:<id>`), so a sealed value
+   * copied into another row does not decrypt there. Format v2; v1 (no AAD) is still read.
+   */
+  encrypt(plain: string, aad: string): string {
     const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', this.key, iv);
+    const cipher = createCipheriv('aes-256-gcm', this.key, iv, { authTagLength: TAG_BYTES });
+    cipher.setAAD(Buffer.from(aad, 'utf8'));
     const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
-    return `enc:v1:${iv.toString('base64')}.${cipher.getAuthTag().toString('base64')}.${ct.toString('base64')}`;
+    return `enc:v2:${iv.toString('base64')}.${cipher.getAuthTag().toString('base64')}.${ct.toString('base64')}`;
   }
 
-  decrypt(sealed: string): string {
-    const m = /^enc:v1:([^.]+)\.([^.]+)\.(.*)$/.exec(sealed);
+  decrypt(sealed: string, aad: string): string {
+    const m = /^enc:(v1|v2):([^.]+)\.([^.]+)\.(.*)$/.exec(sealed);
     if (!m) throw new Error('not an encrypted secret');
-    const decipher = createDecipheriv('aes-256-gcm', this.key, Buffer.from(m[1]!, 'base64'));
-    decipher.setAuthTag(Buffer.from(m[2]!, 'base64'));
-    return Buffer.concat([decipher.update(Buffer.from(m[3]!, 'base64')), decipher.final()]).toString('utf8');
+    const tag = Buffer.from(m[3]!, 'base64');
+    // A short tag would make forgeries cheap: only full 16-byte tags are accepted.
+    if (tag.length !== TAG_BYTES) throw new Error('not an encrypted secret');
+    const decipher = createDecipheriv('aes-256-gcm', this.key, Buffer.from(m[2]!, 'base64'), { authTagLength: TAG_BYTES });
+    if (m[1] === 'v2') decipher.setAAD(Buffer.from(aad, 'utf8'));
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(Buffer.from(m[4]!, 'base64')), decipher.final()]).toString('utf8');
+  }
+
+  /** True for values sealed in the old format (re-sealed on the next write). */
+  static isLegacy(sealed: string | null | undefined): boolean {
+    return !!sealed?.startsWith('enc:v1:');
   }
 }
+
+const TAG_BYTES = 16;
