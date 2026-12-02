@@ -2135,6 +2135,9 @@ table.grid tbody tr.leaving td { animation: leave 0.22s ease-in forwards; }
 .acct-control { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
 .acct-control .field { flex: 1; min-width: 0; }
 .acct-control.acct-stack { flex-direction: column; align-items: stretch; gap: 4px; }
+/* A segmented control in an account row never runs past the dialog: it shrinks, labels stay whole. */
+.acct-control .segmented { max-width: 100%; }
+.acct-control .segmented button { padding: 0 8px; min-width: 0; }
 .acct-control.acct-stack .field { flex: none; }
 .acct-hint { font-size: 12px; }
 .admin-tz { display: flex; flex-direction: column; gap: 4px; margin-top: var(--s-2); font-size: 12px; }
