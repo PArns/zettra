@@ -707,7 +707,7 @@ textarea.field { height: auto; padding: 10px 12px; resize: vertical; line-height
 .form-grid label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .inline-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .inline-form .field { flex: 1; min-width: 180px; }
-.toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink-2); cursor: pointer; }
+.toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; font-size: 13.5px; color: var(--ink-2); cursor: pointer; }
 /* Checkboxes: a glass square that fills with the tide when checked. */
 input[type='checkbox'] {
   appearance: none; -webkit-appearance: none; flex-shrink: 0; width: 18px; height: 18px; margin: 0; border-radius: 6px; cursor: pointer; vertical-align: -3px;
