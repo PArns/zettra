@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, Check, FolderInput, Mail, Plug, Plus, RefreshCw, Trash, X } from 'lucide-react';
 import { useState } from 'react';
+import { markSetupResume } from '../components/onboarding/steps';
 import { api, type Account, type ConnectionTest, type DomainMode } from '../api';
 import { domainStyle, useDomain } from '../components/domain';
 import { PageHeader, useToast } from '../components/ui';
@@ -322,7 +323,8 @@ export function AddAccount({ onDone }: { onDone: () => void }) {
   );
 }
 
-export function GoogleConnect() {
+/** `fromSetup`: started inside the setup assistant, which reopens at this step after Google's redirect. */
+export function GoogleConnect({ fromSetup = false }: { fromSetup?: boolean }) {
   const t = useT();
   const status = useQuery({ queryKey: ['google-status'], queryFn: api.googleStatus });
   const [mail, setMail] = useState(true);
@@ -332,7 +334,10 @@ export function GoogleConnect() {
   const toast = useToast();
   const start = useMutation({
     mutationFn: () => api.googleStart({ mail, calendar, ...(domains.length ? { domains } : {}), domainMode: mode }),
-    onSuccess: (r) => window.location.assign(r.url),
+    onSuccess: (r) => {
+      if (fromSetup) markSetupResume();
+      window.location.assign(r.url);
+    },
     onError: (e) => toast((e as Error).message),
   });
   if (!status.data?.configured) {

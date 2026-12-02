@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../../api';
 import { useT } from '../../i18n';
 import { Portal, useDialog, useToast } from '../ui';
-import { STEPS, move, resumeIndex, shouldOpen, type StepKey } from './steps';
+import { STEPS, move, resumeIndex, shouldOpen, takeSetupResume, type StepKey } from './steps';
 import { AboutStep, AiStep, ConnectStep, DocsStep, DomainsStep, HelloStep, RemindersStep, TourStep, type Commit } from './SetupSteps';
 import './setup.css';
 
@@ -36,6 +36,9 @@ export function SetupAssistantHost() {
   useEffect(() => {
     if (auto.current || !auth.data || !onboarding.data) return;
     auto.current = true;
+    // Back from Google's sign-in that was started in the assistant: continue where it was.
+    const resume = takeSetupResume(window.location.search);
+    if (resume !== null) return setStart(resume);
     if (shouldOpen({ authEnabled: auth.data.authEnabled, user, domainsDone: onboarding.data.domainsDone })) setStart(resumeIndex(user?.onboardingStep));
   }, [auth.data, onboarding.data, user]);
   const step = useRef(user?.onboardingStep);
