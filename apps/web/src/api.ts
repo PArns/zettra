@@ -724,7 +724,7 @@ export const api = {
   dismissCaseCandidate: (key: string) => request<{ ok: true }>(`/api/cases/candidates/${encodeURIComponent(key)}/dismiss`, { method: 'POST' }),
   caseSuggest: (title: string) => request<CaseMemberSuggestion[]>(`/api/cases/suggest?title=${encodeURIComponent(title)}`),
   caseSuggestions: (id: string) => request<CaseMemberSuggestion[]>(`/api/cases/${id}/suggestions`),
-  addCaseMember: (id: string, nodeId: string) => request<{ ok: true }>(`/api/cases/${id}/members/${nodeId}`, { method: 'PUT' }),
+  addCaseMember: (id: string, nodeId: string) => request<{ ok: true; edgeId?: string; created?: boolean }>(`/api/cases/${id}/members/${nodeId}`, { method: 'PUT' }),
   removeCaseMember: (id: string, nodeId: string) => request<{ ok: true }>(`/api/cases/${id}/members/${nodeId}`, { method: 'DELETE' }),
   calendar: (from: string, to: string, domain?: string) => request<CalendarRange>(`/api/calendar?from=${from}&to=${to}${dq(domain) ? `&${dq(domain)}` : ''}`),
   dashboard: () => request<Dashboard>('/api/dashboard'),
@@ -828,7 +828,9 @@ export const api = {
   removeMailRule: (personId: string) => request<{ ok: true }>(`/api/senders/${personId}/mail-rule`, { method: 'DELETE' }),
   setSecurity: (id: string, action: 'release' | 'quarantine') => request<{ ok: true }>(`/api/nodes/${id}/security`, { method: 'POST', ...jsonBody({ action }) }),
   tagNode: (id: string, name: string) => request<{ tagId: string }>(`/api/nodes/${id}/tags`, { method: 'POST', ...jsonBody({ name }) }),
-  addEdge: (src: string, dst: string, kind: string) => request<{ id: string }>('/api/edges', { method: 'POST', ...jsonBody({ src, dst, kind }) }),
+  addEdge: (src: string, dst: string, kind: string) => request<{ id: string; created?: boolean }>('/api/edges', { method: 'POST', ...jsonBody({ src, dst, kind }) }),
+  /** Undo of a link or case membership the user just made (only their own confirmed edge). */
+  removeEdge: (id: string) => request<{ ok: true }>(`/api/edges/${id}`, { method: 'DELETE' }),
   /** A quick note; `attachments` are files uploaded beforehand that hang on it (`attachment_of`). */
   note: (text: string, attachments: string[] = [], doc?: unknown) =>
     request<{ nodeId: string; duplicate: boolean }>('/api/inbox/note', { method: 'POST', ...jsonBody({ text, ...(attachments.length ? { attachments } : {}), ...(doc ? { doc } : {}) }) }),

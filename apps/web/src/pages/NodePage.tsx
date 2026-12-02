@@ -32,7 +32,6 @@ import { useFeature } from '../components/useMe';
 import { Breadcrumb } from '../components/Breadcrumb';
 import { LinkPicker } from '../components/LinkPicker';
 import { useDeleteNode } from '../components/useDeleteNode';
-import { NewCaseDialog } from '../components/cases';
 import { VersionPanels } from '../components/VersionDiff';
 import { SummaryEditor } from '../components/editor/SummaryEditor';
 import { canPreview, DownloadLink, MailClassPanel, SecurityBanner } from '../components/MailSecurity';
@@ -40,6 +39,7 @@ import { DocumentViewer } from '../components/viewer/DocumentViewer';
 import { FromNoteBanner, NoteAttachments } from '../components/NoteFiles';
 import { iconFor, MoreMenu, NodeIcon, PageSkeleton, StatusPill, TitleField, Track, useToast } from '../components/ui';
 import { nodeDragProps, useDropTarget } from '../lib/dnd';
+import { CaseDialog } from '../dash/actions';
 import { currentLocale, useT } from '../i18n';
 import { confidenceLabel, edgeLabel, fieldLabel, fieldValue, formatDate, formatLongDate, formatTime, originLabel, reasonLabel, relativeTime, typeLabel } from '../lib/format';
 import { NodeSupertags } from '../supertags/NodeSupertags';
@@ -82,7 +82,6 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
   const [params] = useSearchParams();
   const isOperator = params.has('debug');
   const [newCase, setNewCase] = useState(false);
-  const inCase = d.edges.some((e) => e.kind === 'in_case' && e.direction === 'out' && e.review !== 'rejected');
   const links = d.connections ?? d.edges.length;
   // The summary is only worth a card when it is not just the start of the raw text again.
   const flat = (x: string) => x.replace(/\s+/g, ' ').trim();
@@ -124,7 +123,7 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
         )}
         <MoreMenu
           items={[
-            ...(!inCase && !isEntity ? [{ icon: BriefcasePlus, label: t('node.newCase'), onSelect: () => setNewCase(true) }] : []),
+            ...(!isEntity ? [{ icon: BriefcasePlus, label: t('node.newCase'), onSelect: () => setNewCase(true) }] : []),
             { icon: Paperclip, label: t('node.attach'), onSelect: () => fileInput.current?.click() },
             { icon: Network, label: t('node.openMap'), onSelect: () => navigate(`/map?n=${d.node.id}`) },
             { icon: Trash, label: t('node.delete'), danger: true, onSelect: () => del.mutate(d.node.id) },
@@ -132,7 +131,7 @@ function NodeView({ d, tab, setTab }: { d: NodeDetail; tab: Tab; setTab: (t: Tab
         />
       </div>
       {linking && <LinkPicker source={target} onClose={() => setLinking(false)} />}
-      {newCase && <NewCaseDialog nodeIds={[d.node.id]} onClose={() => setNewCase(false)} />}
+      {newCase && <CaseDialog node={target} onClose={() => setNewCase(false)} />}
       <CaseBanner d={d} />
       <FromNoteBanner d={d} />
       <VersionPanels d={d} />
