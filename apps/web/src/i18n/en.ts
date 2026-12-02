@@ -812,8 +812,11 @@ export const en: Messages = {
     folder: {
       title: 'Folder inbox',
       subtitle: 'Files from the watched folder (scanner, synced folders)',
-      blocked: { bytes: 'Storage full – {count} file(s) wait in the folder until there is room', docs: 'Document limit reached – {count} file(s) wait in the folder until there is room' },
-      failing: '{count} file(s) could not be read – Zettra retries at growing intervals',
+      blocked: {
+        bytes: { one: 'Storage full – 1 file waits in the folder until there is room', other: 'Storage full – {count} files wait in the folder until there is room' },
+        docs: { one: 'Document limit reached – 1 file waits in the folder until there is room', other: 'Document limit reached – {count} files wait in the folder until there is room' },
+      },
+      failing: { one: '1 file could not be read – Zettra retries at growing intervals', other: '{count} files could not be read – Zettra retries at growing intervals' },
       hint: 'Nothing is lost: the files stay in the folder and are read as soon as possible.',
     },
     domainOptional: 'Optional – without a domain, everything lands under “All”.',

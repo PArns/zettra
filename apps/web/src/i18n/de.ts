@@ -816,8 +816,11 @@ export const de = {
     folder: {
       title: 'Ordner-Eingang',
       subtitle: 'Dateien aus dem überwachten Ordner (Scanner, Sync-Ordner)',
-      blocked: { bytes: 'Speicher voll – {count} Datei(en) warten im Ordner, bis wieder Platz ist', docs: 'Dokumentlimit erreicht – {count} Datei(en) warten im Ordner, bis wieder Platz ist' },
-      failing: '{count} Datei(en) ließen sich nicht einlesen – Zettra versucht es in größeren Abständen erneut',
+      blocked: {
+        bytes: { one: 'Speicher voll – 1 Datei wartet im Ordner, bis wieder Platz ist', other: 'Speicher voll – {count} Dateien warten im Ordner, bis wieder Platz ist' },
+        docs: { one: 'Dokumentlimit erreicht – 1 Datei wartet im Ordner, bis wieder Platz ist', other: 'Dokumentlimit erreicht – {count} Dateien warten im Ordner, bis wieder Platz ist' },
+      },
+      failing: { one: '1 Datei ließ sich nicht einlesen – Zettra versucht es in größeren Abständen erneut', other: '{count} Dateien ließen sich nicht einlesen – Zettra versucht es in größeren Abständen erneut' },
       hint: 'Nichts geht verloren: Die Dateien bleiben im Ordner und werden eingelesen, sobald es geht.',
     },
     domainOptional: 'Optional – ohne Bereich landet alles unter „Alle“.',
